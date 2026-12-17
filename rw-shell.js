@@ -26,6 +26,9 @@
   });
  }
  function syncNav(){
+  const bottom=document.querySelector('.mobile-bottom-nav'),more=document.getElementById('mobile-mais-btn');
+  if(bottom&&more){const active=!!bottom.querySelector('button[data-tab].active');if(more.classList.contains('active')===active)more.classList.toggle('active',!active);}
+
   document.querySelectorAll('.tn-group').forEach(group=>{
     const button=group.querySelector('.tn-group-btn');const sub=group.querySelector('.tn-dropdown');if(!button||!sub)return;
     if(!sub.id)sub.id=group.id+'-menu';
