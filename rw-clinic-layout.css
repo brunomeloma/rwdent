@@ -132,3 +132,13 @@ body.demo-mode #app .page-content{padding-top:calc(var(--header-h) + 48px)!impor
 #app .appt-item>button .ti,#app .appt-item>a .ti{font-size:18px!important}
 #app .mobile-nav-item .ti{display:flex;align-items:center;justify-content:center}
 #app .mobile-nav-item .ti::before{flex-shrink:0}
+
+/* Status controls keep their clinical meaning as well as the larger touch target. */
+#app #lista-agendamentos .appt-item [title="Confirmar presença"]{color:#1e40af!important;background:#f4f7ff!important;border-color:#b8caf5!important}
+#app #lista-agendamentos .appt-item [title="Marcar que veio"]{color:#276749!important;background:#edf8f0!important;border-color:#b9e1c7!important}
+#app #lista-agendamentos .appt-item [title="Marcar que não veio"]{color:#b4232d!important;background:#fff3f0!important;border-color:#f1c6bb!important}
+#app #lista-agendamentos .appt-item [title="Confirmar via WhatsApp"]{color:#167644!important;background:#eaf9ef!important;border-color:#a7d9b8!important}
+#app #lista-agendamentos .appt-item [title="Adicionar ao Google Agenda"]{color:#1e40af!important;background:#f4f7ff!important;border-color:#b8caf5!important;text-decoration:none!important}
+#app #lista-agendamentos .appt-item [title="Confirmar presença"][style*="background:#1e40af"]{background:#1e40af!important;color:white!important}
+#app #lista-agendamentos .appt-item [title="Marcar que veio"][style*="background:#2e7d32"]{background:#276749!important;color:white!important}
+#app #lista-agendamentos .appt-item [title="Marcar que não veio"][style*="background:#dc2626"]{background:#b4232d!important;color:white!important}
