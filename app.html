@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <meta name="theme-color" content="#d4735a" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -39,6 +39,8 @@
 <link rel="stylesheet" href="premium-design.css"/>
 <link rel="stylesheet" href="sections-premium.css"/>
 <link rel="stylesheet" href="layout-fixes.css"/>
+<link rel="stylesheet" href="rw-clinic-layout.css?v=1"/>
+<link rel="stylesheet" href="odontogram-layout.css?v=1"/>
 </head>
 <body>
 <div id="toast" class="toast"></div>
@@ -194,7 +196,7 @@
     <button class="mobile-reload-btn rw-tooltip" onclick="location.reload()" data-tooltip="Recarregar" title="Recarregar" style="display:none;width:34px;height:34px;border:none;border-radius:50%;background:rgba(255,255,255,.14);color:#fff;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;">
       <i class="ti ti-refresh" style="font-size:17px;"></i>
     </button>
-    <div class="topnav-links">
+    <div class="topnav-links" role="navigation" aria-label="Menu principal">
       <!-- Painel do administrador do site (só aparece pra conta admin-geral) -->
       <button class="topnav-item admin-geral-only" data-tab="admin" onclick="switchTab('admin')" style="display:none;"><i class="ti ti-layout-dashboard"></i> Painel</button>
       <!-- Início -->
@@ -242,7 +244,7 @@
         </div>
       </div>
     </div>
-    <div class="topnav-right">
+    <div class="topnav-right" role="navigation" aria-label="Conta e atalhos">
       <button class="topnav-item clinica-nav" onclick="abrirBuscaGlobal()" title="Buscar (Ctrl+K)" style="padding:6px 8px;"><i class="ti ti-search" style="font-size:17px;"></i></button>
       <button class="topnav-item clinica-nav" data-tab="configuracoes" onclick="switchTab('configuracoes')" title="Configurações" style="padding:6px 8px;"><i class="ti ti-settings" style="font-size:17px;"></i></button>
       <div class="topnav-avatar rw-tooltip" id="logout-avatar" onclick="doLogout()" data-tooltip="Sair" tabindex="0">RW</div>
@@ -2176,7 +2178,7 @@
   </div><!-- end page-content -->
 
   <!-- Mobile bottom nav -->
-  <nav class="mobile-bottom-nav">
+  <nav class="mobile-bottom-nav" aria-label="Menu principal">
     <div class="mobile-nav-items">
       <button class="mobile-nav-item admin-geral-only" data-tab="admin" onclick="switchTab('admin')" aria-label="Painel" style="display:none;"><i class="ti ti-layout-dashboard"></i><span>Painel</span></button>
       <button class="mobile-nav-item active clinica-nav" data-tab="home" onclick="switchTab('home')" aria-label="Início"><i class="ti ti-home"></i><span>Início</span></button>
@@ -2229,7 +2231,8 @@
   <div style="color:var(--rose-text);font-size:14px;">Carregando...</div>
 </div>
 
-<script src="app.js?v=97"></script>
+<script src="app.js?v=98"></script>
+<script src="rw-shell.js?v=1" defer></script>
 
 <!-- ══ MODAL RELATÓRIO MENSAL ══ -->
 <div class="modal-overlay" id="modal-relatorio" onclick="if(event.target===this)closeModal('modal-relatorio')" style="align-items:flex-start;padding-top:40px;overflow-y:auto;">
