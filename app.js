@@ -233,13 +233,16 @@ async function checkClinicaApproval(){
   if(_vinc){
     // Carrega a clínica por uma função que devolve SÓ colunas seguras (nome,
     // logo, cor, status) — nunca email/telefone/assinatura/user_id do dono.
-    let cliMembro = null, _msg = '';
+    let cliMembro = null, _msg = '', legado = false;
     try{
-      const r = await _sb.rpc('rwdent_minha_clinica');
+      let r = await _sb.rpc('rwdent_minha_clinica_v2');
+      // Durante a migração, a RPC nova pode ainda não existir. Só nesse caso usamos a v1.
+      legado = !!r.error && (['PGRST202','42883'].includes(r.error.code) || /could not find.*function|function.*does not exist/i.test(r.error.message||''));
+      if(legado) r = await _sb.rpc('rwdent_minha_clinica');
       if(r.error) _msg = r.error.message;
-      cliMembro = Array.isArray(r.data) ? r.data[0] : r.data;
+      else cliMembro = Array.isArray(r.data) ? r.data[0] : r.data;
     }catch(e){ _msg = e?.message || 'função indisponível'; }
-    if(!cliMembro){
+    if(!cliMembro && legado){
       const r2 = await _sb.from('clinicas').select('*').eq('id', _vinc.clinica_id).maybeSingle();
       cliMembro = r2.data;
       if(!cliMembro && r2.error) _msg = _msg || r2.error.message;
