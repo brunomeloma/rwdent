@@ -8614,22 +8614,16 @@ function updateFormaPag(){
   const val = sel?.value || '';
   const { total } = calcTotalOrc();
   let taxa = 0, liquido = total, infoTxt = '', liquidoTxt = '';
-  if(val === 'debito'){
-    taxa = taxasCfg.debito || 0;
-    liquido = calcValorLiquido(total,'debito',1);
-  } else if(val.startsWith('credito')){
-    const par = parseInt(val.replace('credito',''))||1;
-    const idx = [1,2,3,4,5,6,7,8,9,10,11,12].indexOf(par);
-    taxa = idx>=0 ? (taxasCfg.credito||[])[idx]||0 : 0;
-    liquido = calcValorLiquido(total,'credito',par);
-  }
+  if(val === 'debito') taxa = taxaMaquininha('debito');
+  else if(val.startsWith('credito')) taxa = taxaMaquininha('credito',parseInt(val.slice(7),10)||1);
+  liquido = total;
   const tiEl = document.getElementById('sim-taxa-info');
   const lqEl = document.getElementById('sim-liquido-info');
   if(tiEl) tiEl.textContent = taxa > 0 ? `Taxa: ${taxa}%` : '';
   if(lqEl){
     if(taxa > 0 && total > 0){
       lqEl.style.display = '';
-      lqEl.textContent = `Você recebe: ${fmtBRL(liquido)} (desconta ${fmtBRL(total-liquido)} de taxa)`;
+      lqEl.textContent = `Paciente paga: ${fmtBRL(brutoComTaxa(total,taxa))} · Você recebe: ${fmtBRL(liquido)}`;
     } else {
       lqEl.style.display = 'none';
     }
@@ -8771,13 +8765,13 @@ async function finalizarVendaPac(pacId){
   const forma = formaEl?.value || '';
   let taxa = 0, totalComTaxa = total;
   if(forma === 'debito'){
-    taxa = taxasCfg.debito || 0;
-    totalComTaxa = parseFloat((total / (1 - taxa/100)).toFixed(2));
+    taxa = taxaMaquininha('debito');
+    totalComTaxa = brutoComTaxa(total,taxa);
   } else if(forma.startsWith('credito')){
     const par = parseInt(forma.replace('credito',''))||1;
     const idx = par - 1;
-    taxa = (taxasCfg.credito||[])[idx]||0;
-    totalComTaxa = parseFloat((total / (1 - taxa/100)).toFixed(2));
+    taxa = taxaMaquininha('credito',idx+1);
+    totalComTaxa = brutoComTaxa(total,taxa);
   }
   if(!confirm(`Finalizar venda de ${fmtBRL(totalComTaxa)}${taxa>0?' (inclui taxa '+taxa+'%)':''}? O estoque dos materiais usados será descontado.`)) return;
   const pac = pacientes.find(p=>p.id===pacId);
@@ -9444,6 +9438,7 @@ async function vrFinalizarMobile(){
   const taxaAmt=vrCalcTaxaAmt(aposDesc,vrPagamentoMobile,parcelas);
   const total=parseFloat((aposDesc+taxaAmt).toFixed(2));
   const entrada=parseFloat(document.getElementById('vr-entrada-m')?.value)||0;
+  if(entrada<0 || entrada>total || total<0){ showToast('Confira o desconto e o valor da entrada antes de finalizar.','warn'); return; }
   const restante=parseFloat(Math.max(0,total-entrada).toFixed(2));
   const obs=document.getElementById('vr-obs-m')?.value?.trim()||'';
 
@@ -9710,14 +9705,18 @@ function vrRenderCarrinho(){
   vrFiltrar(); // atualiza ícones de check na lista
 }
 
+function taxaMaquininha(forma, parcelas=1){
+  const raw = forma==='debito' ? taxasCfg.debito :
+    forma==='credito' ? (taxasCfg.credito||[])[parcelas-1] : 0;
+  const taxa = Number(raw||0);
+  return Number.isFinite(taxa) && taxa>=0 && taxa<100 ? taxa : 0;
+}
+function brutoComTaxa(base, taxa){
+  return parseFloat((base/(1-taxa/100)).toFixed(2));
+}
 function vrCalcTaxaAmt(base, forma, parcelas){
-  let taxa = 0;
-  if(forma==='debito') taxa = taxasCfg.debito || 0;
-  else if(forma==='credito'){
-    const idx = (parcelas||1) - 1;
-    taxa = idx>=0 ? (taxasCfg.credito||[])[idx]||0 : 0;
-  }
-  return parseFloat((base * taxa / 100).toFixed(2));
+  const taxa = taxaMaquininha(forma, parcelas);
+  return parseFloat((brutoComTaxa(base,taxa)-base).toFixed(2));
 }
 
 function vrSelPag(btn, forma){
@@ -9800,6 +9799,7 @@ async function vrFinalizar(){
   const aposDesc = subtotal - descAmt;
   const total = parseFloat((aposDesc + vrCalcTaxaAmt(aposDesc, vrPagamento, parcelas)).toFixed(2));
   const entrada = parseFloat(document.getElementById('vr-entrada')?.value)||0;
+  if(entrada<0 || entrada>total || total<0){ showToast('Confira o desconto e o valor da entrada antes de finalizar.','warn'); return; }
   const restante = parseFloat(Math.max(0, total - entrada).toFixed(2));
   const obs = document.getElementById('vr-obs')?.value?.trim()||'';
   const pacId   = document.getElementById('vr-paciente')?.value||'';
@@ -11319,12 +11319,12 @@ function _orcCalcTotais(v){
   // Aplica taxa da maquininha
   const forma = v.formaPagamento||'';
   let taxa = 0;
-  if(forma==='debito') taxa = taxasCfg.debito||0;
+  if(forma==='debito') taxa = taxaMaquininha('debito');
   else if(forma.startsWith('credito')){
     const par = parseInt(forma.replace('credito',''))||1;
-    taxa = (taxasCfg.credito||[])[par-1]||0;
+    taxa = taxaMaquininha('credito',par);
   }
-  const total = taxa>0 ? parseFloat((totalSemTaxa/(1-taxa/100)).toFixed(2)) : totalSemTaxa;
+  const total = brutoComTaxa(totalSemTaxa,taxa);
   const taxaAmt = parseFloat((total - totalSemTaxa).toFixed(2));
   return {subtotalSel, descAmt, total, taxa, taxaAmt, totalSemTaxa};
 }
@@ -12001,7 +12001,7 @@ function pacModoApresentacao(vendaId, pacId){
   const v = vendas.find(x=>x.id===vendaId); if(!v) return;
   const pac = pacientes.find(p=>p.id===pacId);
   const sel = _orcGetSel(v);
-  const {subtotalSel, descAmt, total:totalFinal, taxa, taxaAmt} = _orcCalcTotais(v);
+  const {subtotalSel, descAmt, total:totalFinal, taxa, taxaAmt, totalSemTaxa} = _orcCalcTotais(v);
   const itensSel = (v.itens||[]).filter((_,i)=>sel.has(i));
   if(!itensSel.length && (v.itens||[]).length>0){
     // Se nada selecionado, mostra tudo
@@ -12010,12 +12010,10 @@ function pacModoApresentacao(vendaId, pacId){
   const clinicaNome = document.getElementById('header-clinica')?.textContent||'RWDent';
 
   // Simular parcelas (à vista + 6x)
-  const parcOpts = [{n:1,total:totalFinal,taxa:0}];
-  const credRates = taxasCfg.credito||[];
+  const parcOpts = [{n:1,total:totalSemTaxa,taxa:0}];
   for(let i=1;i<=5;i++){
-    const t = credRates[i]||0;
-    const tot = totalFinal*(1+t/100);
-    parcOpts.push({n:i+1,total:tot,taxa:t});
+    const t = taxaMaquininha('credito',i+1);
+    parcOpts.push({n:i+1,total:brutoComTaxa(totalSemTaxa,t),taxa:t});
   }
 
   document.getElementById('apres-modal')?.remove();
@@ -12161,8 +12159,8 @@ function pacPlanoRenderParcelamento(total){
   c.style.display='';
   const rows = [];
   for(let n=1;n<=6;n++){
-    const taxa = n===1 ? 0 : ((taxasCfg.credito||[])[n-1]||0);
-    const totalComTaxa = total*(1+taxa/100);
+    const taxa = n===1 ? 0 : taxaMaquininha('credito',n);
+    const totalComTaxa = brutoComTaxa(total,taxa);
     const parcela = totalComTaxa/n;
     rows.push(`<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--rose-lighter);gap:8px;">
       <span style="font-weight:700;min-width:30px;">${n}x</span>
