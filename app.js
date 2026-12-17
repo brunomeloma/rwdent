@@ -1262,12 +1262,12 @@ function renderHomeStats(){
       // Secretária: saudação neutra (não usa o nome da dentista).
       _heroGreeting.textContent = _saudacao + '! 👋';
     } else {
-      const _nomeResp = (clinicaData?.nome_resp || '').trim() || (clinicaData?.nome_cli || '').trim() || 'Dra. Rhaiza';
-      _heroGreeting.textContent = _saudacao + ', ' + _nomeResp + '! 👋';
+      const _nomeResp = (clinicaData?.nome_resp || '').trim() || (clinicaData?.nome_cli || '').trim() || '';
+      _heroGreeting.textContent = _saudacao + (_nomeResp ? ', ' + _nomeResp : '') + '!';
     }
   }
   const hoje_count = agendamentos.filter(a=>a.data===hoje_str).length;
-  const semana_end = new Date(); semana_end.setDate(semana_end.getDate()+7);
+  const semana_end = new Date(); semana_end.setDate(semana_end.getDate()+6);
   const semana_count = agendamentos.filter(a=>a.data>=hoje_str && a.data<=toLocalISO(semana_end)).length;
   const confirmadas = agendamentos.filter(a=>a.data===hoje_str && ['compareceu','confirmado'].includes((agGetStatus(a)||'').toLowerCase())).length;
 
@@ -1294,7 +1294,7 @@ function renderHomeStats(){
     ${_fatCard}
     <div class="home-hero-stat"><div class="home-hero-stat-val">${hoje_count}</div><div class="home-hero-stat-lbl">Consultas hoje</div></div>
     <div class="home-hero-stat"><div class="home-hero-stat-val">${confirmadas}</div><div class="home-hero-stat-lbl">Confirmadas hoje</div></div>
-    <div class="home-hero-stat"><div class="home-hero-stat-val">${semana_count}</div><div class="home-hero-stat-lbl">Na semana</div></div>
+    <div class="home-hero-stat"><div class="home-hero-stat-val">${semana_count}</div><div class="home-hero-stat-lbl">Próximos 7 dias</div></div>
     <div class="home-hero-stat"><div class="home-hero-stat-val">${pacientes.length}</div><div class="home-hero-stat-lbl">Pacientes</div></div>
   `;
 
