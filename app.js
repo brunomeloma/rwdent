@@ -709,9 +709,8 @@ document.addEventListener('keydown', e=>{ if(e.key==='Enter'&&document.getElemen
 
 async function doLogout(){
   _sessionResetTimer();
-  try {
-    if(_financeiroCarregado) { const _e=await saveFinanceiro(); if(!_e) showToast('Dados salvos!'); }
-  } catch(e){ console.error('Erro ao salvar:', e); }
+  // Edições explícitas são salvas no próprio fluxo. Sair não regrava o catálogo.
+  if(_saveLock) await _saveLock;
   await _sb.auth.signOut();
   localStorage.removeItem('rwdent-demo');
   window.aiOnLogout?.();
@@ -6529,7 +6528,16 @@ async function loadFinanceiro(){
   if(data){
     // Um registro existente é fonte de verdade, inclusive listas vazias.
     const campos = ['procs','mats','estoque','proc_insumos','vendas','despesas','combos','cfg','taxas_cfg','desc_cfg'];
-    try{ campos.forEach(k=>{ if(typeof data[k]==='string') JSON.parse(data[k]); }); }
+    const camposLista = new Set(['procs','mats','vendas','despesas','combos']);
+    try{
+      campos.forEach(k=>{
+        if(data[k]==null) return;
+        const valor = typeof data[k]==='string' ? JSON.parse(data[k]) : data[k];
+        if(camposLista.has(k) ? !Array.isArray(valor) : !valor || typeof valor!=='object' || Array.isArray(valor)) throw new Error(k);
+        if(camposLista.has(k) && valor.some(item=>!item || typeof item!=='object' || Array.isArray(item))) throw new Error(k);
+        if(k==='proc_insumos' && Object.values(valor).some(receita=>!Array.isArray(receita))) throw new Error(k);
+      });
+    }
     catch(e){ showToast('Dados financeiros inválidos. O salvamento foi bloqueado para preservar o registro.','error'); return; }
     const _procs = safe(data.procs, []);
     const _mats  = safe(data.mats,  []);
@@ -6697,7 +6705,7 @@ function calcPrecoManut(manutId, recalcInst){
     }
     if(!inst._margemManual) inst.margem = cfg.margem;
     inst.horaClin = parseFloat(((inst.tempo/60)*calcHora()).toFixed(2));
-    if(!inst._precoManual) inst.precoFinal = calcPrecoFinal(inst);
+    // A manutenção usa o preço de instalação salvo, nunca o repratica.
   }
   if(!inst.precoFinal) return null;
   const pct = Number(cfg.pct_manut)||15;
@@ -6920,7 +6928,8 @@ function openEditProc(id){
   document.getElementById('mp-laboratorio').value = p.laboratorio||0;
   document.getElementById('mp-margem').value    = p.margem || cfg.margem || 100;
   document.getElementById('mp-preco').value     = p.precoFinal||0;
-  if(p._precoManual) mpPrecoEditadoManualmente = true;
+  // Ao editar um procedimento existente, não substituir o preço salvo em prévia.
+  mpPrecoEditadoManualmente = true;
   calcProcPreview(!p._precoManual);
   openModal('modal-proc');
 }
@@ -6989,10 +6998,10 @@ async function saveProc(){
   let _precoManual = false;
   if(mpPrecoEditadoManualmente){
     const precoInput = parseFloat(document.getElementById('mp-preco')?.value)||0;
-    if(Math.abs(precoInput - precoCalc) > 0.01){
-      preco = precoInput;
-      _precoManual = true;
-    }
+    preco = precoInput;
+    const anterior = procs.find(p=>p.id===editProcId);
+    _precoManual = anterior && precoInput===Number(anterior.precoFinal)
+      ? !!anterior._precoManual : true;
   }
   const _margemManual = _precoManual || Math.abs(margem - (cfg.margem||100)) > 0.01;
   const obj    = { nome, grupo:document.getElementById('mp-grupo')?.value||'Geral', tempo, insumos, laboratorio:lab, margem, horaClin:hc, precoFinal:preco, _precoManual, _margemManual };
@@ -7000,8 +7009,8 @@ async function saveProc(){
     const i = procs.findIndex(x=>x.id===editProcId);
     if(i<0){ showToast('Procedimento não encontrado.','error'); return; }
     procs[i] = { ...procs[i], ...obj };
-    if(!procs[i]._precoManual){
-      const pm = calcPrecoManut(editProcId, true);
+    if(!mpPrecoEditadoManualmente){
+      const pm = calcPrecoManut(editProcId, false);
       if(pm !== null) procs[i].precoFinal = pm;
     }
   } else {
@@ -7028,6 +7037,7 @@ async function deleteProc(id){
 }
 async function recalcularProc(id){
   const p = procs.find(x=>x.id===id); if(!p) return;
+  if(!confirm(`Recalcular o preço de "${p.nome}"? O preço atual de ${fmtBRL(p.precoFinal)} será substituído.`)) return;
   cfg.salario  = Number(document.getElementById('cfg-salario')?.value)||cfg.salario||0;
   cfg.horas    = Number(document.getElementById('cfg-horas')?.value)||cfg.horas||132;
   cfg.trib     = Number(document.getElementById('cfg-trib')?.value)||cfg.trib||0;
@@ -7041,7 +7051,7 @@ async function recalcularProc(id){
   p.horaClin = parseFloat(((p.tempo/60)*calcHora()).toFixed(2));
   p._precoManual = false;
   const antes = p.precoFinal;
-  const pm = calcPrecoManut(p.id, true);
+  const pm = calcPrecoManut(p.id, false);
   p.precoFinal = pm !== null ? pm : calcPrecoFinal(p);
   showLoading(true);
   const _eRC=await saveFinanceiro();
@@ -8282,24 +8292,13 @@ async function recalcularInsumos(silent){
       if(novo!==p.insumos){p.insumos=novo;atualizados++;}
     }
     p.horaClin=parseFloat(((p.tempo/60)*calcHora()).toFixed(2));
-    if(!silent){
-      if(!p._margemManual) p.margem=cfg.margem;
-      if(!p._precoManual) p.precoFinal=calcPrecoFinal(p);
-    }
   });
-  if(!silent){
-    procs.forEach(p=>{
-      if(p._precoManual) return;
-      const pm = calcPrecoManut(p.id);
-      if(pm !== null) p.precoFinal = pm;
-    });
-  }
   renderProcs();
   if(!silent){
     showLoading(true);
     const _eRI=await saveFinanceiro();
     showLoading(false);
-    if(!_eRI) showToast(`${atualizados} procedimento(s) atualizados. Margem: ${cfg.margem}%.`);
+    if(!_eRI) showToast(`Custos atualizados em ${atualizados} procedimento(s). Preços de venda mantidos.`);
   }
 }
 
