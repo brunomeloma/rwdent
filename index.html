@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover"/>
 <meta name="description" content="RWDent — Sistema de gestão odontológica completo. Agenda, prontuário, financeiro, odontograma e muito mais para sua clínica." />
 <meta name="referrer" content="strict-origin-when-cross-origin" />
 <meta http-equiv="X-Content-Type-Options" content="nosniff" />
@@ -141,14 +141,21 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
   .login-panel{padding:28px 20px;}
 }
 </style>
+<link rel="stylesheet" href="rw-login-layout.css?v=1"/>
 </head>
 <body>
 <div class="login-page">
   <!-- LADO ESQUERDO — BRANDING -->
   <div class="login-brand">
-    <div class="brand-logo">R</div>
-    <div class="brand-title">RWDent</div>
-    <div class="brand-subtitle">Agenda, prontuário e financeiro em um só lugar, pensado para clínicas modernas.</div>
+    <div class="rw-login-brand"><div class="brand-logo"><svg width="33" height="33" aria-hidden="true" focusable="false" viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg">
+          <line x1="18" y1="14" x2="54" y2="14" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+          <line x1="22" y1="14" x2="22" y2="62" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+          <line x1="33" y1="14" x2="33" y2="62" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+          <path d="M33 14 Q58 14 58 33 Q58 51 33 51" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+          <line x1="33" y1="51" x2="56" y2="62" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+        </svg></div><div class="brand-title">RWDent</div></div>
+    <div class="rw-login-copy"><div class="rw-login-kicker">Gestão odontológica</div><h1>Mais tempo para <em>cuidar.</em></h1><p class="brand-subtitle">Agenda, prontuário e financeiro organizados em um único lugar. Uma rotina mais leve para sua clínica.</p><div class="rw-login-feature"><b>O dia da clínica em um só olhar.</b>Acompanhe consultas e organize os atendimentos.<i></i></div></div>
+    <div class="rw-login-footnote">RWDent · Gestão feita para quem cuida de sorrisos</div>
   </div>
 
   <!-- LADO DIREITO — LOGIN -->
@@ -169,16 +176,16 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
       <!-- LOGIN -->
       <div id="panel-login" style="display:none;">
         <div class="login-header">
-          <h2>Bem-vindo de volta!</h2>
+          <h2>Bem-vindo de volta.</h2>
           <p>Entre com suas credenciais para acessar a clínica</p>
         </div>
         <div class="form-group">
-          <label>E-mail</label>
+          <label for="login-email">E-mail</label>
           <input type="email" id="login-email" placeholder="clinica@email.com" autocomplete="username"/>
         </div>
         <div class="form-group">
-          <label>Senha</label>
-          <input type="password" id="login-pass" placeholder="Sua senha" autocomplete="current-password"/>
+          <label for="login-pass">Senha</label>
+          <div class="rw-password-field"><input type="password" id="login-pass" placeholder="Sua senha" autocomplete="current-password"/><button class="rw-password-toggle" type="button" aria-controls="login-pass" aria-label="Mostrar senha" aria-pressed="false"><i class="ti ti-eye" aria-hidden="true"></i></button></div>
         </div>
         <button class="btn-primary" id="btn-login" onclick="doLogin()">
           <i class="ti ti-login"></i><span id="btn-login-text">Entrar</span>
@@ -197,30 +204,30 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
         </div>
         <div class="form-row">
           <div class="form-group">
-            <label>Nome do responsável</label>
+            <label for="cad-nome">Nome do responsável</label>
             <input type="text" id="cad-nome" placeholder="Dr. João Silva"/>
           </div>
           <div class="form-group">
-            <label>Nome da clínica</label>
+            <label for="cad-clinica">Nome da clínica</label>
             <input type="text" id="cad-clinica" placeholder="Clínica Sorriso"/>
           </div>
         </div>
         <div class="form-group">
-          <label>E-mail profissional</label>
+          <label for="cad-email">E-mail profissional</label>
           <input type="email" id="cad-email" placeholder="dr.joao@clinica.com"/>
         </div>
         <div class="form-row">
           <div class="form-group">
-            <label>Senha</label>
-            <input type="password" id="cad-pass" placeholder="Mínimo 6 caracteres"/>
+            <label for="cad-pass">Senha</label>
+            <div class="rw-password-field"><input type="password" id="cad-pass" placeholder="Mínimo 6 caracteres"/><button class="rw-password-toggle" type="button" aria-controls="cad-pass" aria-label="Mostrar senha" aria-pressed="false"><i class="ti ti-eye" aria-hidden="true"></i></button></div>
           </div>
           <div class="form-group">
-            <label>Confirmar senha</label>
-            <input type="password" id="cad-pass2" placeholder="Repita a senha"/>
+            <label for="cad-pass2">Confirmar senha</label>
+            <div class="rw-password-field"><input type="password" id="cad-pass2" placeholder="Repita a senha"/><button class="rw-password-toggle" type="button" aria-controls="cad-pass2" aria-label="Mostrar senha" aria-pressed="false"><i class="ti ti-eye" aria-hidden="true"></i></button></div>
           </div>
         </div>
         <div class="form-group">
-          <label>Telefone / WhatsApp</label>
+          <label for="cad-telefone">Telefone / WhatsApp</label>
           <input type="tel" id="cad-telefone" placeholder="(00) 00000-0000"/>
         </div>
         <button class="btn-primary" id="btn-cad" onclick="doCadastro()">
@@ -534,6 +541,12 @@ document.addEventListener('keydown', e => {
   }
 })();
 
+</script>
+<script>
+document.querySelectorAll('.rw-password-toggle').forEach(button=>button.addEventListener('click',()=>{
+ const input=document.getElementById(button.getAttribute('aria-controls'));if(!input)return;
+ const show=input.type==='password';input.type=show?'text':'password';button.setAttribute('aria-pressed',String(show));button.setAttribute('aria-label',show?'Ocultar senha':'Mostrar senha');button.querySelector('i').className=show?'ti ti-eye-off':'ti ti-eye';
+}));
 </script>
 </body>
 </html>
