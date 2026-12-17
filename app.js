@@ -9421,7 +9421,15 @@ function vrSelPagMobile(btn,forma){
   vrCalcTotalMobile();
 }
 
+let _vrFechando = false;
 async function vrFinalizarMobile(){
+  if(_vrFechando) return;
+  if(!_financeiroCarregado){ showToast('Os dados financeiros precisam estar carregados para fechar a venda.','warn'); return; }
+  _vrFechando = true;
+  try { await _vrFinalizarMobile(); }
+  finally { _vrFechando = false; }
+}
+async function _vrFinalizarMobile(){
   if(!vrCarrinho.length){ showToast('Adicione ao menos um procedimento.','warn'); return; }
   const pacId=document.getElementById('vr-paciente-m')?.value||'';
   const pac=pacId?pacientes.find(p=>p.id==pacId):null;
@@ -9788,6 +9796,13 @@ function vrCalcTotal(){
 }
 
 async function vrFinalizar(){
+  if(_vrFechando) return;
+  if(!_financeiroCarregado){ showToast('Os dados financeiros precisam estar carregados para fechar a venda.','warn'); return; }
+  _vrFechando = true;
+  try { await _vrFinalizar(); }
+  finally { _vrFechando = false; }
+}
+async function _vrFinalizar(){
   if(!vrCarrinho.length){ showToast('Adicione pelo menos um procedimento.','warn'); return; }
   const parcelas = parseInt(document.getElementById('vr-parcelas')?.value)||1;
   const descTipo = document.getElementById('vr-desc-tipo')?.value||'nenhum';
@@ -13661,18 +13676,36 @@ async function salvarPrecificacao(){
   }
 }
 
+function lerTaxasConfiguracao(){
+  const chaves = ['cfg-taxa-debito', ...Array.from({length:12},(_,i)=>'cfg-taxa-cred'+(i+1))];
+  const atuais = [taxasCfg.debito||0, ...Array.from({length:12},(_,i)=>(taxasCfg.credito||[])[i]||0)];
+  const n = chaves.map((id,i)=>{
+    const el = document.getElementById(id);
+    if(!el) return atuais[i];
+    const raw = el.value.trim().replace(',','.');
+    return raw==='' ? 0 : /^\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : NaN;
+  });
+  if(n.some(v=>!Number.isFinite(v) || v<0 || v>=100)){
+    showToast('Informe taxas válidas de 0 a menos de 100%. As taxas salvas não foram alteradas.','warn');
+    return null;
+  }
+  return {debito:n[0],credito:n.slice(1)};
+}
 async function salvarTaxas(){
   if(!_financeiroCarregado){
     showLoading(true);
     await loadFinanceiro();
     showLoading(false);
   }
-  taxasCfg.debito = parseFloat(document.getElementById('cfg-taxa-debito')?.value)||0;
-  taxasCfg.credito = [1,2,3,4,5,6,7,8,9,10,11,12].map(p=>parseFloat(document.getElementById('cfg-taxa-cred'+p)?.value)||0);
+  if(!_financeiroCarregado) return;
+  const novas = lerTaxasConfiguracao();
+  if(!novas) return;
+  const originais = {...taxasCfg};
+  Object.assign(taxasCfg,novas);
   showLoading(true);
   const err = await saveFinanceiro();
   showLoading(false);
-  if(err) showToast('Erro ao salvar taxas: '+err.message,'error');
+  if(err){ Object.assign(taxasCfg,originais); showToast('Erro ao salvar taxas: '+err.message,'error'); }
   else showToast('Taxas salvas!');
 }
 
@@ -13688,6 +13721,9 @@ function calcValorLiquido(total, forma, parcelas){
 }
 
 async function salvarConfiguracoes(){
+  const temTaxas = !!document.getElementById('cfg-taxa-debito');
+  const taxasNovas = temTaxas && _financeiroCarregado ? lerTaxasConfiguracao() : null;
+  if(temTaxas && _financeiroCarregado && !taxasNovas) return;
   const nome_cli  = document.getElementById('cfg-nome-cli').value.trim();
   const nome_resp = document.getElementById('cfg-nome-resp').value.trim();
   const telefone  = document.getElementById('cfg-telefone').value.trim();
@@ -13722,11 +13758,7 @@ async function salvarConfiguracoes(){
   if(recallEl) cfg.recall_meses = parseInt(recallEl.value)||6;
   const reviewEl = document.getElementById('cfg-google-review-link');
   if(reviewEl) cfg.google_review_link = reviewEl.value.trim();
-  const taxaDebEl = document.getElementById('cfg-taxa-debito');
-  if(taxaDebEl){
-    taxasCfg.debito = parseFloat(taxaDebEl.value)||0;
-    taxasCfg.credito = [1,2,3,4,5,6,7,8,9,10,11,12].map(p=>parseFloat(document.getElementById('cfg-taxa-cred'+p)?.value)||0);
-  }
+  if(taxasNovas) Object.assign(taxasCfg,taxasNovas);
   // Precificação (salário/horas/tributos/desperdício/margem/% manutenção)
   // fica na MESMA tela de Configurações, mas antes só era capturada pelo
   // botão separado "Salvar precificação" — clicar em "Salvar alterações"
