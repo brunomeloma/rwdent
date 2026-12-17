@@ -8736,7 +8736,7 @@ async function salvarOrcPac(pacId){
   const venda = {
     id: nextVendaId++, status:'orcamento', origem: 'orcamento',
     pacienteId: pacId, pacienteNome: pac?.nome||'',
-    itens: orcamento.map(it=>({procId:it.procId||null,comboId:it.comboId||null,qtd:it.qtd,nome:it.nome,dente:it.dente||'',descDente:it.descDente||'',precoUnit:it.precoUnit})),
+    itens: orcamento.map(it=>({procId:it.procId||null,comboId:it.comboId||null,qtd:it.qtd,nome:it.nome,dente:it.dente||'',descDente:it.descDente||'',faces:it.faces||'',precoUnit:it.precoUnit})),
     subtotal: parseFloat(subtotal.toFixed(2)),
     desconto, total,
     descCfg: {...descCfg},
@@ -8780,15 +8780,15 @@ async function finalizarVendaPac(pacId){
     id: nextVendaId++, status:'finalizada', origem: 'direta',
     formaPagamento: forma,
     pacienteId: pacId, pacienteNome: pac?.nome||'',
-    itens: orcamento.map(it=>({procId:it.procId||null,comboId:it.comboId||null,qtd:it.qtd,nome:it.nome,dente:it.dente||'',descDente:it.descDente||''})),
+    itens: orcamento.map(it=>({procId:it.procId||null,comboId:it.comboId||null,qtd:it.qtd,nome:it.nome,dente:it.dente||'',descDente:it.descDente||'',faces:it.faces||'',precoUnit:it.precoUnit})),
     subtotal: parseFloat(subtotal.toFixed(2)),
-    desconto, total, consumo: aplicado,
+    desconto, total:totalComTaxa, consumo: aplicado,
     data: new Date().toISOString(),
     dataFinal: new Date().toISOString(),
     // Extrato: pagamento integral no ato da finalização
     pagamentos: [{
       id: Date.now(),
-      valor: parseFloat(total.toFixed(2)),
+      valor: parseFloat(totalComTaxa.toFixed(2)),
       forma: forma==='debito'?'debito':forma.startsWith('credito')?'credito':'dinheiro',
       parcelas_cartao: _parCredito,
       data: new Date().toISOString(),
@@ -11278,8 +11278,25 @@ function _orcGetSel(v){
   }
   return _orcSel[v.id];
 }
+
+function orcTotalOriginalDivergente(v){
+  if(v.total==null || v.total==='') return false;
+  const bruto = (v.itens||[]).reduce((a,it)=>a+(it.precoUnit||0)*(it.qtd||1),0);
+  const original = Number(v.total);
+  const desconto = Number(v.desconto)||0;
+  return !Number.isFinite(original) || Math.round((bruto-desconto)*100)!==Math.round(original*100);
+}
 function _orcGetDesc(v){
-  if(!_orcDesc[v.id]) _orcDesc[v.id]={tipo:'pct',valor:0};
+  if(!_orcDesc[v.id]){
+    const guardado = Number(v.desconto)||0;
+    const sub = Number(v.subtotal)||0;
+    const cfg = v.descCfg;
+    const pct = Number(cfg?.val)||0;
+    const confirmaPct = cfg?.tipo==='pct' && pct>0 && Math.round(sub*pct)===Math.round(guardado*100);
+    _orcDesc[v.id]=confirmaPct
+      ? {tipo:'pct',valor:pct,original:true,guardado}
+      : {tipo:guardado>0?'brl':'pct',valor:guardado,original:true,guardado};
+  }
   return _orcDesc[v.id];
 }
 function _orcCalcTotais(v){
@@ -11287,8 +11304,13 @@ function _orcCalcTotais(v){
   const desc = _orcGetDesc(v);
   const subtotalSel = (v.itens||[]).reduce((a,it,i)=> sel.has(i) ? a+(it.precoUnit||0)*(it.qtd||1) : a, 0);
   let descAmt = desc.tipo==='pct' ? subtotalSel*(desc.valor/100) : desc.valor;
-  descAmt = Math.min(descAmt, subtotalSel);
-  const totalSemTaxa = Math.max(0, subtotalSel - descAmt);
+  if(desc.original){
+    const base = (v.itens||[]).reduce((a,it)=>a+(it.precoUnit||0)*(it.qtd||1),0);
+    // A seleção parcial leva apenas sua parte proporcional do desconto salvo.
+    descAmt = base>0 ? Math.round(desc.guardado*(subtotalSel/base)*100)/100 : 0;
+  }
+  descAmt = Math.max(0,Math.min(descAmt, subtotalSel));
+  const totalSemTaxa = Math.round(Math.max(0, subtotalSel - descAmt)*100)/100;
   // Aplica taxa da maquininha
   const forma = v.formaPagamento||'';
   let taxa = 0;
@@ -11420,7 +11442,10 @@ function pacRenderOrcamentos(pacId){
     }).join('');
 
     // Controles de desconto (só em orçamentos abertos)
+    const revisarOriginal = isOrc && desc.original && orcTotalOriginalDivergente(v)
+      ? `<p role="status" style="color:#825100;">Total original: ${fmtBRL(v.total||0)}; desconto salvo: ${fmtBRL(v.desconto||0)}. Os valores não conferem. Revise o desconto abaixo antes de finalizar.</p>` : '';
     const descontoHtml = isOrc ? `
+      ${revisarOriginal}
       <div style="margin-bottom:10px;">
         <label style="display:block;font-size:11px;font-weight:700;color:var(--rose-text);text-transform:uppercase;margin-bottom:6px;">Desconto nos itens selecionados</label>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -11639,6 +11664,10 @@ async function _pacFinalizarItensSelecionados(vendaId, pacId){
   }
   const sel = _orcGetSel(v);
   const desc = _orcGetDesc(v);
+  if(desc.original && orcTotalOriginalDivergente(v)){
+    showToast('O total salvo não confere com os itens e o desconto. Revise o desconto antes de fechar a venda.','warn');
+    return;
+  }
   if(sel.size===0){ showToast('Selecione ao menos um item para finalizar.','warn'); return; }
 
   const profId = document.getElementById('venda-prof-'+vendaId)?.value || '';
@@ -11735,8 +11764,9 @@ async function _pacFinalizarItensSelecionados(vendaId, pacId){
     v.planoIds = planoIdsRest;
     const novoSub = itensRest.reduce((a,it)=>(a+(it.precoUnit||0)*(it.qtd||1)),0);
     v.subtotal = parseFloat(novoSub.toFixed(2));
-    v.desconto = 0;
-    v.total    = parseFloat(novoSub.toFixed(2));
+    const descRest = desc.original ? Math.max(0,Math.min(novoSub,Math.round((desc.guardado-descAmt)*100)/100)) : 0;
+    v.desconto = descRest;
+    v.total    = parseFloat(Math.max(0,novoSub-descRest).toFixed(2));
     // Reseta estado de checkboxes para a venda original (agora com menos itens)
     delete _orcSel[vendaId];
     delete _orcDesc[vendaId];
