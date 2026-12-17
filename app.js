@@ -8735,7 +8735,7 @@ async function salvarOrcPac(pacId){
   const venda = {
     id: nextVendaId++, status:'orcamento', origem: 'orcamento',
     pacienteId: pacId, pacienteNome: pac?.nome||'',
-    itens: orcamento.map(it=>({procId:it.procId||null,comboId:it.comboId||null,qtd:it.qtd,nome:it.nome,dente:it.dente||'',descDente:it.descDente||''})),
+    itens: orcamento.map(it=>({procId:it.procId||null,comboId:it.comboId||null,qtd:it.qtd,nome:it.nome,dente:it.dente||'',descDente:it.descDente||'',precoUnit:it.precoUnit})),
     subtotal: parseFloat(subtotal.toFixed(2)),
     desconto, total,
     descCfg: {...descCfg},
@@ -10455,7 +10455,7 @@ function pacOdontoUpsertItemOrc(proc, dente, faces){
     faces: tipo === 'global' ? '' : (faces || ''),
     total: preco * qtd
   };
-  if(idx >= 0) pacOdontoOrcList[idx] = item;
+  if(idx >= 0) pacOdontoOrcList[idx] = {...pacOdontoOrcList[idx], faces:item.faces};
   else pacOdontoOrcList.push(item);
 }
 
@@ -10600,17 +10600,22 @@ async function pacOdontoSalvarOrc(){
   const venda = {
     id: nextVendaId++, status:'orcamento', origem:'odontograma',
     pacienteId: pacId, pacienteNome: pac?.nome||'',
-    itens: pacOdontoOrcList.map(it=>({procId:it.procId,qtd:it.qtd,nome:it.nome,dente:it.dentes,descDente:''})),
+    itens: pacOdontoOrcList.map(it=>({procId:it.procId,qtd:it.qtd,nome:it.nome,dente:it.dentes,descDente:'',faces:it.faces||'',precoUnit:it.precoUnit})),
     subtotal: parseFloat(total.toFixed(2)),
     desconto: 0, total: parseFloat(total.toFixed(2)),
     data: new Date().toISOString()
   };
   vendas.push(venda);
   showLoading(true); const _eOdont=await saveFinanceiro(); showLoading(false);
+  if(_eOdont){
+    const index = vendas.indexOf(venda);
+    if(index !== -1) vendas.splice(index,1);
+    showToast('Erro ao salvar orçamento: '+_eOdont.message,'error');
+    return;
+  }
   pacOdontoOrcList = [];
   pacOdontoRenderOrcLista();
-  if(!_eOdont) showToast('Orçamento salvo! Veja em Financeiro → Vendas.');
-  else showToast('Erro ao salvar orçamento: '+_eOdont.message,'error');
+  showToast('Orçamento salvo! Veja em Financeiro → Vendas.');
 }
 
 
@@ -11552,8 +11557,20 @@ async function pacFinalizarVendaLista(vendaId, pacId){
 
 
 // Finaliza apenas os itens selecionados do orçamento; os demais ficam aprovados (pendentes)
+const _orcamentosFinalizando = new Set();
 async function pacFinalizarItensSelecionados(vendaId, pacId){
-  const v = vendas.find(x=>x.id===vendaId); if(!v) return;
+  if(_orcamentosFinalizando.has(vendaId)) return;
+  _orcamentosFinalizando.add(vendaId);
+  try { await _pacFinalizarItensSelecionados(vendaId, pacId); }
+  finally { _orcamentosFinalizando.delete(vendaId); }
+}
+async function _pacFinalizarItensSelecionados(vendaId, pacId){
+  const v = vendas.find(x=>x.id===vendaId);
+  if(!v || v.status!=='orcamento' || String(v.pacienteId)!==String(pacId)) return;
+  if((v.itens||[]).some(i=>i.precoUnit==null || i.precoUnit==='' || !Number.isFinite(Number(i.precoUnit)) || Number(i.precoUnit)<0)){
+    showToast('Este orçamento tem item sem valor unitário salvo. Confira o valor original antes de finalizar.','warn');
+    return;
+  }
   const sel = _orcGetSel(v);
   const desc = _orcGetDesc(v);
   if(sel.size===0){ showToast('Selecione ao menos um item para finalizar.','warn'); return; }
@@ -11568,7 +11585,7 @@ async function pacFinalizarItensSelecionados(vendaId, pacId){
   const {subtotalSel, descAmt, total: totalFinal} = _orcCalcTotais(v);
 
   let entradaVal = parseFloat(document.getElementById('orc-entrada-'+vendaId)?.value)||0;
-  if(entradaVal>totalFinal){ showToast('Entrada não pode ser maior que o total.','error'); return; }
+  if(entradaVal<0 || entradaVal>totalFinal){ showToast('A entrada deve estar entre zero e o total.','error'); return; }
   const formaPag = v.formaPagamento||'';
   const temEntrada = entradaVal>0 && entradaVal<totalFinal;
 
@@ -11576,11 +11593,6 @@ async function pacFinalizarItensSelecionados(vendaId, pacId){
   if(!confirm(`Finalizar ${itensSel.length} item(ns) por ${fmtBRL(totalFinal)}?${msgEntrada}\n${itensRest.length>0?itensRest.length+' item(ns) ficará(ão) pendente(s) para a próxima visita.':''}`)) return;
 
   showLoading(true);
-
-  // 1. Desconta estoque dos itens selecionados
-  const itensProc = itensSel.filter(i=>i.procId).map(i=>({procId:i.procId,qtd:i.qtd||1}));
-  const consumo   = computeConsumo(itensProc);
-  const aplicado  = aplicarBaixaEstoque(consumo);
 
   // 2. Marca planoIds dos itens selecionados como 'realizado'
   // Preferência: planoId gravado no próprio item (à prova de remoção/consolidação);
@@ -11599,6 +11611,10 @@ async function pacFinalizarItensSelecionados(vendaId, pacId){
     const pl = pacPlanoList.find(p=>p.id===pid);
     if(pl) pl.status='realizado';
   }
+
+  const itensProc = itensSel.filter(i=>i.procId).map(i=>({procId:i.procId,qtd:i.qtd||1}));
+  const consumo   = computeConsumo(itensProc);
+  const aplicado  = aplicarBaixaEstoque(consumo);
 
   // Monta array de pagamentos
   const _pagamentos = [];
