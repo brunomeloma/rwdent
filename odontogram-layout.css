@@ -1,0 +1,21 @@
+/* Odontogram: retain the clinical color legend and make interaction explicit. */
+.odonto-arcada{gap:6px;padding:10px 6px 14px;scrollbar-width:thin;scrollbar-color:#ca9b87 #f8eee7;overscroll-behavior-inline:contain}
+.odonto-arcada::-webkit-scrollbar{display:block;height:7px}
+.odonto-arcada::-webkit-scrollbar-thumb{background:#ca9b87;border-radius:8px}
+.odonto-arcada .odonto-dente-wrap{width:69px;min-width:69px;padding:4px 2px 6px;border:1px solid #ebdcd0;border-radius:12px;background:#fffcfa;cursor:default;gap:7px}
+.odonto-arcada .odonto-dente-wrap:hover{transform:none;background:#fbefe7}
+.odonto-arcada .odonto-dente-wrap.selected{border-color:#a7553e;background:#f8e6dc;box-shadow:0 0 0 1px #a7553e}
+.odonto-arcada .odonto-tooth-button{appearance:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:62px;min-height:92px;padding:4px 2px;border:0;border-radius:8px;background:transparent;color:#684637;cursor:pointer;touch-action:manipulation}
+.odonto-tooth-button:hover,.odonto-tooth-button:active{background:#f1ded1}
+.odonto-arcada .ot-num{font-size:12px;line-height:1.2;font-weight:800}
+.odonto-arcada .odonto-tooth-svg{width:49px;height:72px;overflow:visible}
+.odonto-arcada .odonto-facegrid{width:62px;height:62px}
+.odonto-arcada .odonto-facecell.face-c{left:29%;top:29%;width:42%;height:42%}
+.odonto-arcada .odonto-facecell.face-v,.odonto-arcada .odonto-facecell.face-l{left:10%;width:80%;height:29%}
+.odonto-arcada .odonto-facecell.face-m,.odonto-arcada .odonto-facecell.face-d{top:10%;width:29%;height:80%}
+.odonto-arcada .odonto-facecell{touch-action:manipulation}
+.odonto-arcada .ot-face-grid{max-width:100%;height:auto;overflow:visible;touch-action:manipulation}
+.odonto-arcada .fg-zone{outline:none}
+.odonto-arcada .fg-zone:focus-visible>*{stroke:#713b26;stroke-width:2}
+.odonto-arcada .odonto-tooth-button:focus-visible,.odonto-arcada .odonto-facecell:focus-visible{outline:2px solid #7a3020;outline-offset:2px;z-index:3}
+@media(prefers-reduced-motion:reduce){.odonto-arcada .odonto-dente-wrap,.odonto-arcada .odonto-tooth-svg{transition:none}}
