@@ -2028,6 +2028,7 @@
             <div class="form-group" style="grid-column:1/-1;"><label><i class="ti ti-star" style="font-size:14px;"></i> Link de avaliação (Google, opcional)</label><input type="url" id="cfg-google-review-link" placeholder="Cole o link de avaliação do Google Meu Negócio"/><div style="font-size:10px;color:var(--rose-text);margin-top:3px;">Se preenchido, o botão "Pedir avaliação" na Home já manda esse link junto na mensagem.</div></div>
           </div>
           <hr style="border-color:var(--rose-light);margin:24px 0;"/>
+          </div><!-- /dono-only: identidade e conta da clínica -->
           <h2 style="font-size:13px;font-weight:700;color:var(--rose-dark);margin-bottom:14px;display:flex;align-items:center;gap:8px;text-transform:uppercase;letter-spacing:.5px;"><i class="ti ti-route"></i> Tour guiado</h2>
           <p style="font-size:12px;color:var(--rose-text);margin-bottom:14px;">Um passo a passo rápido pelas telas principais — bom pra ensinar alguém novo a usar o sistema sem precisar ficar explicando tudo.</p>
           <button class="btn-secondary" onclick="iniciarTour()"><i class="ti ti-player-play"></i> Rever o tour guiado</button>
@@ -2087,7 +2088,7 @@
             <input type="file" id="import-estoque-input" accept=".json" style="display:none" onchange="importarEstoque(this)">
           </div>
 
-          </div><!-- /dono-only: tudo acima é só do responsável da clínica -->
+          <!-- configurações operacionais: acessíveis à equipe da própria clínica -->
 
           <hr style="border-color:var(--rose-light);margin:24px 0;"/>
           <h2 style="font-size:13px;font-weight:700;color:var(--rose-dark);margin-bottom:14px;display:flex;align-items:center;gap:8px;text-transform:uppercase;letter-spacing:.5px;"><i class="ti ti-lock"></i> Alterar senha</h2>
@@ -2250,7 +2251,7 @@
   <div style="color:var(--rose-text);font-size:14px;">Carregando...</div>
 </div>
 
-<script src="app.js?v=99"></script>
+<script src="app.js?v=101"></script>
 <script src="rw-calendar.js?v=2"></script>
 <script src="rw-shell.js?v=3" defer></script>
 
