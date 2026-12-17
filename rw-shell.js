@@ -1,7 +1,7 @@
 /* Acessibilidade da interface existente (sem chamadas de rede). */
 (function(){
  'use strict';
- const iconNames=[
+ const iconNames=[[/removerAgendamento\(/,'Excluir agendamento'],
   [/calNavigate\(-1\)/,'Período anterior'],[/calNavigate\(1\)/,'Próximo período'],[/calFullscreen\(/,'Alternar tela cheia do calendário'],
   [/galeriaLbClose\(/,'Fechar galeria'],[/galeriaLbNav\(-1\)/,'Imagem anterior'],[/galeriaLbNav\(1\)/,'Próxima imagem'],
   [/fecharBuscaGlobal\(/,'Fechar busca'],[/tnClose\(/,'Fechar menu'],[/location\.reload\(/,'Recarregar página']
@@ -17,6 +17,9 @@
    const match=iconNames.find(([pattern])=>pattern.test(code));
    if(match)b.setAttribute('aria-label',match[1]);
   });
+  // Existing clickable patient rows remain wired to their original handlers.
+  const rows=root.matches?.('#pac-dropdown [onmousedown],.appt-info[onclick]')?[root,...root.querySelectorAll('#pac-dropdown [onmousedown],.appt-info[onclick]')]:root.querySelectorAll('#pac-dropdown [onmousedown],.appt-info[onclick]');
+  rows.forEach(row=>{if(row.dataset.rwKeyboard)return;row.dataset.rwKeyboard='1';row.setAttribute('role','button');row.tabIndex=0;row.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(row.hasAttribute('onmousedown'))row.dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));else row.click();}})});
   root.querySelectorAll('.form-group').forEach(g=>{
     const label=g.querySelector('label');const control=g.querySelector('input[id],select[id],textarea[id]');
     if(label&&control&&!label.htmlFor)label.htmlFor=control.id;

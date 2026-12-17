@@ -11,7 +11,7 @@ html:not(.dark-mode),html:not(.dark-mode) body{background:var(--rw-bg);color:var
 #app .topnav-right{margin-left:auto}
 #app .topnav-right .topnav-item,#app .mobile-reload-btn{color:var(--rose-dark)!important;background:var(--rose-lighter)!important;border:1px solid var(--rw-line)!important;border-radius:11px!important;width:42px;height:42px;padding:0!important;justify-content:center}
 #app .topnav-right .topnav-item:hover,#app .topnav-right .topnav-item.active{background:var(--rose-light)!important;box-shadow:none!important}
-#app .topnav-avatar{min-width:40px;min-height:40px;border-radius:12px;background:var(--rose-lighter);color:var(--rose-dark);border:1px solid var(--rose-light);box-shadow:none;font:700 12px inherit}
+#app .topnav-avatar{min-width:40px;min-height:40px;border-radius:12px;background:var(--rose-lighter);color:var(--rose-dark);border:1px solid var(--rose-light);box-shadow:none;font-size:12px;font-weight:700;font-family:inherit}
 #app .topnav-avatar:hover{transform:none;border-color:var(--rose)}
 #app .page-content{padding-top:calc(var(--header-h) + 12px)!important;background:var(--rw-bg);min-height:100vh;min-height:100dvh;min-width:0}
 #app .content{max-width:1480px;width:100%;padding:24px clamp(16px,2.7vw,40px);min-width:0}
@@ -116,3 +116,19 @@ html:not(.dark-mode),html:not(.dark-mode) body{background:var(--rw-bg);color:var
 @media(prefers-reduced-motion:reduce){#app button,#app a,#app .tn-dropdown{transition:none!important;animation:none!important}}
 /* The existing demo/trial banner must not cover the screen. */
 body.demo-mode #app .page-content{padding-top:calc(var(--header-h) + 48px)!important}
+
+/* Tested on 390px and 360px: avoid the legacy column+flex-basis combination
+   which stretched each agenda card by hundreds of pixels. */
+@media(max-width:768px){
+ #app .appt-item{display:flex!important;flex-direction:row!important;flex-wrap:wrap!important;align-items:center!important;gap:8px!important;min-height:0}
+ #app .appt-item .appt-time{width:auto;flex:0 0 auto;min-width:72px}
+ #app .appt-item .appt-info{flex:1 1 120px;min-width:0;max-width:100%}
+ #app .appt-item .appt-info .name,#app .appt-item .appt-info .detail{white-space:normal;overflow-wrap:anywhere;display:block;overflow:visible}
+ #app .appt-item .appt-badge{margin-right:auto}
+ #app .appt-item>button,#app .appt-item>a.btn-secondary{flex:0 0 44px;min-width:44px!important;min-height:44px!important;padding:8px!important;display:inline-flex!important;justify-content:center;align-items:center}
+ #app .mobile-nav-item{font-size:11px!important}
+}
+#app .topnav-right .ti,#app .mobile-reload-btn .ti{font-size:19px!important}
+#app .appt-item>button .ti,#app .appt-item>a .ti{font-size:18px!important}
+#app .mobile-nav-item .ti{display:flex;align-items:center;justify-content:center}
+#app .mobile-nav-item .ti::before{flex-shrink:0}
