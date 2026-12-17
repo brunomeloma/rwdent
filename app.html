@@ -41,7 +41,7 @@
 <link rel="stylesheet" href="layout-fixes.css"/>
 <link rel="stylesheet" href="rw-clinic-layout.css?v=3"/>
 <link rel="stylesheet" href="odontogram-layout.css?v=1"/>
-<link rel="stylesheet" href="rw-calendar.css?v=1"/>
+<link rel="stylesheet" href="rw-calendar.css?v=2"/>
 </head>
 <body>
 <div id="toast" class="toast"></div>
@@ -2194,7 +2194,7 @@
     <div class="mobile-nav-items">
       <button class="mobile-nav-item admin-geral-only" data-tab="admin" onclick="switchTab('admin')" aria-label="Painel" style="display:none;"><i class="ti ti-layout-dashboard"></i><span>Painel</span></button>
       <button class="mobile-nav-item active clinica-nav" data-tab="home" onclick="switchTab('home')" aria-label="Início"><i class="ti ti-home"></i><span>Início</span></button>
-      <button class="mobile-nav-item clinica-nav" data-tab="lista" onclick="switchTab('lista')" aria-label="Agenda"><i class="ti ti-calendar-event"></i><span>Agenda</span></button>
+      <button class="mobile-nav-item clinica-nav" data-tab="calendario" onclick="switchTab('calendario')" aria-label="Agenda"><i class="ti ti-calendar-event"></i><span>Agenda</span></button>
       <button class="mobile-nav-item clinica-nav" data-tab="pacientes" onclick="switchTab('pacientes')" aria-label="Pacientes"><i class="ti ti-users"></i><span>Pacientes</span></button>
       <button class="mobile-nav-item clinica-nav" data-tab="venda_rapida" onclick="switchTab('venda_rapida')" aria-label="Venda"><i class="ti ti-shopping-cart"></i><span>Venda</span></button>
       <button class="mobile-nav-item clinica-nav" id="mobile-mais-btn" onclick="toggleMobileMore()" aria-label="Mais"><i class="ti ti-grid-dots"></i><span>Mais</span></button>
@@ -2209,7 +2209,7 @@
       <div class="mobile-more-grid">
         <button onclick="toggleMobileMore();abrirBuscaGlobal()"><i class="ti ti-search"></i>Buscar</button>
         <button onclick="switchTab('agendar');toggleMobileMore()"><i class="ti ti-calendar-plus"></i>Agendar</button>
-        <button onclick="switchTab('calendario');toggleMobileMore()"><i class="ti ti-calendar-month"></i>Calendário</button>
+        <button onclick="switchTab('lista');toggleMobileMore()"><i class="ti ti-calendar-event"></i>Agenda em lista</button>
         <button onclick="switchTab('financeiro');toggleMobileMore()"><i class="ti ti-chart-bar"></i>Financeiro</button>
         <button onclick="switchTab('vendas_fin');toggleMobileMore()"><i class="ti ti-receipt"></i>Vendas</button>
         <button onclick="switchTab('procedimentos_fin');toggleMobileMore()"><i class="ti ti-list-check"></i>Procedimentos</button>
@@ -2244,8 +2244,8 @@
 </div>
 
 <script src="app.js?v=99"></script>
-<script src="rw-calendar.js?v=1"></script>
-<script src="rw-shell.js?v=2" defer></script>
+<script src="rw-calendar.js?v=2"></script>
+<script src="rw-shell.js?v=3" defer></script>
 
 <!-- ══ MODAL RELATÓRIO MENSAL ══ -->
 <div class="modal-overlay" id="modal-relatorio" onclick="if(event.target===this)closeModal('modal-relatorio')" style="align-items:flex-start;padding-top:40px;overflow-y:auto;">

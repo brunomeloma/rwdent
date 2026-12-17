@@ -184,3 +184,28 @@
  #cal-card .rw-cal-metric strong{font-size:21px}
  #cal-card .rw-cal-metric span{font-size:9.5px;overflow-wrap:anywhere;line-height:1.15}
 }
+
+/* Priorize mostrar consultas acima da dobra do celular. */
+#cal-card .rw-cal-week{align-items:start}
+@media(max-width:768px){
+ #app #cal-card .cal-toolbar{gap:9px!important;padding-bottom:10px!important;margin-bottom:10px!important}
+ #app #cal-card .rw-cal-field.search-field>label{display:none!important}
+ #cal-card .rw-cal-filters{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px}
+ #cal-card .rw-cal-field.search-field{grid-column:1;min-width:0}
+ #cal-card .rw-cal-extra-filters{grid-column:2}
+ #cal-card .rw-cal-extra-filters summary{font-size:0;min-height:44px;min-width:47px;padding:8px}
+ #cal-card .rw-cal-extra-filters summary .ti{font-size:18px}
+ #cal-card .rw-cal-extra-filters summary::after{font-size:15px}
+ #cal-card .rw-cal-filters:has(.rw-cal-extra-filters[open]){grid-template-columns:1fr}
+ #cal-card .rw-cal-filters:has(.rw-cal-extra-filters[open]) .rw-cal-extra-filters{grid-column:1/-1}
+ #cal-card .rw-cal-filters:has(.rw-cal-extra-filters[open]) .rw-cal-extra-filters summary{font-size:12px;min-height:36px}
+ #cal-card .rw-cal-filters:has(.rw-cal-extra-filters[open]) .rw-cal-extra-filters summary .ti{font-size:14px}
+ #app #cal-card .rw-cal-field.search-field input{font-size:15px!important}
+ #cal-card .rw-cal-metric{min-height:57px;padding:7px 6px}
+ #cal-card #cal-summary-slot{margin-bottom:10px}
+ #cal-card .rw-cal-strip{margin-bottom:12px}
+ #cal-card .rw-cal-daychip{min-height:56px;padding:6px 2px 4px}
+ #cal-card .rw-cal-section-head{margin:4px 0 9px}
+ #cal-card .rw-cal-section-head h3{margin:0}
+ #cal-card .rw-cal-daygroup{margin-bottom:13px}
+}

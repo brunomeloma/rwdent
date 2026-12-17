@@ -37,7 +37,7 @@
   }
   function summary(container,list,period){container.replaceChildren();const wrap=node('div','rw-cal-summary');wrap.setAttribute('aria-label','Resumo '+period);const counts={total:list.length,confirmado:0,compareceu:0,agendado:0,faltou:0,cancelado:0,remarcado:0};
     list.forEach(a=>counts[state(a)]=(counts[state(a)]||0)+1);
-    [{n:counts.total,l:'Atendimentos',k:'total'},{n:counts.confirmado+counts.compareceu,l:'Confirm. / feitos',k:'confirmado'},{n:counts.agendado,l:'A confirmar',k:'agendado'},{n:counts.faltou+counts.cancelado,l:'Faltas / canc.',k:'faltou'}].forEach(m=>{const cell=node('div','rw-cal-metric rw-cal-'+m.k);cell.append(node('strong','',m.n),node('span','',m.l));wrap.append(cell)});container.append(wrap);
+    [{n:counts.total,l:'Consultas',k:'total'},{n:counts.confirmado+counts.compareceu,l:'Confirm. / feitos',k:'confirmado'},{n:counts.agendado,l:'A confirmar',k:'agendado'},{n:counts.faltou+counts.cancelado,l:'Faltas / canc.',k:'faltou'}].forEach(m=>{const cell=node('div','rw-cal-metric rw-cal-'+m.k);cell.append(node('strong','',m.n),node('span','',m.l));wrap.append(cell)});container.append(wrap);
   }
   function strip(container,list){
     const section=node('div','rw-cal-strip');section.setAttribute('aria-label','Escolher dia desta semana');
@@ -45,7 +45,7 @@
     container.append(section);
   }
   function dayList(container,list,iso){
-    const head=node('div','rw-cal-section-head');const left=node('div');left.append(node('span','rw-cal-kicker','ATENDIMENTOS DO DIA'),node('h3','',capitalize(dateText(dateAt(iso),{weekday:'long',day:'numeric',month:'long'}))));head.append(left,node('span','rw-cal-small',''+list.length+' atendimento(s)'));container.append(head);
+    const head=node('div','rw-cal-section-head');const left=node('div');left.append(node('h3','',iso===hoje()?'Atendimentos de hoje':'Atendimentos do dia'));head.append(left,node('span','rw-cal-small',''+list.length+' atendimento(s)'));container.append(head);
     const groups=[['Manhã',a=>Number(time(a).slice(0,2))<12],['Tarde e noite',a=>Number(time(a).slice(0,2))>=12],['Sem horário',a=>!/^\d{2}:\d{2}$/.test(time(a))]];
     if(!list.length)emptyDay(container,iso);
     else for(const [label,test] of groups){const rows=list.filter(a=>label==='Sem horário'?test(a):/^\d{2}:\d{2}$/.test(time(a))&&test(a));if(!rows.length)continue;const group=node('section','rw-cal-daygroup');group.append(node('div','rw-cal-group-label',label));rows.forEach(a=>group.append(eventCard(a)));container.append(group)}
