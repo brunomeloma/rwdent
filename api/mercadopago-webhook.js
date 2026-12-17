@@ -1,80 +1,59 @@
 const { createClient } = require('@supabase/supabase-js');
 const crypto = require('crypto');
 
-// Recebe os avisos do Mercado Pago (assinatura autorizada, pagamento
-// mensal aprovado, etc.) e aprova a clínica sozinho — sem admin precisar
-// clicar em nada. Segurança em duas camadas:
-// 1) Verifica a assinatura HMAC do cabeçalho x-signature (MERCADOPAGO_WEBHOOK_SECRET)
-//    — mas só como alerta/log, nunca bloqueia sozinha (se o formato mudar
-//    e a verificação falhar por bug nosso, não pode travar pagamento real).
-// 2) A decisão de verdade NUNCA confia no conteúdo do aviso em si — sempre
-//    busca o estado real de volta na API do Mercado Pago usando o Access
-//    Token antes de liberar qualquer clínica. Essa é a proteção que
-//    realmente importa.
-//
-// Configurar em Mercado Pago → Developers → sua aplicação → Webhooks:
-// URL de produção = https://SEU-DOMINIO/api/mercadopago-webhook
-// Eventos: "Planos e assinaturas" (preapproval) e "Pagamentos" (payment).
+// Processa somente Webhooks assinados do Mercado Pago. IPN legado não permite
+// validar a chave secreta e não é aceito. Antes de promover, confirmar no
+// painel da mesma aplicação os tópicos Planos e assinaturas e Pagamentos,
+// a URL deste endpoint e a entrega assinada dos tópicos no ambiente de teste.
+// https://www.mercadopago.com.br/developers/pt/docs/subscriptions/additional-content/your-integrations/notifications/webhooks
 
 const DIAS_ACESSO_POR_CICLO = 31; // um pouco mais que 30 pra dar folga
 
-function verificarAssinatura(req, secret) {
-  try {
-    if (!secret) return null;
-    const xSignature = req.headers['x-signature'];
-    const xRequestId = req.headers['x-request-id'];
-    if (!xSignature || !xRequestId) return null;
-    const partes = {};
-    xSignature.split(',').forEach(p => {
-      const [k, v] = p.split('=');
-      if (k && v) partes[k.trim()] = v.trim();
-    });
-    if (!partes.ts || !partes.v1) return null;
-    const dataId = (req.query && req.query['data.id']) || '';
-    const manifest = `id:${String(dataId).toLowerCase()};request-id:${xRequestId};ts:${partes.ts};`;
-    const hash = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
-    return hash === partes.v1;
-  } catch (e) {
-    console.error('[mp-webhook] erro ao verificar assinatura:', e.message);
-    return null;
+function verificarAssinatura(req, secret, dataId) {
+  const signature = req.headers?.['x-signature'];
+  const requestId = req.headers?.['x-request-id'];
+  if (typeof signature !== 'string' || typeof requestId !== 'string' ||
+      !/^[a-z0-9._:-]+$/i.test(requestId) || typeof dataId !== 'string' ||
+      !/^[a-z0-9_-]+$/i.test(dataId)) return false;
+  const parts = new Map();
+  for (const part of signature.split(',')) {
+    const [key, value, extra] = part.split('=').map(v => v.trim());
+    if (!key || !value || extra !== undefined || parts.has(key)) return false;
+    parts.set(key, value);
   }
+  const ts = parts.get('ts') || '';
+  const v1 = parts.get('v1') || '';
+  if (!/^\d{10,13}$/.test(ts) || !/^[0-9a-f]{64}$/i.test(v1)) return false;
+  const manifest = `id:${dataId.toLowerCase()};request-id:${requestId};ts:${ts};`;
+  const expected = crypto.createHmac('sha256', secret).update(manifest).digest();
+  return crypto.timingSafeEqual(expected, Buffer.from(v1, 'hex'));
 }
 
 module.exports = async function handler(req, res) {
-  // Mercado Pago espera 200 rápido — responde cedo e loga qualquer
-  // problema, em vez de deixar a requisição pendurada.
+  if (req.method !== 'POST') return res.status(405).json({ ok: false });
   const cleanStr = s => String(s || '').replace(/[^\x20-\x7E]/g, '').trim();
   const supabaseUrl    = cleanStr(process.env.SUPABASE_URL);
   const serviceRoleKey = cleanStr(process.env.SUPABASE_SERVICE_ROLE_KEY);
   const mpToken         = cleanStr(process.env.MERCADOPAGO_ACCESS_TOKEN);
   const webhookSecret    = cleanStr(process.env.MERCADOPAGO_WEBHOOK_SECRET);
 
-  if (!supabaseUrl || !serviceRoleKey || !mpToken) {
-    console.error('[mp-webhook] variáveis de ambiente ausentes.');
-    return res.status(200).json({ ok: true }); // sempre 200 pro MP não ficar retentando à toa
-  }
-
-  // assinaturaOk: true = bateu | false = presente e NÃO bateu (bloqueia) |
-  // null = inconclusivo (sem secret configurado, ou aviso sem os cabeçalhos
-  // de assinatura — formato IPN antigo às vezes não manda) — nesse caso
-  // deixa passar, já que não dá pra concluir nada. Endpoint já estável há
-  // um tempo, então uma assinatura presente e errada agora é motivo real
-  // pra bloquear, não só logar (achado em pentest interno).
-  const assinaturaOk = verificarAssinatura(req, webhookSecret);
-  if (assinaturaOk === false) {
-    console.warn('[mp-webhook] BLOQUEADO: assinatura x-signature presente mas não bateu — aviso não é genuíno, ignorando.');
-    return res.status(200).json({ ok: true }); // 200 pro MP não reenviar, mas não processa nada
+  if (!supabaseUrl || !serviceRoleKey || !mpToken || !webhookSecret) {
+    console.error('[mp-webhook] configuração obrigatória ausente.');
+    return res.status(503).json({ ok: false });
   }
 
   const body = req.body || {};
   const query = req.query || {};
-  // Mercado Pago manda o tipo/id tanto no corpo (Webhooks novos) quanto
-  // via querystring (formato IPN mais antigo) — cobre os dois.
-  const tipo = body.type || body.topic || query.type || query.topic || '';
-  const id   = (body.data && body.data.id) || query.id || query['data.id'] || '';
-
-  console.log(`[mp-webhook] recebido: tipo=${tipo} id=${id} assinaturaOk=${assinaturaOk}`);
-  if (!id) return res.status(200).json({ ok: true });
+  const id = query['data.id'];
+  if (!verificarAssinatura(req, webhookSecret, id) ||
+      (body.data?.id != null && String(body.data.id).toLowerCase() !== id.toLowerCase())) {
+    return res.status(401).json({ ok: false });
+  }
+  const tipo = body.type || query.type || '';
+  if (body.type && query.type && body.type !== query.type) return res.status(400).json({ ok: false });
+  if (!['subscription_preapproval', 'preapproval', 'payment', 'subscription_authorized_payment'].includes(tipo)) {
+    return res.status(200).json({ ok: true });
+  }
 
   const sbAdmin = createClient(supabaseUrl, serviceRoleKey);
 
