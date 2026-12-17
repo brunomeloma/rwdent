@@ -4282,8 +4282,20 @@ function _planoDentesDe(item){ return (item.dente||'').split(',').filter(Boolean
 // Item pode ter dentes adiados? Só faz sentido em item pendente com +1 dente —
 // item já aprovado/realizado tem venda vinculada, dividir ali quebraria o
 // financeiro.
+function _planoItemEmOrcamento(item){
+  const proc = procs.find(p=>p.nome===item.procedimento);
+  const dentes = [...new Set(_planoDentesDe(item).map(String).map(d=>d.trim()).filter(Boolean))];
+  const porDente = !!proc && getTipoCobranca(proc.id)==='por_dente';
+  const qtdSalva = Number(item.quantidade_dentes);
+  const qtd = porDente ? (Number.isSafeInteger(qtdSalva) && qtdSalva>0 ? qtdSalva : Math.max(1,dentes.length)) : 1;
+  const total = Math.round(_planoParseVal(item.valor)*100)/100;
+  return {procId:proc?.id||null,qtd,nome:item.procedimento,dente:dentes.join(','),
+    descDente:item.descricao||'',faces:item.face&&item.face!=='–'?item.face:'',
+    precoUnit:total/qtd,planoId:item.id};
+}
 function _planoPodeAdiarDentes(item){
-  return item.status==='pendente' && _planoDentesDe(item).length > 1;
+  const proc = procs.find(p=>p.nome===item.procedimento);
+  return item.status==='pendente' && !!proc && getTipoCobranca(proc.id)==='por_dente' && _planoDentesDe(item).length > 1;
 }
 
 function pacPlanoToggleDente(itemId, dente){
@@ -4310,8 +4322,11 @@ async function _planoSepararDentesAdiados(id){
   const adiados  = todos.filter(d=>fora.has(d));
   if(!dentro.length || !adiados.length) return true; // nada a dividir
 
-  const unit = _planoValorUnit(item);
-  const fmt  = n => n.toFixed(2).replace('.', ',');
+  if(!_planoPodeAdiarDentes(item)) return false;
+  const totalCent = Math.round(_planoParseVal(item.valor)*100);
+  const dentroCent = Math.round(totalCent*dentro.length/todos.length);
+  const adiadosCent = totalCent - dentroCent;
+  const fmt = n => n.toFixed(2).replace('.', ',');
 
   // 1) Cria PRIMEIRO a linha dos dentes adiados. Se este insert falhar, nada
   //    foi alterado ainda e nenhum dente se perde do plano.
@@ -4321,8 +4336,8 @@ async function _planoSepararDentesAdiados(id){
     dente: adiados.join(','),
     face: item.face || '–',
     procedimento: item.procedimento,
-    valor: fmt(unit*adiados.length),
-    valor_unit: fmt(unit),
+    valor: fmt(adiadosCent/100),
+    valor_unit: fmt(adiadosCent/100/adiados.length),
     quantidade_dentes: adiados.length,
     descricao: item.descricao || '',
     status: 'pendente'
@@ -4336,9 +4351,9 @@ async function _planoSepararDentesAdiados(id){
   if(eIns){ showToast('Erro ao separar os dentes adiados: '+eIns.message,'error'); return false; }
 
   // 2) Reduz a linha original só aos dentes desta aprovação
-  const upd = { dente: dentro.join(','), valor: fmt(unit*dentro.length), quantidade_dentes: dentro.length };
+  const upd = { dente: dentro.join(','), valor: fmt(dentroCent/100), valor_unit: fmt(dentroCent/100/dentro.length), quantidade_dentes: dentro.length };
   let { error: eUpd } = await _sb.from('plano_tratamento').update(upd).eq('id',id);
-  if(eUpd && /quantidade_dentes/.test(eUpd.message||'')){
+  if(eUpd && /valor_unit|quantidade_dentes/.test(eUpd.message||'')){
     ({ error: eUpd } = await _sb.from('plano_tratamento')
       .update({ dente: upd.dente, valor: upd.valor }).eq('id',id));
   }
@@ -4444,7 +4459,7 @@ async function pacAlterarStatusPlano(id, status){
         }
       }
 
-      const dentesArr = (item.dente||'').split(',').filter(Boolean).map(d=>({dente:parseInt(d)||d,procedimento:item.procedimento}));
+      const dentesArr = (item.dente||'').split(',').filter(Boolean).map(d=>({dente:parseInt(d)||d,procedimento:item.procedimento,...(item.face&&item.face!=='–'?{faces:item.face}:{})}));
       const { error: histErr } = await _sb.from('atendimentos_odonto').insert([{
         clinica_id: clinicaId, paciente_id: selectedPatientId,
         data: hoje(), procedimentos: item.procedimento, obs: item.descricao||'',
@@ -4460,24 +4475,15 @@ async function pacAlterarStatusPlano(id, status){
     if(item){
       const pacId = selectedPatientId;
       const pac = pacientes.find(p=>p.id===pacId);
-      const proc = procs.find(p=>p.nome===item.procedimento);
-      const total = parseFloat((item.valor||'0').replace(',','.'));
-      const qtd = item.quantidade_dentes||1;
-      const precoUnit = qtd > 0 ? total / qtd : total;
+      const itemVenda = _planoItemEmOrcamento(item);
+      const total = Math.round(_planoParseVal(item.valor)*100)/100;
       const venda = {
         id: nextVendaId++,
         status: 'orcamento',
         origem: 'plano_tratamento',
         pacienteId: pacId,
         pacienteNome: pac?.nome||'',
-        itens: [{
-          procId: proc?.id||null,
-          qtd: qtd,
-          precoUnit: precoUnit,
-          nome: item.procedimento,
-          dente: item.dente||'',
-          descDente: item.descricao||''
-        }],
+        itens: [itemVenda],
         subtotal: total,
         desconto: 0,
         total: total,
@@ -10255,17 +10261,7 @@ async function pacAprovarOrcamentoPlano(pacId){
 
     // Monta a venda (orçamento) só com os itens recém-aprovados
     const pac = pacientes.find(p=>p.id===pacId);
-    const itensVenda = pendentes.map(item=>{
-      const procObj = procs.find(pr=>pr.nome===item.procedimento);
-      const dentesArr = (item.dente||'').split(',').filter(Boolean);
-      const valorTotal = parseFloat((item.valor||'0').replace(',','.'))||0;
-      return {
-        procId: procObj?.id||null, qtd:1, nome:item.procedimento,
-        dente: dentesArr.join(','), descDente: item.descricao||'',
-        precoUnit: valorTotal,
-        planoId: item.id
-      };
-    });
+    const itensVenda = pendentes.map(_planoItemEmOrcamento);
     const subtotal = itensVenda.reduce((a,it)=>a+it.precoUnit*it.qtd,0);
 
     // Lê desconto e validade configurados antes de aprovar
@@ -10282,6 +10278,7 @@ async function pacAprovarOrcamentoPlano(pacId){
       itens: itensVenda,
       subtotal: parseFloat(subtotal.toFixed(2)),
       desconto: parseFloat(_descAmt.toFixed(2)),
+      descCfg:{tipo:_descTipo,val:_descVal},
       total: parseFloat(_totalFinal.toFixed(2)),
       planoIds: pendentes.map(i=>i.id),
       validade: _validade,
