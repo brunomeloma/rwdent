@@ -9,7 +9,7 @@
  const ci=clinic.id;
  const pts=['Paciente Ana (teste)','Paciente Bruno (teste)','Paciente Camila (teste)','Paciente Daniel (teste)'].map((nome,i)=>({id:i+1,clinica_id:ci,nome,telefone:'',email:'',cpf:'',nascimento:'1990-01-01',plano:'Particular',notas:'Registro de teste',prontuarios:[],arquivado:false}));
  const profs=[{id:1,clinica_id:ci,nome:'Dentista demonstração',especialidade:'Clínica geral',cro:'',cor:'#d4735a',principal:true}];
- const appts=pts.map((p,i)=>({id:i+1,clinica_id:ci,paciente_id:p.id,nome:p.nome,data:date,horario:['08:30','10:00','14:00','15:30'][i],duracao:30,procedimento:['Avaliação inicial','Limpeza','Manutenção ortodôntica','Retorno'][i],telefone:'',prof_id:1,prof_nome:profs[0].nome,status:['compareceu','confirmado','agendado','agendado'][i]}));
+ const appts=pts.map((p,i)=>({id:i+1,clinica_id:ci,paciente_id:p.id,nome:p.nome,data:date,horario:['08:30','10:00','14:00','15:30'][i],duracao:30,procedimento:['Avaliação inicial','Limpeza','Manutenção ortodôntica','Retorno'][i],telefone:'',prof_id:1,prof_nome:profs[0].nome,obs:i<2?'<!--AGSTATUS:'+['compareceu','confirmado'][i]+':AGSTATUS-->':''}));
  const tables={clinicas:[clinic],clinica_membros:[],agendamentos:appts,profissionais:profs,pacientes:pts,anamneses:[],anamnese_links:[],lista_espera:[],procedimentos_dentes:[],atendimentos_odonto:[],plano_tratamento:[],log_atividades:[],
  financeiro_config:[{id:1,clinica_id:ci,procs:'[]',mats:'[]',estoque:JSON.stringify({5:{atual:37,min:20,compra:100},8:{atual:12,min:20,compra:100}}),proc_insumos:'{}',vendas:'[]',despesas:'[]',combos:'[]',updated_at:new Date().toISOString()}]};
  const err={message:'Ação externa desativada nesta demonstração.'};
