@@ -2,6 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8"/>
+<meta name="robots" content="noindex,nofollow"><meta http-equiv="Content-Security-Policy" content="connect-src 'none'; form-action 'none'; worker-src 'none'; object-src 'none'; img-src 'self' data: blob:; base-uri 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover"/>
 <meta name="description" content="RWDent — Sistema de gestão odontológica completo. Agenda, prontuário, financeiro, odontograma e muito mais para sua clínica." />
 <meta name="referrer" content="strict-origin-when-cross-origin" />
@@ -19,10 +20,10 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
 <script>
-  const SUPABASE_URL      = 'https://xdncwmxjdqiwykbcaddd.supabase.co';
-  const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhkbmN3bXhqZHFpd3lrYmNhZGRkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODEyMjMwNDMsImV4cCI6MjA5Njc5OTA0M30.9qBm7G2xg-DifQu5NPrcNIw6YG0dbVkZ725I4WhG6yM';
+  const SUPABASE_URL = 'https://fixture.invalid';
+  const SUPABASE_ANON_KEY = 'fixture-only';
 </script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="rw-fixture-db.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
 :root{
@@ -160,7 +161,7 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
 
   <!-- LADO DIREITO — LOGIN -->
   <div class="login-panel">
-    <div class="login-form">
+    <div class="login-form"><div style="padding:11px 14px;background:#fae9e0;color:#7a3020;border:1px solid #eed5c7;border-radius:12px;font-size:12px;margin-bottom:20px;"><b>AMBIENTE DE TESTE</b> · Use apenas os dados fictícios que já estão preenchidos. Não há conexão com seu estoque real.</div>
       <!-- Spinner enquanto verifica sessão -->
       <div id="panel-loading" class="init-loading">
         <div class="spinner"></div>
@@ -177,15 +178,15 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
       <div id="panel-login" style="display:none;">
         <div class="login-header">
           <h2>Bem-vindo de volta.</h2>
-          <p>Entre com suas credenciais para acessar a clínica</p>
+          <p>Entre com as credenciais fictícias preenchidas para testar.</p>
         </div>
         <div class="form-group">
           <label for="login-email">E-mail</label>
-          <input type="email" id="login-email" placeholder="clinica@email.com" autocomplete="username"/>
+          <input type="email" id="login-email" value="demo@example.test" readonly placeholder="clinica@email.com" autocomplete="username"/>
         </div>
         <div class="form-group">
           <label for="login-pass">Senha</label>
-          <div class="rw-password-field"><input type="password" id="login-pass" placeholder="Sua senha" autocomplete="current-password"/><button class="rw-password-toggle" type="button" aria-controls="login-pass" aria-label="Mostrar senha" aria-pressed="false"><i class="ti ti-eye" aria-hidden="true"></i></button></div>
+          <div class="rw-password-field"><input type="password" id="login-pass" value="demo1234" readonly placeholder="Sua senha" autocomplete="current-password"/><button class="rw-password-toggle" type="button" aria-controls="login-pass" aria-label="Mostrar senha" aria-pressed="false"><i class="ti ti-eye" aria-hidden="true"></i></button></div>
         </div>
         <button class="btn-primary" id="btn-login" onclick="doLogin()">
           <i class="ti ti-login"></i><span id="btn-login-text">Entrar</span>
