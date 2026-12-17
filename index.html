@@ -288,8 +288,8 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
 </div>
 
 <script>
-const recoveryMode = new URLSearchParams(location.search).get('reset') === '1';
 const recoveryHash = new URLSearchParams(location.hash.slice(1));
+const recoveryMode = new URLSearchParams(location.search).get('reset') === '1' || recoveryHash.get('type') === 'recovery';
 const recoveryLink = recoveryMode && recoveryHash.get('type') === 'recovery' && !!recoveryHash.get('access_token') && !!recoveryHash.get('refresh_token');
 let _sb;
 try {
