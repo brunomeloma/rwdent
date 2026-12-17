@@ -41,3 +41,10 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #d473
 @media(max-width:860px){.login-page{padding:12px;gap:0;display:block;min-height:100dvh}.login-brand{min-height:0;width:100%;padding:24px;gap:16px;border-radius:19px}.brand-logo{width:34px;height:34px}.brand-logo svg{width:26px;height:26px}.brand-title{font-size:21px}.rw-login-kicker,.rw-login-feature,.rw-login-footnote{display:none}.rw-login-copy h1{font-size:35px;margin:6px 0 10px;letter-spacing:-1.5px}.brand-subtitle{font-size:13px;line-height:1.5}.login-panel{width:100%;min-width:0;max-width:none;padding:24px 12px 30px}.login-header h2{font-size:29px}.login-header{margin-bottom:22px}.form-row{grid-template-columns:1fr 1fr;gap:10px}.login-footer{margin-top:18px}}
 @media(max-width:440px){.form-row{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}
+
+/* Login waits use the same terracotta palette. */
+.init-loading{color:#766a63;font-size:13px}
+.init-loading .spinner{width:32px;height:32px;border:3px solid #f0cfc4!important;border-top-color:#a64c36!important;background:none!important}
+#btn-login:disabled{opacity:1;cursor:wait;background:#7a3020}
+#btn-login:disabled::after{content:"";width:15px;height:15px;border:2px solid #ffffff60;border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite}
+@media(prefers-reduced-motion:reduce){#btn-login:disabled::after,.init-loading .spinner{animation:none}}
