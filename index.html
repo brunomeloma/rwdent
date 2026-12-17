@@ -163,13 +163,31 @@ body{background:#f8eff3;color:#422638}
  .brand-subtitle{grid-column:1/-1;font-size:14px;margin:0}
  .login-panel{border-radius:24px 24px 0 0;width:100%;padding:26px 20px;justify-content:flex-start}
 }
+
+:root{--rose:#18514b;--rose-dark:#113e3b;--rose-light:#d6e4de;--rose-lighter:#eaf4ef}
+body{background:#fbfaf6}
+.login-brand{border-radius:220px 220px 22px 22px;background-position:center 43%}
+.login-page{gap:5%;max-width:1250px}
+.login-panel{background:transparent;box-shadow:none;padding-inline:0}
+.brand-logo{border-radius:50%;width:56px;height:56px;color:#113e3b}
+.login-header h2,.brand-title{font-family:Georgia,serif;letter-spacing:-.04em}
+.login-header h2,.form-group label,.link-btn{color:#113e3b}
+.btn-primary{background:#113e3b;border-radius:28px}
+.tab-btn.active{border-color:#a54755}
+@media(max-width:860px){
+ .login-brand{border-radius:0;background:#113e3b;padding:20px 6%}
+ .login-panel{background:#fbfaf6;margin:0;padding:28px 6%;border-radius:0}
+ .brand-subtitle{display:none}
+ .brand-logo{height:44px;width:44px}
+ .brand-logo svg{width:32px}
+}
 </style>
 </head>
 <body>
 <div class="login-page">
   <!-- LADO ESQUERDO — BRANDING -->
   <div class="login-brand">
-    <div class="brand-logo">R</div>
+    <a class="brand-logo" href="/landing" aria-label="Conhecer o RWDent"><svg width="40" height="42" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M24 9C10 1 3 12 8 24c3 7 3 18 8 18s3-16 8-16 3 16 8 16c4 0 5-10 7-17M18 7q10 7 13 1"/><path stroke="#c47077" d="M39 5v14m-7-7h14"/></svg></a>
     <div class="brand-title">RWDent</div>
     <div class="brand-subtitle">Agenda, prontuário e financeiro em um só lugar, pensado para clínicas modernas.</div>
   </div>
@@ -192,8 +210,8 @@ body{background:#f8eff3;color:#422638}
       <!-- LOGIN -->
       <div id="panel-login" style="display:none;">
         <div class="login-header">
-          <h2>Bem-vindo de volta!</h2>
-          <p>Entre com suas credenciais para acessar a clínica</p>
+          <h2>Acesse sua clínica</h2>
+          <p>Entre com o e-mail e a senha da sua conta.</p>
         </div>
         <div class="form-group">
           <label for="login-email">E-mail</label>
@@ -209,7 +227,7 @@ body{background:#f8eff3;color:#422638}
         <div style="text-align:center;margin-top:14px;">
           <button class="link-btn" onclick="esqueciSenha()">Esqueci minha senha</button>
         </div>
-        <div class="alert error" id="login-err"></div>
+        <div class="alert error" role="alert" id="login-err"></div>
       </div>
 
       <!-- CADASTRO -->
@@ -249,7 +267,7 @@ body{background:#f8eff3;color:#422638}
         <button class="btn-primary" id="btn-cad" onclick="doCadastro()">
           <i class="ti ti-send"></i><span id="btn-cad-text">Solicitar cadastro</span>
         </button>
-        <div class="alert" id="cad-msg"></div>
+        <div class="alert" role="status" id="cad-msg"></div>
       </div>
 
       <!-- AGUARDANDO APROVAÇÃO -->
@@ -266,7 +284,7 @@ body{background:#f8eff3;color:#422638}
       <div id="panel-error" style="display:none;">
         <div class="pending-box">
           <div class="pending-icon" style="color:#b33;"><i class="ti ti-alert-triangle"></i></div>
-          <h2 style="color:#b33;">Banco não configurado</h2>
+          <h2 style="color:#b33;">Acesso indisponível</h2>
           <p id="error-detail" style="color:#b33;"></p>
           <p style="margin-top:10px;">Execute o SQL do <strong>SETUP_SUPABASE.md</strong> no Supabase e recarregue a página.</p>
         </div>
@@ -308,7 +326,7 @@ try {
     });
 } catch(e) {
   showPanel('error');
-  document.getElementById('error-detail').textContent = 'Erro ao conectar: ' + e.message;
+  document.getElementById('error-detail').textContent = 'Confira sua conexão e recarregue a página.';
 }
 
 function showPanel(name) {
@@ -334,13 +352,15 @@ function switchMode(mode) { showPanel(mode); }
 // A landing manda gente direto pro cadastro (?tab=cadastro) em vez do
 // login — usado nos botões "Teste grátis"/"Assinar", já que é aqui que a
 // senha é criada, antes de qualquer pagamento.
+const publicEntry = location.pathname === '/' && !location.search && !location.hash;
 function showLoginOuCadastro() {
+  if(publicEntry){location.replace('/landing');return;}
   const tab = new URLSearchParams(window.location.search).get('tab');
   showPanel(tab === 'cadastro' ? 'cadastro' : 'login');
 }
 
 (async () => {
-  if(!_sb) return;
+  if(!_sb){if(publicEntry)location.replace('/landing');return;}
   try {
     const { data:{ session } } = await _sb.auth.getSession();
     if(session) {
@@ -476,6 +496,7 @@ async function doCadastro() {
   msgEl.className = 'alert';
 
   if(!nome || !clinica || !email || !pass) { show('Preencha todos os campos obrigatórios.'); return; }
+  if(!document.getElementById('cad-email').validity.valid){show('Informe um e-mail válido.');return;}
   if(pass.length < 6)  { show('A senha deve ter no mínimo 6 caracteres.'); return; }
   if(pass !== pass2)   { show('As senhas não coincidem.'); return; }
 
@@ -535,10 +556,9 @@ async function esqueciSenha(){
 }
 
 document.addEventListener('keydown', e => {
-  if(e.key === 'Enter') {
-    const loginVisible = document.getElementById('panel-login').style.display !== 'none';
-    if(loginVisible) doLogin();
-  }
+  if(e.key !== 'Enter' || e.isComposing || e.repeat || e.target.tagName !== 'INPUT') return;
+  if(e.target.closest('#panel-login')) document.getElementById('btn-login').click();
+  if(e.target.closest('#panel-cadastro')) document.getElementById('btn-cad').click();
 });
 
 // Mensagens vindas do app.html (redirect)
