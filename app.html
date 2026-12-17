@@ -40,7 +40,7 @@
 <link rel="stylesheet" href="premium-design.css"/>
 <link rel="stylesheet" href="sections-premium.css"/>
 <link rel="stylesheet" href="layout-fixes.css"/>
-<link rel="stylesheet" href="rw-clinic-layout.css?v=2"/>
+<link rel="stylesheet" href="rw-clinic-layout.css?v=3"/>
 <link rel="stylesheet" href="odontogram-layout.css?v=1"/>
 </head>
 <body class="demo-mode">
@@ -104,15 +104,20 @@
 <!-- ══════ TELA DE BOOT (evita "flash" do login-screen errado antes da
      sessão ser verificada — cobre tudo até saber se mostra o painel ou
      redireciona) ══════ -->
-<div id="boot-loading">
-  <svg width="44" height="44" viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg">
-    <line x1="18" y1="14" x2="54" y2="14" stroke="#d4735a" stroke-width="5" stroke-linecap="round"/>
-    <line x1="22" y1="14" x2="22" y2="62" stroke="#d4735a" stroke-width="5" stroke-linecap="round"/>
-    <line x1="33" y1="14" x2="33" y2="62" stroke="#d4735a" stroke-width="5" stroke-linecap="round"/>
-    <path d="M33 14 Q58 14 58 33 Q58 51 33 51" fill="none" stroke="#d4735a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-    <line x1="33" y1="51" x2="56" y2="62" stroke="#d4735a" stroke-width="5" stroke-linecap="round"/>
-  </svg>
-  <div class="boot-spinner"></div>
+<div id="boot-loading" role="status" aria-live="polite">
+  <div class="rw-boot-card">
+    <span class="rw-boot-mark"><svg width="49" height="49" aria-hidden="true" focusable="false" viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg">
+    <line x1="18" y1="14" x2="54" y2="14" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+    <line x1="22" y1="14" x2="22" y2="62" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+    <line x1="33" y1="14" x2="33" y2="62" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+    <path d="M33 14 Q58 14 58 33 Q58 51 33 51" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="33" y1="51" x2="56" y2="62" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+  </svg></span>
+    <div class="rw-boot-title">RWDent</div>
+    <div class="rw-boot-sub">Gestão odontológica</div>
+    <div class="rw-boot-progress" aria-hidden="true"><span></span></div>
+    <p class="rw-boot-message">Preparando seu espaço de trabalho...</p>
+  </div>
 </div>
 
 <!-- ══════════════ LOGIN ══════════════ -->
