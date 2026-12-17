@@ -519,7 +519,8 @@ async function esqueciSenha(){
 }
 
 document.addEventListener('keydown', e => {
-  if(e.key === 'Enter') {
+  if(e.key === 'Enter' && e.target?.matches('#panel-login input')) {
+    e.preventDefault();
     const loginVisible = document.getElementById('panel-login').style.display !== 'none';
     if(loginVisible) doLogin();
   }
