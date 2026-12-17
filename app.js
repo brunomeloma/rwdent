@@ -6930,7 +6930,7 @@ function openEditProc(id){
   document.getElementById('mp-preco').value     = p.precoFinal||0;
   // Ao editar um procedimento existente, não substituir o preço salvo em prévia.
   mpPrecoEditadoManualmente = true;
-  calcProcPreview(!p._precoManual);
+  calcProcPreview(false);
   openModal('modal-proc');
 }
 let mpPrecoEditadoManualmente = false;
