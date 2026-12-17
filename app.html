@@ -41,6 +41,7 @@
 <link rel="stylesheet" href="layout-fixes.css"/>
 <link rel="stylesheet" href="rw-clinic-layout.css?v=3"/>
 <link rel="stylesheet" href="odontogram-layout.css?v=1"/>
+<link rel="stylesheet" href="rw-calendar.css?v=1"/>
 </head>
 <body>
 <div id="toast" class="toast"></div>
@@ -457,26 +458,32 @@
     <div id="tab-calendario" class="content content-cal" style="display:none;">
       <div class="card cal-card" id="cal-card">
         <div class="cal-toolbar">
-          <div class="cal-nav">
-            <button class="cal-btn" onclick="calNavigate(-1)"><i class="ti ti-chevron-left"></i></button>
-            <button class="cal-btn cal-today" onclick="calToday()">Hoje</button>
-            <button class="cal-btn" onclick="calNavigate(1)"><i class="ti ti-chevron-right"></i></button>
-            <span class="cal-range" id="cal-range"></span>
-          </div>
-          <div class="cal-tools">
-            <div class="cal-views">
-              <button class="cal-view-btn" data-view="mes" onclick="calSetView('mes')">Mês</button>
-              <button class="cal-view-btn active" data-view="semana" onclick="calSetView('semana')">Semana</button>
-              <button class="cal-view-btn" data-view="dia" onclick="calSetView('dia')">Dia</button>
+          <div class="rw-cal-heading"><div><span class="rw-cal-kicker">ORGANIZAÇÃO DA CLÍNICA</span><h1>Calendário</h1></div><button type="button" class="rw-cal-new" onclick="calNewQuick()"><i class="ti ti-plus" aria-hidden="true"></i> Agendar</button></div>
+          <div class="rw-cal-periodbar">
+            <div class="cal-nav">
+              <button type="button" class="cal-btn" onclick="calNavigate(-1)" aria-label="Período anterior"><i class="ti ti-chevron-left"></i></button>
+              <button type="button" class="cal-btn cal-today" onclick="calToday()">Hoje</button>
+              <button type="button" class="cal-btn" onclick="calNavigate(1)" aria-label="Próximo período"><i class="ti ti-chevron-right"></i></button>
             </div>
-            <select id="cal-view-mobile" class="cal-select" style="display:none;" onchange="calSetView(this.value)">
-              <option value="dia">Dia</option>
-              <option value="semana" selected>Semana</option>
-              <option value="mes">Mês</option>
-            </select>
-            <select id="cal-prof" class="cal-select" onchange="renderCalendario()"></select>
-            <button class="cal-btn" onclick="calNewQuick()"><i class="ti ti-plus"></i> Agendar</button>
-            <button class="cal-btn cal-full" onclick="calFullscreen()"><i class="ti ti-maximize"></i></button>
+            <span class="cal-range" id="cal-range" aria-live="polite"></span>
+            <div class="cal-views" role="group" aria-label="Visualização do calendário">
+              <button type="button" class="cal-view-btn" data-view="dia" onclick="calSetView('dia')">Dia</button>
+              <button type="button" class="cal-view-btn active" data-view="semana" onclick="calSetView('semana')">Semana</button>
+              <button type="button" class="cal-view-btn" data-view="mes" onclick="calSetView('mes')">Mês</button>
+            </div>
+            <select id="cal-view-mobile" hidden aria-hidden="true" style="display:none;"><option value="dia">Dia</option><option value="semana" selected>Semana</option><option value="mes">Mês</option></select>
+            <button type="button" class="cal-btn cal-full" onclick="calFullscreen()" aria-label="Alternar tela cheia"><i class="ti ti-maximize"></i></button>
+          </div>
+          <div class="rw-cal-filters">
+            <div class="rw-cal-field search-field"><label for="rw-cal-search">Buscar</label><div class="rw-cal-search-wrap"><i class="ti ti-search" aria-hidden="true"></i><input type="search" id="rw-cal-search" aria-label="Buscar paciente, procedimento ou horário" placeholder="Buscar paciente ou procedimento"></div></div>
+            <details class="rw-cal-extra-filters" id="rw-cal-extra-filters" open>
+              <summary><i class="ti ti-filter" aria-hidden="true"></i> Mais filtros e data</summary>
+              <div class="rw-cal-extra-grid">
+                <div class="rw-cal-field"><label for="cal-prof">Profissional</label><select id="cal-prof" class="cal-select" onchange="renderCalendario()"><option value="">Todos</option></select></div>
+                <div class="rw-cal-field"><label for="rw-cal-status">Status</label><select id="rw-cal-status"><option value="">Todos os status</option><option value="agendado">A confirmar</option><option value="confirmado">Confirmado</option><option value="compareceu">Compareceu</option><option value="faltou">Faltou</option><option value="remarcado">Remarcado</option><option value="cancelado">Cancelado</option></select></div>
+                <div class="rw-cal-field date-field"><label for="rw-cal-date">Ir para data</label><input type="date" id="rw-cal-date"></div>
+              </div>
+            </details>
           </div>
         </div>
         <div id="cal-summary-slot"></div>
@@ -2236,7 +2243,8 @@
   <div style="color:var(--rose-text);font-size:14px;">Carregando...</div>
 </div>
 
-<script src="app.js?v=98"></script>
+<script src="app.js?v=99"></script>
+<script src="rw-calendar.js?v=1"></script>
 <script src="rw-shell.js?v=2" defer></script>
 
 <!-- ══ MODAL RELATÓRIO MENSAL ══ -->
