@@ -8411,6 +8411,7 @@ function renderVendas(){
 function toggleVendaMat(id){ const r=document.getElementById('vd-'+id); if(r) r.style.display=r.style.display==='none'?'':'none'; }
 async function finalizarVendaSalva(id){
   const v=vendas.find(x=>x.id===id); if(!v||v.status!=='orcamento') return;
+  if((v.itens||[]).some(orcSemPrecoUnit)){ showToast('Confira os valores originais na aba Orçamentos do paciente antes de finalizar.','warn'); return; }
   if(!confirm('Finalizar venda? O estoque dos materiais usados será descontado.')) return;
   const consumo=computeConsumo(v.itens||[]);
   const aplicado=aplicarBaixaEstoque(consumo);
@@ -11313,6 +11314,68 @@ function pacOrcSetDesconto(vendaId, tipo, valor){
   pacRenderOrcamentos(v.pacienteId);
 }
 
+
+function orcSemPrecoUnit(it){
+  return it.precoUnit==null || it.precoUnit==='' || !Number.isFinite(Number(it.precoUnit)) || Number(it.precoUnit)<0;
+}
+function orcPrecoEmCentavos(texto){
+  const s = String(texto??'').trim();
+  if(!/^\d+(?:[.,]\d{1,2})?$/.test(s)) return null;
+  const [reais, centavos=''] = s.split(/[.,]/);
+  const n = Number(reais)*100+Number(centavos.padEnd(2,'0'));
+  return Number.isSafeInteger(n) ? n : null;
+}
+function orcReconciliarValores(v, digitados){
+  const original = Number(v.subtotal);
+  if(v.subtotal==null || v.subtotal==='' || !Number.isFinite(original) || original<0) return null;
+  const alvo = Math.round(original*100);
+  if(!Number.isSafeInteger(alvo)) return null;
+  let soma = 0;
+  const itens = [];
+  for(const [i,it] of (v.itens||[]).entries()){
+    const faltante = orcSemPrecoUnit(it);
+    const centavos = faltante ? orcPrecoEmCentavos(digitados[i]) : Number(it.precoUnit)*100;
+    const qtd = Number(it.qtd||1);
+    if(centavos==null || !Number.isFinite(centavos) || !Number.isFinite(qtd) || qtd<=0) return null;
+    soma += centavos*qtd;
+    itens.push(faltante ? {...it,precoUnit:centavos/100} : it);
+  }
+  return itens.length && Math.round(soma)===alvo ? itens : null;
+}
+function orcRecuperacaoHtml(v){
+  const id = Number(v.id);
+  const subtotal = v.subtotal==null || v.subtotal==='' || !Number.isFinite(Number(v.subtotal))
+    ? 'não disponível' : fmtBRL(v.subtotal);
+  return `<section class="card" style="margin-bottom:14px;padding:16px;">
+    <h3>Conferir valores do orçamento</h3>
+    <p>Este orçamento antigo não tem todos os valores unitários. Consulte o orçamento original e informe cada valor faltante. O subtotal salvo (${subtotal}) e o total (${fmtBRL(v.total||0)}) não serão alterados.</p>
+    ${(v.itens||[]).map((it,i)=>`<label style="display:block;margin:10px 0;">
+      ${escapeHtml(it.nome||'Procedimento')}${it.dente?' · Dente '+escapeHtml(String(it.dente)):''} · Qtd. ${escapeHtml(String(it.qtd||1))}
+      ${orcSemPrecoUnit(it)?`<input id="orc-preco-original-${id}-${i}" inputmode="decimal" autocomplete="off" placeholder="Valor unitário, ex.: 250,00" />`:`<strong>${fmtBRL(it.precoUnit)}</strong>`}
+    </label>`).join('')}
+    <button type="button" class="btn-primary" onclick="orcSalvarValoresOriginais(${id})">Confirmar valores originais</button>
+  </section>`;
+}
+async function orcSalvarValoresOriginais(id){
+  const v = vendas.find(x=>x.id===id && x.status==='orcamento');
+  if(!v || _orcamentosFinalizando.has(id) || !(v.itens||[]).some(orcSemPrecoUnit)) return;
+  const digitados = (v.itens||[]).map((_,i)=>document.getElementById('orc-preco-original-'+id+'-'+i)?.value);
+  const itens = orcReconciliarValores(v,digitados);
+  if(!itens){ showToast('Confira os valores: a soma deve coincidir com o subtotal original. Nenhum valor foi alterado.','warn'); return; }
+  if(!confirm('Confirmar os valores unitários do orçamento original? O catálogo e o estoque não serão alterados.')) return;
+  _orcamentosFinalizando.add(id);
+  const originais=v.itens;
+  v.itens=itens;
+  showLoading(true);
+  try{
+    const erro = await saveFinanceiro();
+    if(erro) throw erro;
+    showToast('Valores originais conferidos. Subtotal e total mantidos.');
+    pacRenderOrcamentos(v.pacienteId);
+  }catch(e){ v.itens=originais; showToast('Não foi possível salvar os valores: '+e.message,'error'); }
+  finally{ showLoading(false); _orcamentosFinalizando.delete(id); }
+}
+
 function pacRenderOrcamentos(pacId){
   const c = document.getElementById('pac-orc-lista'); if(!c) return;
   const pacVendas = vendas.filter(v=>v.pacienteId===pacId).slice().reverse();
@@ -11331,6 +11394,7 @@ function pacRenderOrcamentos(pacId){
     const si = STATUS[v.status]||STATUS.orcamento;
     const dt = new Date(v.data).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric'});
     const isOrc = v.status==='orcamento';
+    if(isOrc && (v.itens||[]).some(orcSemPrecoUnit)) return orcRecuperacaoHtml(v);
     const sel   = _orcGetSel(v);
     const desc  = _orcGetDesc(v);
     const {subtotalSel, descAmt, total: totalSel, taxa, taxaAmt} = _orcCalcTotais(v);
@@ -11489,6 +11553,8 @@ function pacRenderOrcamentos(pacId){
 
 async function pacFinalizarVendaLista(vendaId, pacId){
   const v = vendas.find(x=>x.id===vendaId); if(!v) return;
+  if((v.itens||[]).some(orcSemPrecoUnit)){ showToast('Confira os valores originais na aba Orçamentos do paciente antes de finalizar.','warn'); return; }
+  if(v.status!=='orcamento' || String(v.pacienteId)!==String(pacId)) return;
   if(!confirm(`Finalizar venda de ${fmtBRL(v.total||0)}? O estoque será descontado.`)) return;
   // Atualiza item do plano para realizado
   if(v.planoItemId){
@@ -11534,7 +11600,7 @@ async function pacFinalizarVendaLista(vendaId, pacId){
     return `${i.nome||'Procedimento'}${dente}`;
   }).join(', ');
   const dentesTratados = JSON.stringify(
-    (v.itens||[]).flatMap(i=>(i.dente||'').split(',').filter(Boolean).map(d=>({dente:parseInt(d),procedimento:i.nome})))
+    (v.itens||[]).flatMap(i=>(i.dente||'').split(',').filter(Boolean).map(d=>({dente:parseInt(d),procedimento:i.nome,...(i.faces?{faces:i.faces}:{})})))
   );
   const { data: novoAtend, error: eAtend } = await _sb.from('atendimentos_odonto').insert([{
     clinica_id: clinicaId, paciente_id: pacId,
@@ -11567,7 +11633,7 @@ async function pacFinalizarItensSelecionados(vendaId, pacId){
 async function _pacFinalizarItensSelecionados(vendaId, pacId){
   const v = vendas.find(x=>x.id===vendaId);
   if(!v || v.status!=='orcamento' || String(v.pacienteId)!==String(pacId)) return;
-  if((v.itens||[]).some(i=>i.precoUnit==null || i.precoUnit==='' || !Number.isFinite(Number(i.precoUnit)) || Number(i.precoUnit)<0)){
+  if((v.itens||[]).some(orcSemPrecoUnit)){
     showToast('Este orçamento tem item sem valor unitário salvo. Confira o valor original antes de finalizar.','warn');
     return;
   }
@@ -11685,7 +11751,7 @@ async function _pacFinalizarItensSelecionados(vendaId, pacId){
     return `${i.nome||'Procedimento'}${dente}`;
   }).join(', ');
   const dentesTratados = JSON.stringify(
-    itensSel.flatMap(i=>(i.dente||'').split(',').filter(Boolean).map(d=>({dente:parseInt(d),procedimento:i.nome})))
+    itensSel.flatMap(i=>(i.dente||'').split(',').filter(Boolean).map(d=>({dente:parseInt(d),procedimento:i.nome,...(i.faces?{faces:i.faces}:{})})))
   );
   const {data:novoAtend,error:eAtend} = await _sb.from('atendimentos_odonto').insert([{
     clinica_id:clinicaId, paciente_id:pacId,
@@ -11855,6 +11921,7 @@ async function pacOrcRemoveItem(vendaId, idx, pacId){
 async function pacOrcConsolidar(pacId){
   const abertos = vendas.filter(v=>v.pacienteId===pacId&&v.status==='orcamento');
   if(abertos.length<2){ showToast('Você precisa ter ao menos 2 orçamentos abertos para consolidar.','warn'); return; }
+  if(abertos.some(v=>(v.itens||[]).some(orcSemPrecoUnit))){ showToast('Confira os valores originais dos orçamentos antigos antes de consolidar.','warn'); return; }
   if(!confirm(`Consolidar ${abertos.length} orçamentos em um único? Os originais serão removidos.`)) return;
 
   showLoading(true);
