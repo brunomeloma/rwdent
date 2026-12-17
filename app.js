@@ -6655,9 +6655,10 @@ async function _saveFinanceiroImpl(){
   // fazendo a config voltar pro padrão de vez em quando sem explicação.
   // Com .limit(1) + array, sempre acha a linha mais recente e atualiza ELA,
   // em vez de duplicar.
-  const { data: rows } = await _sb.from('financeiro_config')
+  const { data: rows, error: erroLeitura } = await _sb.from('financeiro_config')
     .select('id').eq('clinica_id',clinicaId).order('updated_at',{ascending:false}).limit(1);
-  const existing = rows && rows[0];
+  if(erroLeitura || !Array.isArray(rows)) return erroLeitura || {message:'Não foi possível confirmar o registro financeiro. Nenhuma gravação foi feita.'};
+  const existing = rows[0];
   let saveError;
   if(existing){
     const { error } = await _sb.from('financeiro_config').update(payload).eq('id', existing.id);
@@ -13864,22 +13865,80 @@ function toggleDarkMode(){
 })();
 
 // ── EXPORTAR BACKUP ──
+
+function backupPermitido(){
+  if(_papelUsuario!=='dono' || !clinicaId || !currentUser?.id || currentUser.id!==clinicaData?.user_id){
+    showToast('Somente o titular da clínica pode exportar ou restaurar backups.','warn');
+    return false;
+  }
+  if(!_financeiroCarregado){
+    showToast('Carregue os dados da clínica antes de usar o backup.','warn');
+    return false;
+  }
+  return true;
+}
+async function backupLerTabela(tabela,colunas='*',limite){
+  if(limite){
+    const {data,error}=await _sb.from(tabela).select(colunas).eq('clinica_id',clinicaId)
+      .order(tabela==='financeiro_config'?'updated_at':'id',{ascending:false}).limit(limite);
+    if(error || !Array.isArray(data)) throw new Error('Não foi possível conferir '+tabela+'.');
+    return data;
+  }
+  const registros=[];
+  for(let inicio=0;;inicio+=500){
+    const {data,error}=await _sb.from(tabela).select(colunas).eq('clinica_id',clinicaId).order('id',{ascending:true}).range(inicio,inicio+499);
+    if(error || !Array.isArray(data)) throw new Error('Não foi possível ler '+tabela+'.');
+    registros.push(...data);
+    if(data.length<500) return registros;
+  }
+}
+const _backupFinanceiroCampos={procs:'procs',mats:'mats',estoque:'estoque',procInsumos:'proc_insumos',
+  vendas:'vendas',despesas:'despesas',combos:'combos',cfg:'cfg',taxasCfg:'taxas_cfg',descCfg:'desc_cfg'};
+const _backupFinanceiroListas=new Set(['procs','mats','vendas','despesas','combos']);
+function backupValidarFinanceiro(f){
+  if(!f || typeof f!=='object' || Array.isArray(f)) throw new Error('Bloco financeiro inválido.');
+  for(const k of Object.keys(_backupFinanceiroCampos)){
+    const v=f[k];
+    if(_backupFinanceiroListas.has(k)
+      ? !Array.isArray(v) || v.some(i=>!i || typeof i!=='object' || Array.isArray(i))
+      : !v || typeof v!=='object' || Array.isArray(v)) throw new Error('Bloco financeiro inválido: '+k+'.');
+  }
+  if(Object.values(f.procInsumos).some(v=>!Array.isArray(v)) || (f.pagPac!=null && !Array.isArray(f.pagPac))) throw new Error('Receitas ou pagamentos inválidos.');
+  return f;
+}
+function backupFinanceiroPersistido(row){
+  if(!row) return null;
+  const f={};
+  for(const [k,col] of Object.entries(_backupFinanceiroCampos)){
+    const v=row[col];
+    if(v==null) f[k]=_backupFinanceiroListas.has(k)?[]:{};
+    else f[k]=typeof v==='string'?JSON.parse(v):v;
+  }
+  f.pagPac=f.cfg?._pagPac??[];
+  return backupValidarFinanceiro(f);
+}
 async function exportarBackup(){
+  if(!backupPermitido()) return;
   showLoading(true);
   try {
-    const { data: allProcDentes } = await _sb.from('procedimentos_dentes').select('*').eq('clinica_id', clinicaId);
+    if(_saveLock) await _saveLock;
+    const [pacs,agenda,profs,allProcDentes,allAtend,allPlano,finRows] = await Promise.all([
+      backupLerTabela('pacientes'),backupLerTabela('agendamentos'),backupLerTabela('profissionais'),
+      backupLerTabela('procedimentos_dentes'),backupLerTabela('atendimentos_odonto'),backupLerTabela('plano_tratamento'),
+      backupLerTabela('financeiro_config','*',2)
+    ]);
+    if(finRows.length>1) throw new Error('Há mais de um registro financeiro; confira a base antes de exportar.');
+    const fin=backupFinanceiroPersistido(finRows[0]);
     const procDentesMap = {};
     (allProcDentes||[]).forEach(r => { (procDentesMap[r.paciente_id] = procDentesMap[r.paciente_id] || []).push(r); });
     // Histórico de atendimentos e plano de tratamento também ficam em
     // tabelas próprias (não vinham no backup antes — achado revisando o
     // que "Exportar todos os dados" realmente cobria).
-    const { data: allAtend } = await _sb.from('atendimentos_odonto').select('*').eq('clinica_id', clinicaId);
     const atendMap = {};
     (allAtend||[]).forEach(r => { (atendMap[r.paciente_id] = atendMap[r.paciente_id] || []).push(r); });
-    const { data: allPlano } = await _sb.from('plano_tratamento').select('*').eq('clinica_id', clinicaId);
     const planoMap = {};
     (allPlano||[]).forEach(r => { (planoMap[r.paciente_id] = planoMap[r.paciente_id] || []).push(r); });
-    const pacientesComOdonto = pacientes.map(p => ({
+    const pacientesComOdonto = pacs.map(p => ({
       ...p,
       procedimentos_dentes: procDentesMap[p.id] || [],
       atendimentos_odonto: atendMap[p.id] || [],
@@ -13889,9 +13948,10 @@ async function exportarBackup(){
       exportadoEm: new Date().toISOString(),
       clinica: clinicaData,
       pacientes: pacientesComOdonto,
-      agendamentos: agendamentos,
-      profissionais: profissionais,
-      financeiro: { procs, mats, estoque, procInsumos, vendas, despesas, combos, cfg, taxasCfg, descCfg, pagPac }
+      agendamentos: agenda,
+      profissionais: profs,
+      financeiro: fin,
+      escopo:'Arquivo parcial: não inclui galeria, anexos nem um dump integral do banco.'
     };
     const blob = new Blob([JSON.stringify(backup, null, 2)], {type:'application/json'});
     const url = URL.createObjectURL(blob);
@@ -13901,9 +13961,9 @@ async function exportarBackup(){
     a.click();
     URL.revokeObjectURL(url);
     localStorage.setItem('rwdent-ultimo-backup', new Date().toISOString());
-    logAtividade('Backup exportado', `${pacientes.length} pacientes, ${agendamentos.length} agendamentos`);
+    logAtividade('Backup exportado', `${pacs.length} pacientes, ${agenda.length} agendamentos`);
     atualizarUltimoBackup();
-    showToast('Backup exportado com sucesso!');
+    showToast('Backup JSON exportado. Galeria e anexos não estão incluídos.');
   } catch(e){ showToast('Erro ao exportar: '+e.message,'error'); }
   showLoading(false);
 }
@@ -13916,6 +13976,7 @@ async function exportarBackup(){
 async function importarBackup(file){
   if(!file) return;
   const inputEl = document.getElementById('backup-import-input');
+  if(!backupPermitido()){ if(inputEl) inputEl.value=''; return; }
   if(!confirm('Restaurar backup?\n\nSó restaura o que estiver vazio agora — pacientes, agenda, profissionais e financeiro já cadastrados NÃO são apagados nem alterados.')) {
     if(inputEl) inputEl.value = '';
     return;
@@ -13927,11 +13988,20 @@ async function importarBackup(file){
     const backup = JSON.parse(texto);
     if(!backup || typeof backup !== 'object') throw new Error('Arquivo não parece ser um backup do RWDent.');
 
+    if(backup.financeiro!=null) backupValidarFinanceiro(backup.financeiro);
+    if(_saveLock) await _saveLock;
+    const [dbProf,dbPac,dbAgenda,dbDentes,dbAtend,dbPlano,dbFin] = await Promise.all([
+      backupLerTabela('profissionais','id',1),backupLerTabela('pacientes','id',1),
+      backupLerTabela('agendamentos','id',1),backupLerTabela('procedimentos_dentes','id',1),
+      backupLerTabela('atendimentos_odonto','id',1),backupLerTabela('plano_tratamento','id',1),
+      backupLerTabela('financeiro_config','id',1)
+    ]);
+
     // 1) Profissionais primeiro — precisa dos ids novos pra remapear quem
     // atendeu em agendamentos/vendas.
     const mapaProf = {};
     if(Array.isArray(backup.profissionais) && backup.profissionais.length){
-      if(profissionais.length === 0){
+      if(!dbProf.length && profissionais.length === 0){
         for(const pr of backup.profissionais){
           const { id: velhoId, ...dados } = pr;
           delete dados.clinica_id;
@@ -13947,7 +14017,7 @@ async function importarBackup(file){
     // 2) Pacientes + dados clínicos aninhados (odontograma, atendimentos, plano)
     const mapaPac = {};
     if(Array.isArray(backup.pacientes) && backup.pacientes.length){
-      if(pacientes.length === 0){
+      if(!dbPac.length && !dbDentes.length && !dbAtend.length && !dbPlano.length && pacientes.length===0){
         for(const p of backup.pacientes){
           const { id: velhoId, procedimentos_dentes, atendimentos_odonto, plano_tratamento, prontuarios, ...dados } = p;
           delete dados.clinica_id;
@@ -13980,7 +14050,7 @@ async function importarBackup(file){
 
     // 3) Agendamentos — remapeia paciente e profissional pros novos ids
     if(Array.isArray(backup.agendamentos) && backup.agendamentos.length){
-      if(agendamentos.length === 0){
+      if(!dbAgenda.length && agendamentos.length===0){
         for(const a of backup.agendamentos){
           const { id, clinica_id, paciente_id, prof_id, ...dados } = a;
           const { data: novo, error } = await _sb.from('agendamentos').insert([{
@@ -13998,31 +14068,24 @@ async function importarBackup(file){
 
     // 4) Financeiro (preços, materiais, estoque, vendas etc — um blob só)
     if(backup.financeiro){
-      const financeiroVazio = !procs.length && !mats.length && !vendas.length && !combos.length && !despesas.length;
-      if(financeiroVazio){
-        const f = backup.financeiro;
-        if(Array.isArray(f.procs)) procs = f.procs;
-        if(Array.isArray(f.mats)) mats = f.mats;
-        if(f.estoque && typeof f.estoque === 'object') estoque = f.estoque;
-        if(f.procInsumos && typeof f.procInsumos === 'object') procInsumos = f.procInsumos;
-        if(Array.isArray(f.vendas)){
-          vendas = f.vendas.map(v => ({
-            ...v,
-            pacienteId: v.pacienteId!=null ? (mapaPac[v.pacienteId] ?? v.pacienteId) : v.pacienteId,
-            profissional_id: v.profissional_id!=null ? (mapaProf[v.profissional_id] ?? v.profissional_id) : v.profissional_id
-          }));
-          nextVendaId = vendas.length ? Math.max(...vendas.map(v=>Number(v.id)||0)) + 1 : 1;
-        }
-        if(Array.isArray(f.despesas)) despesas = f.despesas;
-        if(Array.isArray(f.combos)) combos = f.combos;
-        if(f.cfg && typeof f.cfg === 'object') cfg = { ...cfg, ...f.cfg };
-        if(f.taxasCfg && typeof f.taxasCfg === 'object') taxasCfg = f.taxasCfg;
-        if(f.descCfg && typeof f.descCfg === 'object') descCfg = f.descCfg;
-        if(f.pagPac && typeof f.pagPac === 'object') pagPac = f.pagPac;
-        const _eF = await saveFinanceiro();
-        relatorio.push(_eF ? '❌ Erro ao salvar financeiro: '+_eF.message : '✅ Financeiro restaurado (preços, materiais, estoque, vendas)');
-      } else {
-        relatorio.push('⏭️ Financeiro já tinha dados (preços/materiais/vendas) — não mexido');
+      const emMemoria = [procs,mats,vendas,combos,despesas,pagPac].some(a=>a.length)
+        || Object.keys(estoque).length || Object.keys(procInsumos).length;
+      const temRegistro = dbFin.length || (await backupLerTabela('financeiro_config','id',1)).length;
+      if(!temRegistro && !emMemoria){
+        const f=backup.financeiro;
+        const vendasNovas=f.vendas.map(v=>({...v,
+          pacienteId:v.pacienteId!=null?(mapaPac[v.pacienteId]??v.pacienteId):v.pacienteId,
+          profissional_id:v.profissional_id!=null?(mapaProf[v.profissional_id]??v.profissional_id):v.profissional_id}));
+        const dados={...f,vendas:vendasNovas,cfg:{...f.cfg,_pagPac:f.pagPac||[]}};
+        const payload={clinica_id:clinicaId,updated_at:new Date().toISOString()};
+        for(const [k,col] of Object.entries(_backupFinanceiroCampos)) payload[col]=JSON.stringify(dados[k]);
+        // INSERT somente. Nunca chamar saveFinanceiro(), que pode atualizar um registro existente.
+        const {error}=await _sb.from('financeiro_config').insert([payload]);
+        if(error) throw error;
+        await loadFinanceiro();
+        relatorio.push('Financeiro restaurado para clínica sem registro anterior.');
+      }else{
+        relatorio.push('Financeiro existente não foi alterado.');
       }
     }
 
@@ -14034,7 +14097,7 @@ async function importarBackup(file){
     if(typeof renderLista==='function') renderLista();
     if(typeof renderHomeStats==='function') renderHomeStats();
     logAtividade('Backup importado', relatorio.join(' · '));
-    alert('Restauração concluída:\n\n' + relatorio.join('\n'));
+    alert('Restauração parcial finalizada (sem galeria ou anexos):\n\n' + relatorio.join('\n'));
   } catch(e){
     showLoading(false);
     showToast('Erro ao restaurar backup: '+e.message,'error');
