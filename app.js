@@ -8426,15 +8426,26 @@ function toggleVendaMat(id){ const r=document.getElementById('vd-'+id); if(r) r.
 async function finalizarVendaSalva(id){
   const v=vendas.find(x=>x.id===id); if(!v||v.status!=='orcamento') return;
   if((v.itens||[]).some(orcSemPrecoUnit)){ showToast('Confira os valores originais na aba Orçamentos do paciente antes de finalizar.','warn'); return; }
-  if(!confirm('Finalizar venda? O estoque dos materiais usados será descontado.')) return;
+  if(!_financeiroCarregado || _orcamentosFinalizando.has(id)) return;
+  if(orcTotalOriginalDivergente(v)){ showToast('Revise o total e o desconto na aba Orçamentos antes de fechar.','warn'); return; }
+  const formaCfg = v.formaPagamento||'';
+  const parcelado = formaCfg.startsWith('credito');
+  const parcelas = parcelado ? (parseInt(formaCfg.slice(7),10)||1) : 1;
+  const forma = parcelado ? 'credito' : (formaCfg||'dinheiro');
+  const taxa = taxaMaquininha(forma,parcelas);
+  const totalConfirmado = brutoComTaxa(Number(v.total)||0,taxa);
+  const jaPago = (v.pagamentos||[]).reduce((a,p)=>a+(Number(p.valor)||0),0);
+  if(taxa>0 && jaPago>0){ showToast('Já existe pagamento neste orçamento. Revise as formas de pagamento antes de aplicar a taxa.','warn'); return; }
+  if(!confirm(`Finalizar a venda de ${fmtBRL(totalConfirmado)}? O estoque dos materiais usados será descontado.`)) return;
   const consumo=computeConsumo(v.itens||[]);
   const aplicado=aplicarBaixaEstoque(consumo);
   v.status='finalizada'; v.consumo=aplicado; v.dataFinal=new Date().toISOString();
-  // Extrato: pagamento integral no ato (desconta o que já tiver sido pago antes)
-  const _jaPago=(v.pagamentos||[]).reduce((s,p)=>s+(Number(p.valor)||0),0);
-  const _falta=Math.max(0,(v.total||0)-_jaPago);
+  v.total=totalConfirmado;
+  v.parcelas=parcelas;
+  // Extrato: pagamento integral no ato, descontados pagamentos já registrados.
+  const _falta=Math.max(0,totalConfirmado-jaPago);
   if(_falta>0){
-    v.pagamentos=(v.pagamentos||[]).concat([{id:Date.now(),valor:parseFloat(_falta.toFixed(2)),forma:v.formaPagamento==='debito'?'debito':(v.formaPagamento||'').startsWith('credito')?'credito':'dinheiro',parcelas_cartao:1,data:new Date().toISOString(),obs:''}]);
+    v.pagamentos=(v.pagamentos||[]).concat([{id:Date.now(),valor:parseFloat(_falta.toFixed(2)),forma,parcelas_cartao:parcelas,data:new Date().toISOString(),obs:''}]);
   }
   showLoading(true); const _eVF=await saveFinanceiro(); showLoading(false);
   renderVendas(); renderEstoque();
