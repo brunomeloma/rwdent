@@ -142,3 +142,11 @@ body.demo-mode #app .page-content{padding-top:calc(var(--header-h) + 48px)!impor
 #app #lista-agendamentos .appt-item [title="Confirmar presença"][style*="background:#1e40af"]{background:#1e40af!important;color:white!important}
 #app #lista-agendamentos .appt-item [title="Marcar que veio"][style*="background:#2e7d32"]{background:#276749!important;color:white!important}
 #app #lista-agendamentos .appt-item [title="Marcar que não veio"][style*="background:#dc2626"]{background:#b4232d!important;color:white!important}
+
+/* More menu must sit above the fixed navigation, even in trial/demo mode. */
+@media(max-width:768px){
+ #app .mobile-more-overlay{z-index:1200!important}
+ #app .mobile-more-sheet{max-height:calc(100vh - 14px);max-height:calc(100dvh - env(safe-area-inset-top) - 14px);overflow-y:auto;overscroll-behavior:contain;padding-bottom:calc(20px + env(safe-area-inset-bottom))}
+ #app .mobile-more-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+ #app .mobile-more-grid button{min-width:0;white-space:normal;overflow-wrap:anywhere}
+}
