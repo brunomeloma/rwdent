@@ -66,7 +66,12 @@ const ESQUEMA_RESPOSTA = {
               valor_unitario: { type: 'number' },
               material_id:    { type: 'integer' },
               confianca:      { type: 'string', enum: ['alta', 'media', 'baixa'] },
-              observacao:     { type: 'string' }
+              observacao:     { type: 'string' },
+              componentes: { type: 'array', items: { type: 'object', properties: {
+                nome: {type:'string'}, quantidade_por_kit: {type:'integer'},
+                trecho_nota: {type:'string'}, material_id: {type:'integer'},
+                bonificacao: {type:'boolean'}
+              }, required:['nome','quantidade_por_kit','trecho_nota','material_id','bonificacao'] } }
             },
             required: ['produto_nota', 'quantidade', 'unidade_nota', 'valor_unitario', 'material_id', 'confianca', 'observacao']
           }
@@ -130,6 +135,63 @@ function itemRevisao(it, mat) {
     revisar_quantidade: !!motivo,
     observacao: [motivo, conversao, String(it.observacao || '').slice(0, 200)].filter(Boolean).join(' ')
   };
+}
+
+// Um kit discriminado expande a linha comercial, nunca é incluído além das partes.
+const normalizarTrecho = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g,' ').trim();
+function linhasRevisao(it, matsById, textoPdf, outrasLinhas) {
+  const mat = matsById.get(Number(it.material_id));
+  const c = Array.isArray(it.componentes) ? it.componentes : [];
+  const isKit = c.length > 0 || unidade(it.unidade_nota) === 'KIT' || /\b(?:kit|combo)\b/i.test(it.produto_nota);
+  if (!isKit) return [itemRevisao(it, mat)];
+  const kits = Number(it.quantidade);
+  const descricao = normalizarTrecho(it.produto_nota);
+  const fonte = normalizarTrecho(textoPdf);
+  const spans = [];
+  const ids = new Set();
+  const validos = Number.isSafeInteger(kits) && kits > 0 && c.length >= 2 && c.length <= 12 &&
+    ['KIT','CX','PCT','UN'].includes(unidade(it.unidade_nota)) && c.every(x => {
+      if (!x || typeof x !== 'object') return false;
+      const n = Number(x.quantidade_por_kit);
+      const evidence = normalizarTrecho(x.trecho_nota);
+      const nome = normalizarTrecho(x.nome);
+      const pos = descricao.indexOf(evidence);
+      const id = Number(x.material_id);
+      const m = matsById.get(id);
+      // Não aceita número solto, tamanho (ex.: 3 ml) ou evidência reutilizada.
+      if (!Number.isSafeInteger(n) || n <= 0 || !Number.isSafeInteger(n*kits) ||
+          !nome || evidence.length < 5 || pos < 0 || (fonte && !fonte.includes(evidence)) ||
+          !new RegExp('\\b'+n+'\\s*(?:(?:un(?:id)?|und|x)\\s+)?[a-z]{3}').test(evidence) ||
+          new RegExp('\\b'+n+'\\s*(?:ml|mm|cm|mg|kg|g|l)\\b').test(evidence) ||
+          spans.some(([a,b]) => pos < b && pos+evidence.length > a) ||
+          (m && (ids.has(id) || outrasLinhas.some(row => row !== it && Number(row?.material_id) === id)))) return false;
+      spans.push([pos,pos+evidence.length]);
+      if (m) ids.add(id);
+      return true;
+    });
+  if (!validos) return [{
+    ...itemRevisao({...it, observacao:''}, null), revisar_quantidade:true,
+    observacao:'Kit sem composição confirmada. Confira a embalagem e informe os componentes manualmente; o total do kit não foi convertido.'
+  }];
+  return c.map(x => {
+    const m = matsById.get(Number(x.material_id));
+    const total = kits * Number(x.quantidade_por_kit);
+    // A quantidade discriminada é de componentes, não de embalagens de estoque.
+    const mesmaUnidade = !!m && unidade(m.unid || 'unid') === 'UN';
+    return {
+      produto_nota:String(x.nome || '').trim().slice(0, 120),
+      quantidade_nota:total, unidade_nota:'un',
+      quantidade:mesmaUnidade ? total : 0,
+      valor_unitario:null, // NF não discrimina preço de cada componente do kit.
+      material_id:m?.id ?? null, material_nome:m?.nome ?? null, material_unid:m ? (m.unid || 'unid') : null,
+      confianca:'baixa', revisar_quantidade:true,
+      observacao:[kits+' kit(s) × '+x.quantidade_por_kit+' por kit = '+total+' componente(s).',
+        x.bonificacao === true ? 'Bonificação informada na nota.' : '',
+        'Confira produto e quantidade. Sem preço individual aplicado.',
+        mesmaUnidade ? '' : 'Ajuste a quantidade na unidade do estoque.',
+        'Trecho da nota: '+String(x.trecho_nota).trim().slice(0,200)].filter(Boolean).join(' ')
+    };
+  });
 }
 
 module.exports = async function handler(req, res) {
@@ -207,7 +269,7 @@ Como casar produto da nota com material cadastrado:
 - Produtos em que a especificação importa (fio/arco ortodôntico por calibre e arcada, agulha por calibre/comprimento, anestésico por princípio ativo, broca/ponta diamantada por número, braquete por dente): case pela especificação exata. Diferenças só de formatação no número ("0.019", "0,019", "19") valem como o mesmo produto; especificação diferente é outro produto.
 - Se ficar entre dois materiais, ou não tiver certeza, use material_id 0 e explique a dúvida em observacao, com confianca "baixa".
 - Se o produto não existe em nenhum material cadastrado: material_id 0 e observacao "material novo, não cadastrado ainda".
-- Kits e combos ("kit", "edição limitada", "combo"): a nota não diz o que vem dentro — pode ser vários produtos diferentes na mesma caixa (ex: um kit de clareador que junta clareador de consultório e clareador caseiro). Só case com um material se tiver certeza de que é exatamente o mesmo conteúdo; senão confianca "baixa" e observacao avisando que é kit e que a pessoa precisa conferir quantos itens tem dentro.
+- Kits/combos promocionais: se a descrição informar EXPLICITAMENTE os componentes e as quantidades POR KIT (ex.: "KIT: 3 clareamentos de consultório + 3 clareamentos caseiros grátis"), mantenha uma única linha comercial com a quantidade de kits e preencha componentes. Em cada componente: nome, quantidade_por_kit, trecho_nota (cópia literal do trecho que contém número e identificação do componente, exemplo "3 clareamentos de consultório"), material_id específico ou 0, bonificacao (true quando constar grátis/brinde). Inclua todos os componentes. Não repita o kit como componente, não inclua como componentes itens já lançados em linhas comerciais próprias, e não invente composição, quantidade ou preço. Se faltar evidência da composição completa, envie componentes vazio, material_id 0 e explique. Um kit sem composição clara vai para revisão manual, nunca para estoque automático.
 
 Todo produto que aparece na nota vira um item, inclusive os incertos, os kits e os que se repetem em mais de uma linha (cada linha de produto da nota é um item). Só ficam de fora linhas que não são produto: frete, impostos, totais, faturas/duplicatas, dados do emitente, destinatário e transportadora.
 
@@ -292,7 +354,7 @@ ${fonteNota}`;
     console.log('[LerNotaFiscal] ok', { itens: itensBrutos.length, texto: !!textoPdf, imagens: imagens.length, uso: resp.usage });
     const itens = itensBrutos.slice(0, 150)
       .filter(it => it && typeof it === 'object')
-      .map(it => itemRevisao(it, matsById.get(Number(it.material_id))))
+      .flatMap(it => linhasRevisao(it, matsById, textoPdf, itensBrutos))
       .filter(it => it.produto_nota);
 
     return res.status(200).json({ ok: true, itens });
