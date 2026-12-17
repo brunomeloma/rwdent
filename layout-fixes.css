@@ -458,12 +458,12 @@ html {
 /* ═════════════════════════════════════════════════════════════ */
 /* RWDent — navegação e painel */
 :root:root {
-  --rose:#b34167; --rose-dark:#65213e; --rose-text:#853551;
-  --rose-mid:#da8ba7; --rose-light:#eed4df; --rose-lighter:#fff1f6;
+  --rose:#206058; --rose-dark:#103c39; --rose-text:#3e645e;
+  --rose-mid:#da8ba7; --rose-light:#d7e5df; --rose-lighter:#eef6f2;
 }
-body:not(.dark-mode) {background:#f7f5f7!important;color:#302432}
+body:not(.dark-mode) {background:#f6f8f6!important;color:#163c39}
 #app .header {
-  background:#452039!important;box-shadow:none!important;
+  background:#103c39!important;box-shadow:none!important;
   gap:8px; padding-inline:16px!important;
 }
 #app .topnav-brand {min-width:0;margin-right:0}
@@ -471,7 +471,7 @@ body:not(.dark-mode) {background:#f7f5f7!important;color:#302432}
 #app .topnav-brand-name,#app .topnav-brand-sub {
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;
 }
-#app .header :is(.topnav-item,.tn-group-btn) {color:#ffedf5;min-height:42px}
+#app .header :is(.topnav-item,.tn-group-btn) {color:#f1faf5;min-height:42px}
 #app .header :is(.topnav-item.active,.tn-group-btn.has-active) {
   background:#ffd9e7!important;color:#51233e!important;box-shadow:none
 }
@@ -491,10 +491,10 @@ body:not(.dark-mode) {background:#f7f5f7!important;color:#302432}
 #tab-home .card {padding:clamp(16px,2vw,26px)!important;min-width:0}
 #tab-home .home-table-title {font-size:16px!important;letter-spacing:0!important}
 #home-hero-banner {
-  background:linear-gradient(115deg,#57223e,#9d385e)!important;
+  background:linear-gradient(115deg,#144a45,#31746a)!important;
   padding:clamp(18px,2.5vw,32px)!important;border-radius:20px!important;box-shadow:none!important;
 }
-#home-hero-date {color:#ffe5ef!important;font-size:13px!important}
+#home-hero-date {color:#e4f4ef!important;font-size:13px!important}
 #home-hero-greeting {font-size:clamp(23px,3vw,34px)!important;line-height:1.2;overflow-wrap:anywhere}
 #home-hero-stats {display:grid!important;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px!important}
 #home-hero-stats .home-hero-stat {
@@ -565,3 +565,19 @@ body:not(.dark-mode) {background:#f7f5f7!important;color:#302432}
   #app .demo-banner {left:var(--rail);top:0}
   body.demo-mode #app .page-content {padding-top:48px!important}
 }
+
+body:not(.dark-mode) #home-hero-banner {
+  background:transparent!important;padding:6px 0 0!important;border-radius:0!important;
+}
+body:not(.dark-mode) #home-hero-banner>div:not([id]) {display:none!important}
+body:not(.dark-mode) #home-hero-banner::before,body:not(.dark-mode) #home-hero-banner::after{content:none!important}
+body:not(.dark-mode) #home-hero-date {color:#934654!important;text-transform:capitalize}
+body:not(.dark-mode) #home-hero-greeting {font:normal clamp(29px,3vw,43px)/1.2 Georgia,serif!important;color:#113e3b!important;letter-spacing:-1px}
+body:not(.dark-mode) #home-hero-stats .home-hero-stat {
+  background:white!important;border:1px solid #dce6e1!important;padding:18px!important
+}
+body:not(.dark-mode) #home-hero-stats .home-hero-stat:first-child {background:#fbe6e6!important;border-color:#f4dada!important}
+body:not(.dark-mode) #home-hero-stats .home-hero-stat-val {color:#113e3b!important;font-size:clamp(18px,1.6vw,25px)!important}
+body:not(.dark-mode) #home-hero-stats .home-hero-stat-lbl {color:#405c55!important}
+#app .header .tn-group-btn.has-active i,#app .header .topnav-item.active i{color:inherit!important}
+@media(max-width:500px){body:not(.dark-mode) #home-hero-stats .home-hero-stat {padding:12px!important}}
