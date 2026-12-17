@@ -1,0 +1,43 @@
+/* RWDent | mesmo projeto visual da área clínica. Autenticação existente preservada. */
+html,body{height:auto!important;min-height:100%;overflow-y:auto!important;overflow-x:hidden!important;background:#fbf8f5;color:#322b27}
+body{display:block!important;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+.login-page{min-height:100vh;min-height:100dvh;padding:24px;gap:24px;display:flex}
+.login-brand{flex:1;display:flex;align-items:flex-start;justify-content:space-between;min-width:0;min-height:650px;padding:clamp(28px,5vw,70px);border-radius:25px;background:linear-gradient(145deg,#864633,#6c3729 52%,#512b22);isolation:isolate}
+.login-brand:before,.login-brand:after{content:"";position:absolute;z-index:-1;pointer-events:none;border-radius:50%;border:1px solid #e1a18b70}
+.login-brand:before{width:590px;height:590px;right:-260px;top:-220px;background:#d4735a40}
+.login-brand:after{width:400px;height:400px;left:-180px;bottom:-200px;background:#f0cfc419}
+.rw-login-brand{display:flex;align-items:center;gap:13px;position:relative;z-index:1}
+.brand-logo{width:44px;height:44px;border-radius:13px;background:linear-gradient(135deg,#d4735a,#a94d36);box-shadow:0 4px 15px #30181026;margin:0;color:white;display:grid;place-items:center}
+.brand-logo svg{width:33px;height:33px}
+.brand-title{font-family:'Plus Jakarta Sans',sans-serif;font-size:24px;font-weight:750;letter-spacing:-1.1px;margin:0}
+.rw-login-copy{position:relative;z-index:1;width:100%}
+.rw-login-kicker{font-size:11px;letter-spacing:1.6px;text-transform:uppercase;font-weight:750;color:#f1c5b4}
+.rw-login-copy h1{font-family:'Plus Jakarta Sans',sans-serif;font-size:clamp(40px,5.2vw,78px);font-weight:500;line-height:1.03;letter-spacing:-2.5px;color:#fff;margin:20px 0}
+.rw-login-copy h1 em{font-family:'Instrument Serif',Georgia,serif;color:#f3c9b6;font-weight:400}
+.brand-subtitle{font-family:inherit;font-size:16px;color:#f6e7df;max-width:410px;line-height:1.65;opacity:1;margin:0}
+.rw-login-feature{margin-top:35px;padding:18px;background:#fff1;border:1px solid #fff2;border-radius:18px;max-width:420px;color:#f6e7df;font-size:13px;line-height:1.5}
+.rw-login-feature b{display:block;font-size:15px;color:#fff;margin-bottom:6px}
+.rw-login-feature i{display:block;height:6px;border-radius:99px;background:linear-gradient(to right,#e9a58f 67%,#fff2 67%);margin-top:18px}
+.rw-login-footnote{font-size:12px;color:#ebcdbf;margin-top:35px}
+.login-panel{flex:.9;width:auto;min-width:380px;max-width:700px;background:transparent;box-shadow:none;padding:34px clamp(18px,3vw,48px);border-radius:0;justify-content:center;position:relative;margin:0}
+.login-form{max-width:430px}
+.login-header h2,.pending-box h2{font-family:'Plus Jakarta Sans',sans-serif;font-size:clamp(28px,3.5vw,40px);font-weight:750;letter-spacing:-1.6px;color:#322b27;line-height:1.2}
+.login-header p{color:#766a63;font-size:14px;line-height:1.5;margin-top:8px}
+.tabs{display:flex;background:#f2ebe5;padding:4px;gap:4px;border:0;border-radius:12px}
+.tab-btn{flex:1;min-height:42px;margin:0;padding:10px;color:#766a63;border:0;border-radius:9px;font-size:14px}
+.tab-btn.active{background:#fff;color:#7a3020;border:0;box-shadow:0 2px 8px #57372b10}
+.form-group label{font-size:13px;font-weight:650;color:#62574f}
+.form-group input{min-height:47px;font-size:16px;color:#322b27;border:1px solid #e4d8d0;border-radius:11px}
+.btn-primary{min-height:48px;background:#7a3020;color:#fff;border:1px solid #7a3020;border-radius:12px;box-shadow:0 5px 14px #7a302022}
+.btn-primary:hover{background:#60271b}
+.btn-secondary{min-height:44px;background:#fff;border:1px solid #e4d8d0;color:#7a3020;box-shadow:none}
+.link-btn{color:#7a3020;font-size:13px;font-weight:650;padding:10px;min-height:44px}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #d4735a;outline-offset:3px}
+.login-footer{position:static;margin-top:24px;color:#766a63}
+.login-footer a{color:#a64c36;font-size:12px}
+.rw-password-field{position:relative;width:100%}
+.rw-password-field input{padding-right:52px}
+.rw-password-toggle{position:absolute;right:4px;top:4px;bottom:4px;width:42px;border:0;border-radius:8px;background:#fae9e0;color:#7a3020;font-size:19px;display:grid;place-items:center;cursor:pointer}
+@media(max-width:860px){.login-page{padding:12px;gap:0;display:block;min-height:100dvh}.login-brand{min-height:0;width:100%;padding:24px;gap:16px;border-radius:19px}.brand-logo{width:34px;height:34px}.brand-logo svg{width:26px;height:26px}.brand-title{font-size:21px}.rw-login-kicker,.rw-login-feature,.rw-login-footnote{display:none}.rw-login-copy h1{font-size:35px;margin:6px 0 10px;letter-spacing:-1.5px}.brand-subtitle{font-size:13px;line-height:1.5}.login-panel{width:100%;min-width:0;max-width:none;padding:24px 12px 30px}.login-header h2{font-size:29px}.login-header{margin-bottom:22px}.form-row{grid-template-columns:1fr 1fr;gap:10px}.login-footer{margin-top:18px}}
+@media(max-width:440px){.form-row{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}
