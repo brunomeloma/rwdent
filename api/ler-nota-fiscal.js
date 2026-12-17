@@ -62,12 +62,13 @@ const ESQUEMA_RESPOSTA = {
             properties: {
               produto_nota:   { type: 'string' },
               quantidade:     { type: 'number' },
+              unidade_nota:   { type: 'string' },
               valor_unitario: { type: 'number' },
               material_id:    { type: 'integer' },
               confianca:      { type: 'string', enum: ['alta', 'media', 'baixa'] },
               observacao:     { type: 'string' }
             },
-            required: ['produto_nota', 'quantidade', 'valor_unitario', 'material_id', 'confianca', 'observacao']
+            required: ['produto_nota', 'quantidade', 'unidade_nota', 'valor_unitario', 'material_id', 'confianca', 'observacao']
           }
         }
       },
@@ -75,6 +76,61 @@ const ESQUEMA_RESPOSTA = {
     }
   }
 };
+
+// Conversão mecânica após a extração das colunas comerciais.
+function unidade(s) {
+  const k = String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const aliases = {
+    UN:'UN', UND:'UN', UNID:'UN', UNIDADE:'UN', UNIDADES:'UN', PC:'UN', PECA:'UN', PECAS:'UN',
+    CX:'CX', CAIXA:'CX', CAIXAS:'CX', PCT:'PCT', PACOTE:'PCT', PACOTES:'PCT',
+    KIT:'KIT', KITS:'KIT', LT:'L', LITRO:'L', LITROS:'L', GR:'G', GRAMA:'G',
+    MILILITRO:'ML', MILILITROS:'ML', QUILOGRAMA:'KG', QUILOGRAMAS:'KG'
+  };
+  return Object.hasOwn(aliases, k) ? aliases[k] : k;
+}
+function itemRevisao(it, mat) {
+  const produto = String(it.produto_nota || '').trim().slice(0, 200);
+  const unNota = String(it.unidade_nota || '').trim().slice(0, 20);
+  const origem = unidade(unNota);
+  const destino = unidade(mat?.unid || (mat ? 'unid' : ''));
+  const qtd = Number(it.quantidade);
+  const vu = Number(it.valor_unitario);
+  let fator = 1;
+  let motivo = '';
+  let conversao = '';
+  if (!(Number.isFinite(qtd) && qtd > 0)) motivo = 'Quantidade ilegível: confira na nota e preencha manualmente.';
+  else if (!origem) motivo = 'Unidade comercial ilegível: confira na nota.';
+  else if (!mat) motivo = 'Escolha um material e confira a unidade antes de incluir.';
+  else if (it.confianca !== 'alta') motivo = 'Confira se o material sugerido e a quantidade correspondem à nota.';
+  if (mat && origem && origem !== destino) {
+    const config = Number(mat.qtde);
+    const packs = [...produto.matchAll(/(?:\b(?:C\s*\/|COM)\s*)?(\d+)\s*(?:UN(?:ID(?:ADES)?)?|UND|P[CÇ]S?|PE[CÇ]AS?)\b/gi)].map(m => Number(m[1]));
+    const tamanhos = [...new Set(packs)];
+    if (['CX','PCT'].includes(origem) && destino === 'UN' && !/\b(?:kit|combo)\b/i.test(produto) &&
+        Number.isSafeInteger(config) && config > 1 && tamanhos.length <= 1 &&
+        (!tamanhos.length || tamanhos[0] === config)) {
+      fator = config;
+      conversao = `${qtd} ${unNota} × ${config} por embalagem = ${qtd * config} ${mat.unid || 'unid'} (${tamanhos.length ? 'embalagem da nota' : 'embalagem cadastrada'}).`;
+      if (!tamanhos.length) motivo = 'Confirme se a embalagem desta compra tem a quantidade cadastrada.';
+    } else {
+      motivo = `Unidades diferentes (${unNota} → ${mat.unid || 'unid'}). Informe a quantidade na unidade do estoque.`;
+    }
+  }
+  const unidadesCompativeis = !!(mat && origem && (origem === destino || fator !== 1));
+  return {
+    produto_nota: produto,
+    quantidade_nota: Number.isFinite(qtd) && qtd > 0 ? qtd : null,
+    unidade_nota: unNota,
+    quantidade: unidadesCompativeis && Number.isFinite(qtd) && qtd > 0 ? Number((qtd * fator).toFixed(8)) : 0,
+    valor_unitario: unidadesCompativeis && Number.isFinite(vu) && vu > 0 ? vu / fator : null,
+    material_id: mat?.id ?? null,
+    material_nome: mat?.nome ?? null,
+    material_unid: mat ? (mat.unid || 'unid') : null,
+    confianca: motivo ? 'baixa' : 'alta',
+    revisar_quantidade: !!motivo,
+    observacao: [motivo, conversao, String(it.observacao || '').slice(0, 200)].filter(Boolean).join(' ')
+  };
+}
 
 module.exports = async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json');
@@ -155,11 +211,12 @@ Como casar produto da nota com material cadastrado:
 
 Todo produto que aparece na nota vira um item, inclusive os incertos, os kits e os que se repetem em mais de uma linha (cada linha de produto da nota é um item). Só ficam de fora linhas que não são produto: frete, impostos, totais, faturas/duplicatas, dados do emitente, destinatário e transportadora.
 
-Quantidade e preço — sempre na unidade do material cadastrado:
-A nota pode vender em caixa/pacote enquanto a clínica controla em unidade. Quando casar com um material, converta usando "unidades por embalagem": ex. nota com 3 CX a R$45,00, material em "unid" com 100 por embalagem → quantidade 300 e valor_unitario 0.45. Se a nota já está na mesma unidade do material, não converta. valor_unitario é sempre o preço de UMA unidade do material (0 se a nota não permitir calcular). Diga em observacao quando tiver convertido.
-Se o produto não casou com nenhum material, use a quantidade e o preço unitário exatamente como estão na nota.
-
-Campos de cada item: produto_nota (descrição completa como está na nota), quantidade, valor_unitario, material_id (id da lista acima, ou 0), confianca ("alta" quando nome/especificação bateram claramente, "media" quando bateu com alguma diferença de nome, "baixa" quando é chute ou material_id é 0), observacao ("" quando a confiança é alta e não houve conversão).
+Quantidade e preço — copie as colunas comerciais da nota, SEM conversão:
+- unidade_nota: unidade comercial exatamente como impressa (UN, CX, PCT, KIT, ML, etc.). Use "" se ilegível. Não confunda com unidade tributável nem com "100 un" na descrição.
+- quantidade e valor_unitario: quantidade e preço por unidade COMERCIAL da nota, sem multiplicar, dividir ou inferir. Se o campo não for legível, use 0 e anote a dúvida.
+- Exemplo: linha "LUVAS CX COM 100" | CX | 3 | R$45,00 → unidade_nota "CX", quantidade 3, valor_unitario 45, nunca 300 ou 0.45. A aplicação faz a conversão.
+- produto_nota: descrição integral, incluindo tamanho da embalagem se impresso. Nunca invente quantidades, unidades ou conteúdo de kits.
+- material_id: id da lista ou 0. confianca: "alta", "media" ou "baixa". observacao: explique dúvidas.
 
 ${fonteNota}`;
 
@@ -233,21 +290,10 @@ ${fonteNota}`;
 
     const matsById = new Map(mats.map(m => [Number(m.id), m]));
     console.log('[LerNotaFiscal] ok', { itens: itensBrutos.length, texto: !!textoPdf, imagens: imagens.length, uso: resp.usage });
-    const itens = itensBrutos.slice(0, 150).map(it => {
-      const matId = it.material_id ? Number(it.material_id) : null;
-      const mat = (matId != null && matsById.has(matId)) ? matsById.get(matId) : null;
-      const vu = Number(it.valor_unitario);
-      return {
-        produto_nota: String(it.produto_nota || '').slice(0, 200),
-        quantidade: Number(it.quantidade) || 0,
-        valor_unitario: Number.isFinite(vu) && vu > 0 ? vu : null,
-        material_id: mat ? mat.id : null,
-        material_nome: mat ? mat.nome : null,
-        material_unid: mat ? (mat.unid || 'unid') : null,
-        confianca: ['alta', 'media', 'baixa'].includes(it.confianca) ? it.confianca : 'baixa',
-        observacao: String(it.observacao || '').slice(0, 200)
-      };
-    }).filter(it => it.produto_nota && it.quantidade > 0);
+    const itens = itensBrutos.slice(0, 150)
+      .filter(it => it && typeof it === 'object')
+      .map(it => itemRevisao(it, matsById.get(Number(it.material_id))))
+      .filter(it => it.produto_nota);
 
     return res.status(200).json({ ok: true, itens });
   } catch (err) {
