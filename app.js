@@ -7468,13 +7468,25 @@ async function zerarTodoEstoque(){
   if(!confirm(`Zerar Atual, Mínimo e Ponto de compra de todos os ${ativos.length} materiais (deixar tudo em 0)?\n\nOs preços e os materiais em si NÃO são apagados — só os 3 números de estoque voltam a zero, pra você recontar e preencher cada item do zero, sem "Crítico" aparecendo à toa.`)) return;
   const digitado = prompt('Pra confirmar, digite ZERAR (tudo maiúsculo):');
   if((digitado||'').trim().toUpperCase() !== 'ZERAR'){ showToast('Cancelado — nada foi alterado.'); return; }
+  const antes = new Map(ativos.map(m=>[m.id,Object.prototype.hasOwnProperty.call(estoque,m.id)?estoque[m.id]:undefined]));
+  const zerados = new Map();
   ativos.forEach(m=>{
-    estoque[m.id] = { atual:0, min:0, compra:0 };
+    const zerado={ atual:0, min:0, compra:0 };
+    estoque[m.id] = zerado; zerados.set(m.id,zerado);
   });
   showLoading(true);
-  const err = await saveFinanceiro();
-  showLoading(false);
-  if(err){ showToast('Erro ao zerar estoque: '+err.message,'error'); return; }
+  let err;
+  try { err = await saveFinanceiro(); }
+  catch(e){ err=e; }
+  finally { showLoading(false); }
+  if(err){
+    for(const [id,antigo] of antes){
+      if(estoque[id]!==zerados.get(id)) continue;
+      if(antigo===undefined) delete estoque[id]; else estoque[id]=antigo;
+    }
+    showToast('Não foi possível zerar o estoque. Os valores foram restaurados nesta sessão.','error');
+    return;
+  }
   logAtividade('Estoque zerado (recontagem manual)', ativos.length+' materiais');
   renderEstoque(); renderMats();
   showToast('Estoque zerado! Agora é só ir adicionando conforme for contando.');
