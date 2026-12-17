@@ -163,7 +163,17 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
   <div class="login-panel">
     <div class="login-form"><div style="padding:11px 14px;background:#fae9e0;color:#7a3020;border:1px solid #eed5c7;border-radius:12px;font-size:12px;margin-bottom:20px;"><b>AMBIENTE DE TESTE</b> · Use apenas os dados fictícios que já estão preenchidos. Não há conexão com seu estoque real.</div>
       <!-- Spinner enquanto verifica sessão -->
-      <div id="panel-loading" class="init-loading">
+      <div id="panel-reset" style="display:none">
+  <div class="login-header"><h2>Nova senha</h2><p id="reset-help">Validando o link de recuperação...</p></div>
+  <form id="reset-form" hidden>
+    <div class="form-group"><label for="reset-password">Nova senha</label><input id="reset-password" type="password" autocomplete="new-password" minlength="8" required></div>
+    <div class="form-group"><label for="reset-confirm">Confirme a nova senha</label><input id="reset-confirm" type="password" autocomplete="new-password" minlength="8" required></div>
+    <button id="reset-save" class="btn-primary" type="submit">Salvar nova senha</button>
+  </form>
+  <div id="reset-feedback" class="alert" role="status"></div>
+  <a class="link-btn" href="/index.html">Voltar ao login</a>
+</div>
+<div id="panel-loading" class="init-loading">
         <div class="spinner"></div>
         Carregando...
       </div>
@@ -279,16 +289,19 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
 </div>
 
 <script>
+const recoveryHash = new URLSearchParams(location.hash.slice(1));
+const recoveryMode = new URLSearchParams(location.search).get('reset') === '1' || recoveryHash.get('type') === 'recovery';
+const recoveryLink = recoveryMode && recoveryHash.get('type') === 'recovery' && !!recoveryHash.get('access_token') && !!recoveryHash.get('refresh_token');
 let _sb;
 try {
   _sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       auth: {
         storage: window.localStorage,
-        storageKey: 'rwdent-auth',
+        storageKey: recoveryMode ? 'rwdent-auth-recovery' : 'rwdent-auth',
         flowType: 'implicit',
-        detectSessionInUrl: true,
-        persistSession: true,
-        autoRefreshToken: true
+        detectSessionInUrl: !recoveryMode || recoveryLink,
+        persistSession: !recoveryMode,
+        autoRefreshToken: !recoveryMode
       }
     });
 } catch(e) {
@@ -297,7 +310,7 @@ try {
 }
 
 function showPanel(name) {
-  ['loading','login','cadastro','pending','error','expirado'].forEach(p => {
+  ['loading','login','cadastro','pending','error','expirado','reset'].forEach(p => {
     const el = document.getElementById('panel-' + p);
     if(el) el.style.display = 'none';
   });
@@ -328,12 +341,50 @@ function showLoginOuCadastro() {
   if(!_sb) return;
   try {
     const { data:{ session } } = await _sb.auth.getSession();
+    if(recoveryMode) {
+      showPanel('reset');
+      if(!recoveryLink || !session?.user) {
+        document.getElementById('reset-help').textContent = 'Link inválido ou expirado. Solicite outro no login.';
+        return;
+      }
+      history.replaceState(null, '', '/index.html?reset=1');
+      const form = document.getElementById('reset-form');
+      document.getElementById('reset-help').textContent = 'Escolha uma nova senha de pelo menos 8 caracteres.';
+      form.hidden = false;
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const password = document.getElementById('reset-password').value;
+        const feedback = document.getElementById('reset-feedback');
+        const save = document.getElementById('reset-save');
+        if(save.disabled) return;
+        if(password.length < 8 || password !== document.getElementById('reset-confirm').value) {
+          feedback.className = 'alert error show';
+          feedback.textContent = 'Use pelo menos 8 caracteres e confirme a mesma senha.';
+          return;
+        }
+        save.disabled = true;
+        try {
+          const { error } = await _sb.auth.updateUser({password});
+          if(error) throw error;
+          form.reset();
+          form.hidden = true;
+          feedback.className = 'alert success show';
+          feedback.textContent = 'Senha atualizada. Volte ao login para entrar com a nova senha.';
+          try { await _sb.auth.signOut({scope:'local'}); } catch(_) { /* sessão isolada em memória */ }
+        } catch(_) {
+          feedback.className = 'alert error show';
+          feedback.textContent = 'Não foi possível atualizar a senha. Confira o link e os requisitos da senha, ou solicite outro link.';
+        } finally { save.disabled = false; }
+      });
+      return;
+    }
     if(session) {
       await checkAndRedirect(session.user);
     } else {
       showLoginOuCadastro();
     }
   } catch(e) {
+    if(recoveryMode) { showPanel('reset'); document.getElementById('reset-help').textContent = 'Não foi possível validar o link. Solicite outro no login.'; return; }
     console.warn('Erro na verificação de sessão:', e.message);
     showLoginOuCadastro();
   }

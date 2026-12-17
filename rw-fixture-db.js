@@ -12,8 +12,26 @@
  const appts=pts.map((p,i)=>({id:i+1,clinica_id:ci,paciente_id:p.id,nome:p.nome,data:date,horario:['08:30','10:00','14:00','15:30'][i],duracao:30,procedimento:['Avaliação inicial','Limpeza','Manutenção ortodôntica','Retorno'][i],telefone:'',prof_id:1,prof_nome:profs[0].nome,obs:i<2?'<!--AGSTATUS:'+['compareceu','confirmado'][i]+':AGSTATUS-->':''}));
  const tables={clinicas:[clinic],clinica_membros:[],agendamentos:appts,profissionais:profs,pacientes:pts,anamneses:[],anamnese_links:[],lista_espera:[],procedimentos_dentes:[],atendimentos_odonto:[],plano_tratamento:[],log_atividades:[],
  financeiro_config:[{id:1,clinica_id:ci,procs:'[]',mats:'[]',estoque:JSON.stringify({5:{atual:37,min:20,compra:100},8:{atual:12,min:20,compra:100}}),proc_insumos:'{}',vendas:'[]',despesas:'[]',combos:'[]',updated_at:new Date().toISOString()}]};
+
+ const auditWrites=[];let auditBefore=null;
+ function seedFinancialFixture(){
+   if(auditBefore)return;
+   const row=tables.financeiro_config[0];
+   const prices=copy(DEFAULT_PROCS_FIN),materials=copy(DEFAULT_MATS_FIN),recipes=copy(DEFAULT_PROC_INSUMOS_DATA);
+   const fixed=prices.find(p=>p.id===5);fixed.precoFinal=749.18;fixed._precoManual=true;
+   const legacy=prices.find(p=>p.id===6);legacy.precoFinal=611.23;delete legacy._precoManual;
+   const mat=materials.find(m=>m.id===5);mat.preco=38.17;mat.custo=0.3817;
+   if(recipes[5]?.length)recipes[5][0].qtd=0.27;
+   // Demonstration-only material records; no real clinical inventory is read.
+   materials.push({id:901,nome:'Clareamento de consultório — unidade (TESTE)',cat:'Clareamento',unid:'unid',qtde:1,preco:100,custo:100});
+   materials.push({id:902,nome:'Clareamento caseiro — unidade (TESTE)',cat:'Clareamento',unid:'unid',qtde:1,preco:60,custo:60});
+   Object.assign(row,{procs:JSON.stringify(prices),mats:JSON.stringify(materials),estoque:JSON.stringify({5:{atual:11,min:20,compra:100},8:{atual:12,min:20,compra:100},901:{atual:6,min:2,compra:8},902:{atual:7,min:2,compra:8}}),proc_insumos:JSON.stringify(recipes),combos:JSON.stringify(copy(DEFAULT_COMBOS_FIN)),cfg:JSON.stringify(copy(cfg)),taxas_cfg:JSON.stringify({...copy(taxasCfg),debito:2,credito:[5,...(taxasCfg.credito||[]).slice(1)]}),desc_cfg:JSON.stringify(copy(descCfg))});
+   auditBefore=copy(row);
+ }
+ window.rwFixtureAudit={get initial(){return copy(auditBefore)},get current(){return copy(tables.financeiro_config[0])},get writes(){return copy(auditWrites)}};
  const err={message:'Ação externa desativada nesta demonstração.'};
  function createQuery(name){
+  if(name==='financeiro_config')seedFinancialFixture();
   const table=tables[name]||(tables[name]=[]);let filters=[],sorts=[],cap=null,start=0,one=false,operation='select',payload=null,columns='*';
   const match=row=>filters.every(f=>f(row));
   const q={
@@ -31,6 +49,7 @@
    insert(v){operation='insert';payload=v;return this},update(v){operation='update';payload=v;return this},upsert(v){operation='upsert';payload=v;return this},delete(){operation='delete';return this},
    then(resolve,reject){
     try{
+      if(operation!=='select')auditWrites.push({table:name,operation});
       let found=table.filter(match);
       if(operation==='insert'||operation==='upsert'){found=[];for(const raw of Array.isArray(payload)?payload:[payload]){const value=copy(raw);let old=operation==='upsert'?table.find(r=>value.id!=null&&r.id===value.id):null;if(old){Object.assign(old,value);found.push(old)}else{if(value.id==null)value.id=Math.max(0,...table.map(r=>Number(r.id)||0))+1;table.push(value);found.push(value)}}}
       if(operation==='update')found.forEach(r=>Object.assign(r,copy(payload)));
@@ -50,8 +69,13 @@
  // Second safety barrier in addition to connect-src 'none' in both HTML documents.
  window.fetch=async()=>new Response(JSON.stringify({error:err.message}),{status:403,headers:{'Content-Type':'application/json'}});
  window.open=()=>{if(typeof showToast==='function')showToast('Links externos estão bloqueados nesta demonstração.','warn');return null};
- document.addEventListener('click',e=>{const a=e.target.closest?.('a[href]');if(!a)return;const u=new URL(a.href,location.href);if(u.protocol==='blob:'||u.protocol==='data:'||u.hash&&u.pathname===location.pathname)return;if(u.origin===location.origin&&['/','/app.html','/index.html'].includes(u.pathname))return;e.preventDefault();if(typeof showToast==='function')showToast('Link externo desativado neste ambiente de teste.','warn');},true);
+ document.addEventListener('click',e=>{const a=e.target.closest?.('a[href]');if(!a)return;const u=new URL(a.href,location.href);if(u.protocol==='blob:'||u.protocol==='data:'||u.hash&&u.pathname===location.pathname)return;if(u.origin===location.origin&&['/','/app.html','/index.html','/tests/fixtures/danfe-kit-ficticia.pdf'].includes(u.pathname))return;e.preventDefault();if(typeof showToast==='function')showToast('Link externo desativado neste ambiente de teste.','warn');},true);
  try{localStorage.setItem('rwdent_tour_visto_'+user.id,'1');localStorage.removeItem('rwdent-push-on')}catch{}
+ window.rwExemploNotaKit=function(){
+  if(typeof nfAbrirRevisao!=='function')return;
+  nfAbrirRevisao([{material_id:901,produto_nota:'KIT PROMOCIONAL — 3 clareamentos de consultório',quantidade_nota:3,unidade_nota:'UN',quantidade:3,material_unid:'unid',valor_unitario:null,revisar_quantidade:true,confianca:'baixa',observacao:'Composição explícita de 1 kit: 3 clareamentos de consultório. Confira a unidade cadastrada. Preço total do kit não atribuído ao componente.'},
+  {material_id:902,produto_nota:'KIT PROMOCIONAL — 3 clareamentos caseiros grátis',quantidade_nota:3,unidade_nota:'UN',quantidade:3,material_unid:'unid',valor_unitario:null,revisar_quantidade:true,confianca:'baixa',observacao:'Composição explícita de 1 kit: 3 clareamentos caseiros de bonificação. Não atribuir custo do kit a este item.'}]);
+ };
  window.rwExemploNota=function(){
   if(typeof nfAbrirRevisao!=='function')return;
   nfAbrirRevisao([{material_id:5,produto_nota:'AGULHA CURTA CX 100 UN — exemplo de nota',quantidade_nota:3,unidade_nota:'CX',quantidade:300,material_unid:'UNID',valor_unitario:.45,revisar_quantidade:false,observacao:'3 caixas × 100 unidades'},

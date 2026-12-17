@@ -647,10 +647,10 @@ async function adminLiberarPix(id){
 }
 
 async function adminRejeitar(id){
-  if(!confirm('Tem certeza que deseja rejeitar/revogar esta conta?')) return;
+  if(!confirm('Revogar o acesso ao RWDent? Isso não cancela cobranças recorrentes. Para interrompê-las, cancele a assinatura no painel do Mercado Pago.')) return;
   const { error } = await _sb.from('clinicas').update({status:'rejeitado', expira_em: null}).eq('id', id);
   if(error){ showToast('Erro: '+error.message,'error'); return; }
-  showToast('Conta rejeitada.','warn');
+  showToast('Acesso ao RWDent revogado; a assinatura do Mercado Pago não foi cancelada.','warn');
   loadAdminPanel();
 }
 
@@ -709,9 +709,8 @@ document.addEventListener('keydown', e=>{ if(e.key==='Enter'&&document.getElemen
 
 async function doLogout(){
   _sessionResetTimer();
-  try {
-    if(_financeiroCarregado) { const _e=await saveFinanceiro(); if(!_e) showToast('Dados salvos!'); }
-  } catch(e){ console.error('Erro ao salvar:', e); }
+  // Edições explícitas são salvas no próprio fluxo. Sair não regrava o catálogo.
+  if(_saveLock) await _saveLock;
   await _sb.auth.signOut();
   localStorage.removeItem('rwdent-demo');
   window.aiOnLogout?.();
@@ -1186,7 +1185,7 @@ function switchTab(tab){
       loadFinanceiro().then(()=>{
         showLoading(false);
         if(tab==='financeiro') renderFinanceiroDash();
-        if(tab==='procedimentos_fin'){ recalcularInsumos(true); renderProcs(); }
+        if(tab==='procedimentos_fin'){ renderProcs(); }
         if(tab==='materiais_fin') renderMats();
         if(tab==='estoque_fin') renderEstoque();
         if(tab==='vendas_fin') renderVendas();
@@ -1196,7 +1195,7 @@ function switchTab(tab){
     }
     requestAnimationFrame(()=>{
       if(tab==='financeiro') renderFinanceiroDash();
-      if(tab==='procedimentos_fin'){ recalcularInsumos(true); renderProcs(); }
+      if(tab==='procedimentos_fin'){ renderProcs(); }
       if(tab==='materiais_fin') renderMats();
       if(tab==='estoque_fin') renderEstoque();
       if(tab==='vendas_fin') renderVendas();
@@ -6510,19 +6509,36 @@ function manutConfirmar(){
 async function loadFinanceiro(){
   if(!clinicaId) return;
 
-  const safe = (str, def) => { if(str===null||str===undefined) return def; try{ const v=JSON.parse(str); return (v!==null&&v!==undefined)?v:def; }catch(e){ return def; } };
+  const safe = (str, def) => { if(str===null||str===undefined) return def; try{ const v=typeof str==='string'?JSON.parse(str):str; return (v!==null&&v!==undefined)?v:def; }catch(e){ return def; } };
 
   // Sem .single() (ver comentário em _saveFinanceiroImpl): se houver mais de
   // uma linha por engano, pega a mais recente em vez de dar erro e cair no
   // "não tem nada salvo" — que resetava a config pros padrões de fábrica.
-  const { data: _rowsLoad } = await _sb.from('financeiro_config')
+  _financeiroCarregado = false;
+  const { data: _rowsLoad, error: _loadFinError } = await _sb.from('financeiro_config')
     .select('*').eq('clinica_id', clinicaId).order('updated_at',{ascending:false}).limit(1);
-  const data = _rowsLoad && _rowsLoad[0];
+  if(_loadFinError || !Array.isArray(_rowsLoad)){
+    showToast('Não foi possível carregar os dados financeiros. Nenhum padrão foi aplicado.','error');
+    return;
+  }
+  const data = _rowsLoad[0];
 
   let precisaSalvar = false;
 
   if(data){
-    // Carrega EXATAMENTE o que está no banco — não sobrescreve com padrões
+    // Um registro existente é fonte de verdade, inclusive listas vazias.
+    const campos = ['procs','mats','estoque','proc_insumos','vendas','despesas','combos','cfg','taxas_cfg','desc_cfg'];
+    const camposLista = new Set(['procs','mats','vendas','despesas','combos']);
+    try{
+      campos.forEach(k=>{
+        if(data[k]==null) return;
+        const valor = typeof data[k]==='string' ? JSON.parse(data[k]) : data[k];
+        if(camposLista.has(k) ? !Array.isArray(valor) : !valor || typeof valor!=='object' || Array.isArray(valor)) throw new Error(k);
+        if(camposLista.has(k) && valor.some(item=>!item || typeof item!=='object' || Array.isArray(item))) throw new Error(k);
+        if(k==='proc_insumos' && Object.values(valor).some(receita=>!Array.isArray(receita))) throw new Error(k);
+      });
+    }
+    catch(e){ showToast('Dados financeiros inválidos. O salvamento foi bloqueado para preservar o registro.','error'); return; }
     const _procs = safe(data.procs, []);
     const _mats  = safe(data.mats,  []);
     procs       = _procs.length ? _procs : [];
@@ -6541,20 +6557,20 @@ async function loadFinanceiro(){
   // Só preenche com padrão se realmente não tem nada salvo
   // Alinhador Transparente (proc 207/214, material 170/171) é exclusivo da
   // clínica Rhaiza — clínica nova não recebe esses itens no pacote padrão.
-  if(!procs.length){
+  if(!data && !procs.length){
     procs = DEFAULT_PROCS_FIN.filter(p=>_isRhaizaClinic || ![207,214].includes(p.id)).map((p,i)=>({...p,id:p.id||i+1}));
     precisaSalvar = true;
   }
-  if(!mats.length){
+  if(!data && !mats.length){
     mats = DEFAULT_MATS_FIN.filter(m=>_isRhaizaClinic || ![170,171].includes(m.id)).map((m,i)=>({...m,id:m.id||i+1}));
     precisaSalvar = true;
   }
-  if(!combos.length){
+  if(!data && !combos.length){
     combos = DEFAULT_COMBOS_FIN.map(c=>({...c}));
     precisaSalvar = true;
   }
   // Insumos: só adiciona padrão para procedimentos que não têm nada salvo
-  Object.entries(DEFAULT_PROC_INSUMOS_DATA).forEach(([k,v])=>{
+  if(!data) Object.entries(DEFAULT_PROC_INSUMOS_DATA).forEach(([k,v])=>{
     if(!procInsumos[k] || !procInsumos[k].length){
       procInsumos[k] = JSON.parse(JSON.stringify(v));
       precisaSalvar = true;
@@ -6568,7 +6584,7 @@ async function loadFinanceiro(){
   nextComboId = combos.length ? Math.max(...combos.map(c=>c.id||200))+ 1 : 207;
   nextDespesaId = despesas.length ? Math.max(...despesas.map(d=>d.id||0)) + 1 : 1;
 
-  recalcularInsumos(true);
+  if(!data) recalcularInsumos(true);
 
   _financeiroCarregado = true;
 
@@ -6598,7 +6614,7 @@ async function loadFinanceiro(){
     }
   }
 
-  await injetarNovosMatsOrto();
+  if(!data) await injetarNovosMatsOrto();
 }
 
 let _saveLock = null;
@@ -6639,9 +6655,10 @@ async function _saveFinanceiroImpl(){
   // fazendo a config voltar pro padrão de vez em quando sem explicação.
   // Com .limit(1) + array, sempre acha a linha mais recente e atualiza ELA,
   // em vez de duplicar.
-  const { data: rows } = await _sb.from('financeiro_config')
+  const { data: rows, error: erroLeitura } = await _sb.from('financeiro_config')
     .select('id').eq('clinica_id',clinicaId).order('updated_at',{ascending:false}).limit(1);
-  const existing = rows && rows[0];
+  if(erroLeitura || !Array.isArray(rows)) return erroLeitura || {message:'Não foi possível confirmar o registro financeiro. Nenhuma gravação foi feita.'};
+  const existing = rows[0];
   let saveError;
   if(existing){
     const { error } = await _sb.from('financeiro_config').update(payload).eq('id', existing.id);
@@ -6689,7 +6706,7 @@ function calcPrecoManut(manutId, recalcInst){
     }
     if(!inst._margemManual) inst.margem = cfg.margem;
     inst.horaClin = parseFloat(((inst.tempo/60)*calcHora()).toFixed(2));
-    if(!inst._precoManual) inst.precoFinal = calcPrecoFinal(inst);
+    // A manutenção usa o preço de instalação salvo, nunca o repratica.
   }
   if(!inst.precoFinal) return null;
   const pct = Number(cfg.pct_manut)||15;
@@ -6912,8 +6929,9 @@ function openEditProc(id){
   document.getElementById('mp-laboratorio').value = p.laboratorio||0;
   document.getElementById('mp-margem').value    = p.margem || cfg.margem || 100;
   document.getElementById('mp-preco').value     = p.precoFinal||0;
-  if(p._precoManual) mpPrecoEditadoManualmente = true;
-  calcProcPreview(!p._precoManual);
+  // Ao editar um procedimento existente, não substituir o preço salvo em prévia.
+  mpPrecoEditadoManualmente = true;
+  calcProcPreview(false);
   openModal('modal-proc');
 }
 let mpPrecoEditadoManualmente = false;
@@ -6981,10 +6999,10 @@ async function saveProc(){
   let _precoManual = false;
   if(mpPrecoEditadoManualmente){
     const precoInput = parseFloat(document.getElementById('mp-preco')?.value)||0;
-    if(Math.abs(precoInput - precoCalc) > 0.01){
-      preco = precoInput;
-      _precoManual = true;
-    }
+    preco = precoInput;
+    const anterior = procs.find(p=>p.id===editProcId);
+    _precoManual = anterior && precoInput===Number(anterior.precoFinal)
+      ? !!anterior._precoManual : true;
   }
   const _margemManual = _precoManual || Math.abs(margem - (cfg.margem||100)) > 0.01;
   const obj    = { nome, grupo:document.getElementById('mp-grupo')?.value||'Geral', tempo, insumos, laboratorio:lab, margem, horaClin:hc, precoFinal:preco, _precoManual, _margemManual };
@@ -6992,8 +7010,8 @@ async function saveProc(){
     const i = procs.findIndex(x=>x.id===editProcId);
     if(i<0){ showToast('Procedimento não encontrado.','error'); return; }
     procs[i] = { ...procs[i], ...obj };
-    if(!procs[i]._precoManual){
-      const pm = calcPrecoManut(editProcId, true);
+    if(!mpPrecoEditadoManualmente){
+      const pm = calcPrecoManut(editProcId, false);
       if(pm !== null) procs[i].precoFinal = pm;
     }
   } else {
@@ -7020,6 +7038,7 @@ async function deleteProc(id){
 }
 async function recalcularProc(id){
   const p = procs.find(x=>x.id===id); if(!p) return;
+  if(!confirm(`Recalcular o preço de "${p.nome}"? O preço atual de ${fmtBRL(p.precoFinal)} será substituído.`)) return;
   cfg.salario  = Number(document.getElementById('cfg-salario')?.value)||cfg.salario||0;
   cfg.horas    = Number(document.getElementById('cfg-horas')?.value)||cfg.horas||132;
   cfg.trib     = Number(document.getElementById('cfg-trib')?.value)||cfg.trib||0;
@@ -7033,7 +7052,7 @@ async function recalcularProc(id){
   p.horaClin = parseFloat(((p.tempo/60)*calcHora()).toFixed(2));
   p._precoManual = false;
   const antes = p.precoFinal;
-  const pm = calcPrecoManut(p.id, true);
+  const pm = calcPrecoManut(p.id, false);
   p.precoFinal = pm !== null ? pm : calcPrecoFinal(p);
   showLoading(true);
   const _eRC=await saveFinanceiro();
@@ -7449,13 +7468,25 @@ async function zerarTodoEstoque(){
   if(!confirm(`Zerar Atual, Mínimo e Ponto de compra de todos os ${ativos.length} materiais (deixar tudo em 0)?\n\nOs preços e os materiais em si NÃO são apagados — só os 3 números de estoque voltam a zero, pra você recontar e preencher cada item do zero, sem "Crítico" aparecendo à toa.`)) return;
   const digitado = prompt('Pra confirmar, digite ZERAR (tudo maiúsculo):');
   if((digitado||'').trim().toUpperCase() !== 'ZERAR'){ showToast('Cancelado — nada foi alterado.'); return; }
+  const antes = new Map(ativos.map(m=>[m.id,Object.prototype.hasOwnProperty.call(estoque,m.id)?estoque[m.id]:undefined]));
+  const zerados = new Map();
   ativos.forEach(m=>{
-    estoque[m.id] = { atual:0, min:0, compra:0 };
+    const zerado={ atual:0, min:0, compra:0 };
+    estoque[m.id] = zerado; zerados.set(m.id,zerado);
   });
   showLoading(true);
-  const err = await saveFinanceiro();
-  showLoading(false);
-  if(err){ showToast('Erro ao zerar estoque: '+err.message,'error'); return; }
+  let err;
+  try { err = await saveFinanceiro(); }
+  catch(e){ err=e; }
+  finally { showLoading(false); }
+  if(err){
+    for(const [id,antigo] of antes){
+      if(estoque[id]!==zerados.get(id)) continue;
+      if(antigo===undefined) delete estoque[id]; else estoque[id]=antigo;
+    }
+    showToast('Não foi possível zerar o estoque. Os valores foram restaurados nesta sessão.','error');
+    return;
+  }
   logAtividade('Estoque zerado (recontagem manual)', ativos.length+' materiais');
   renderEstoque(); renderMats();
   showToast('Estoque zerado! Agora é só ir adicionando conforme for contando.');
@@ -8274,24 +8305,13 @@ async function recalcularInsumos(silent){
       if(novo!==p.insumos){p.insumos=novo;atualizados++;}
     }
     p.horaClin=parseFloat(((p.tempo/60)*calcHora()).toFixed(2));
-    if(!silent){
-      if(!p._margemManual) p.margem=cfg.margem;
-      if(!p._precoManual) p.precoFinal=calcPrecoFinal(p);
-    }
   });
-  if(!silent){
-    procs.forEach(p=>{
-      if(p._precoManual) return;
-      const pm = calcPrecoManut(p.id);
-      if(pm !== null) p.precoFinal = pm;
-    });
-  }
   renderProcs();
   if(!silent){
     showLoading(true);
     const _eRI=await saveFinanceiro();
     showLoading(false);
-    if(!_eRI) showToast(`${atualizados} procedimento(s) atualizados. Margem: ${cfg.margem}%.`);
+    if(!_eRI) showToast(`Custos atualizados em ${atualizados} procedimento(s). Preços de venda mantidos.`);
   }
 }
 
@@ -8418,15 +8438,26 @@ function toggleVendaMat(id){ const r=document.getElementById('vd-'+id); if(r) r.
 async function finalizarVendaSalva(id){
   const v=vendas.find(x=>x.id===id); if(!v||v.status!=='orcamento') return;
   if((v.itens||[]).some(orcSemPrecoUnit)){ showToast('Confira os valores originais na aba Orçamentos do paciente antes de finalizar.','warn'); return; }
-  if(!confirm('Finalizar venda? O estoque dos materiais usados será descontado.')) return;
+  if(!_financeiroCarregado || _orcamentosFinalizando.has(id)) return;
+  if(orcTotalOriginalDivergente(v)){ showToast('Revise o total e o desconto na aba Orçamentos antes de fechar.','warn'); return; }
+  const formaCfg = v.formaPagamento||'';
+  const parcelado = formaCfg.startsWith('credito');
+  const parcelas = parcelado ? (parseInt(formaCfg.slice(7),10)||1) : 1;
+  const forma = parcelado ? 'credito' : (formaCfg||'dinheiro');
+  const taxa = taxaMaquininha(forma,parcelas);
+  const totalConfirmado = brutoComTaxa(Number(v.total)||0,taxa);
+  const jaPago = (v.pagamentos||[]).reduce((a,p)=>a+(Number(p.valor)||0),0);
+  if(taxa>0 && jaPago>0){ showToast('Já existe pagamento neste orçamento. Revise as formas de pagamento antes de aplicar a taxa.','warn'); return; }
+  if(!confirm(`Finalizar a venda de ${fmtBRL(totalConfirmado)}? O estoque dos materiais usados será descontado.`)) return;
   const consumo=computeConsumo(v.itens||[]);
   const aplicado=aplicarBaixaEstoque(consumo);
   v.status='finalizada'; v.consumo=aplicado; v.dataFinal=new Date().toISOString();
-  // Extrato: pagamento integral no ato (desconta o que já tiver sido pago antes)
-  const _jaPago=(v.pagamentos||[]).reduce((s,p)=>s+(Number(p.valor)||0),0);
-  const _falta=Math.max(0,(v.total||0)-_jaPago);
+  v.total=totalConfirmado;
+  v.parcelas=parcelas;
+  // Extrato: pagamento integral no ato, descontados pagamentos já registrados.
+  const _falta=Math.max(0,totalConfirmado-jaPago);
   if(_falta>0){
-    v.pagamentos=(v.pagamentos||[]).concat([{id:Date.now(),valor:parseFloat(_falta.toFixed(2)),forma:v.formaPagamento==='debito'?'debito':(v.formaPagamento||'').startsWith('credito')?'credito':'dinheiro',parcelas_cartao:1,data:new Date().toISOString(),obs:''}]);
+    v.pagamentos=(v.pagamentos||[]).concat([{id:Date.now(),valor:parseFloat(_falta.toFixed(2)),forma,parcelas_cartao:parcelas,data:new Date().toISOString(),obs:''}]);
   }
   showLoading(true); const _eVF=await saveFinanceiro(); showLoading(false);
   renderVendas(); renderEstoque();
@@ -8606,22 +8637,16 @@ function updateFormaPag(){
   const val = sel?.value || '';
   const { total } = calcTotalOrc();
   let taxa = 0, liquido = total, infoTxt = '', liquidoTxt = '';
-  if(val === 'debito'){
-    taxa = taxasCfg.debito || 0;
-    liquido = calcValorLiquido(total,'debito',1);
-  } else if(val.startsWith('credito')){
-    const par = parseInt(val.replace('credito',''))||1;
-    const idx = [1,2,3,4,5,6,7,8,9,10,11,12].indexOf(par);
-    taxa = idx>=0 ? (taxasCfg.credito||[])[idx]||0 : 0;
-    liquido = calcValorLiquido(total,'credito',par);
-  }
+  if(val === 'debito') taxa = taxaMaquininha('debito');
+  else if(val.startsWith('credito')) taxa = taxaMaquininha('credito',parseInt(val.slice(7),10)||1);
+  liquido = total;
   const tiEl = document.getElementById('sim-taxa-info');
   const lqEl = document.getElementById('sim-liquido-info');
   if(tiEl) tiEl.textContent = taxa > 0 ? `Taxa: ${taxa}%` : '';
   if(lqEl){
     if(taxa > 0 && total > 0){
       lqEl.style.display = '';
-      lqEl.textContent = `Você recebe: ${fmtBRL(liquido)} (desconta ${fmtBRL(total-liquido)} de taxa)`;
+      lqEl.textContent = `Paciente paga: ${fmtBRL(brutoComTaxa(total,taxa))} · Você recebe: ${fmtBRL(liquido)}`;
     } else {
       lqEl.style.display = 'none';
     }
@@ -8763,13 +8788,13 @@ async function finalizarVendaPac(pacId){
   const forma = formaEl?.value || '';
   let taxa = 0, totalComTaxa = total;
   if(forma === 'debito'){
-    taxa = taxasCfg.debito || 0;
-    totalComTaxa = parseFloat((total / (1 - taxa/100)).toFixed(2));
+    taxa = taxaMaquininha('debito');
+    totalComTaxa = brutoComTaxa(total,taxa);
   } else if(forma.startsWith('credito')){
     const par = parseInt(forma.replace('credito',''))||1;
     const idx = par - 1;
-    taxa = (taxasCfg.credito||[])[idx]||0;
-    totalComTaxa = parseFloat((total / (1 - taxa/100)).toFixed(2));
+    taxa = taxaMaquininha('credito',idx+1);
+    totalComTaxa = brutoComTaxa(total,taxa);
   }
   if(!confirm(`Finalizar venda de ${fmtBRL(totalComTaxa)}${taxa>0?' (inclui taxa '+taxa+'%)':''}? O estoque dos materiais usados será descontado.`)) return;
   const pac = pacientes.find(p=>p.id===pacId);
@@ -9419,7 +9444,15 @@ function vrSelPagMobile(btn,forma){
   vrCalcTotalMobile();
 }
 
+let _vrFechando = false;
 async function vrFinalizarMobile(){
+  if(_vrFechando) return;
+  if(!_financeiroCarregado){ showToast('Os dados financeiros precisam estar carregados para fechar a venda.','warn'); return; }
+  _vrFechando = true;
+  try { await _vrFinalizarMobile(); }
+  finally { _vrFechando = false; }
+}
+async function _vrFinalizarMobile(){
   if(!vrCarrinho.length){ showToast('Adicione ao menos um procedimento.','warn'); return; }
   const pacId=document.getElementById('vr-paciente-m')?.value||'';
   const pac=pacId?pacientes.find(p=>p.id==pacId):null;
@@ -9436,6 +9469,7 @@ async function vrFinalizarMobile(){
   const taxaAmt=vrCalcTaxaAmt(aposDesc,vrPagamentoMobile,parcelas);
   const total=parseFloat((aposDesc+taxaAmt).toFixed(2));
   const entrada=parseFloat(document.getElementById('vr-entrada-m')?.value)||0;
+  if(entrada<0 || entrada>total || total<0){ showToast('Confira o desconto e o valor da entrada antes de finalizar.','warn'); return; }
   const restante=parseFloat(Math.max(0,total-entrada).toFixed(2));
   const obs=document.getElementById('vr-obs-m')?.value?.trim()||'';
 
@@ -9702,14 +9736,18 @@ function vrRenderCarrinho(){
   vrFiltrar(); // atualiza ícones de check na lista
 }
 
+function taxaMaquininha(forma, parcelas=1){
+  const raw = forma==='debito' ? taxasCfg.debito :
+    forma==='credito' ? (taxasCfg.credito||[])[parcelas-1] : 0;
+  const taxa = Number(raw||0);
+  return Number.isFinite(taxa) && taxa>=0 && taxa<100 ? taxa : 0;
+}
+function brutoComTaxa(base, taxa){
+  return parseFloat((base/(1-taxa/100)).toFixed(2));
+}
 function vrCalcTaxaAmt(base, forma, parcelas){
-  let taxa = 0;
-  if(forma==='debito') taxa = taxasCfg.debito || 0;
-  else if(forma==='credito'){
-    const idx = (parcelas||1) - 1;
-    taxa = idx>=0 ? (taxasCfg.credito||[])[idx]||0 : 0;
-  }
-  return parseFloat((base * taxa / 100).toFixed(2));
+  const taxa = taxaMaquininha(forma, parcelas);
+  return parseFloat((brutoComTaxa(base,taxa)-base).toFixed(2));
 }
 
 function vrSelPag(btn, forma){
@@ -9781,6 +9819,13 @@ function vrCalcTotal(){
 }
 
 async function vrFinalizar(){
+  if(_vrFechando) return;
+  if(!_financeiroCarregado){ showToast('Os dados financeiros precisam estar carregados para fechar a venda.','warn'); return; }
+  _vrFechando = true;
+  try { await _vrFinalizar(); }
+  finally { _vrFechando = false; }
+}
+async function _vrFinalizar(){
   if(!vrCarrinho.length){ showToast('Adicione pelo menos um procedimento.','warn'); return; }
   const parcelas = parseInt(document.getElementById('vr-parcelas')?.value)||1;
   const descTipo = document.getElementById('vr-desc-tipo')?.value||'nenhum';
@@ -9792,6 +9837,7 @@ async function vrFinalizar(){
   const aposDesc = subtotal - descAmt;
   const total = parseFloat((aposDesc + vrCalcTaxaAmt(aposDesc, vrPagamento, parcelas)).toFixed(2));
   const entrada = parseFloat(document.getElementById('vr-entrada')?.value)||0;
+  if(entrada<0 || entrada>total || total<0){ showToast('Confira o desconto e o valor da entrada antes de finalizar.','warn'); return; }
   const restante = parseFloat(Math.max(0, total - entrada).toFixed(2));
   const obs = document.getElementById('vr-obs')?.value?.trim()||'';
   const pacId   = document.getElementById('vr-paciente')?.value||'';
@@ -11311,12 +11357,12 @@ function _orcCalcTotais(v){
   // Aplica taxa da maquininha
   const forma = v.formaPagamento||'';
   let taxa = 0;
-  if(forma==='debito') taxa = taxasCfg.debito||0;
+  if(forma==='debito') taxa = taxaMaquininha('debito');
   else if(forma.startsWith('credito')){
     const par = parseInt(forma.replace('credito',''))||1;
-    taxa = (taxasCfg.credito||[])[par-1]||0;
+    taxa = taxaMaquininha('credito',par);
   }
-  const total = taxa>0 ? parseFloat((totalSemTaxa/(1-taxa/100)).toFixed(2)) : totalSemTaxa;
+  const total = brutoComTaxa(totalSemTaxa,taxa);
   const taxaAmt = parseFloat((total - totalSemTaxa).toFixed(2));
   return {subtotalSel, descAmt, total, taxa, taxaAmt, totalSemTaxa};
 }
@@ -11993,7 +12039,7 @@ function pacModoApresentacao(vendaId, pacId){
   const v = vendas.find(x=>x.id===vendaId); if(!v) return;
   const pac = pacientes.find(p=>p.id===pacId);
   const sel = _orcGetSel(v);
-  const {subtotalSel, descAmt, total:totalFinal, taxa, taxaAmt} = _orcCalcTotais(v);
+  const {subtotalSel, descAmt, total:totalFinal, taxa, taxaAmt, totalSemTaxa} = _orcCalcTotais(v);
   const itensSel = (v.itens||[]).filter((_,i)=>sel.has(i));
   if(!itensSel.length && (v.itens||[]).length>0){
     // Se nada selecionado, mostra tudo
@@ -12002,12 +12048,10 @@ function pacModoApresentacao(vendaId, pacId){
   const clinicaNome = document.getElementById('header-clinica')?.textContent||'RWDent';
 
   // Simular parcelas (à vista + 6x)
-  const parcOpts = [{n:1,total:totalFinal,taxa:0}];
-  const credRates = taxasCfg.credito||[];
+  const parcOpts = [{n:1,total:totalSemTaxa,taxa:0}];
   for(let i=1;i<=5;i++){
-    const t = credRates[i]||0;
-    const tot = totalFinal*(1+t/100);
-    parcOpts.push({n:i+1,total:tot,taxa:t});
+    const t = taxaMaquininha('credito',i+1);
+    parcOpts.push({n:i+1,total:brutoComTaxa(totalSemTaxa,t),taxa:t});
   }
 
   document.getElementById('apres-modal')?.remove();
@@ -12153,8 +12197,8 @@ function pacPlanoRenderParcelamento(total){
   c.style.display='';
   const rows = [];
   for(let n=1;n<=6;n++){
-    const taxa = n===1 ? 0 : ((taxasCfg.credito||[])[n-1]||0);
-    const totalComTaxa = total*(1+taxa/100);
+    const taxa = n===1 ? 0 : taxaMaquininha('credito',n);
+    const totalComTaxa = brutoComTaxa(total,taxa);
     const parcela = totalComTaxa/n;
     rows.push(`<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--rose-lighter);gap:8px;">
       <span style="font-weight:700;min-width:30px;">${n}x</span>
@@ -13655,18 +13699,36 @@ async function salvarPrecificacao(){
   }
 }
 
+function lerTaxasConfiguracao(){
+  const chaves = ['cfg-taxa-debito', ...Array.from({length:12},(_,i)=>'cfg-taxa-cred'+(i+1))];
+  const atuais = [taxasCfg.debito||0, ...Array.from({length:12},(_,i)=>(taxasCfg.credito||[])[i]||0)];
+  const n = chaves.map((id,i)=>{
+    const el = document.getElementById(id);
+    if(!el) return atuais[i];
+    const raw = el.value.trim().replace(',','.');
+    return raw==='' ? 0 : /^\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : NaN;
+  });
+  if(n.some(v=>!Number.isFinite(v) || v<0 || v>=100)){
+    showToast('Informe taxas válidas de 0 a menos de 100%. As taxas salvas não foram alteradas.','warn');
+    return null;
+  }
+  return {debito:n[0],credito:n.slice(1)};
+}
 async function salvarTaxas(){
   if(!_financeiroCarregado){
     showLoading(true);
     await loadFinanceiro();
     showLoading(false);
   }
-  taxasCfg.debito = parseFloat(document.getElementById('cfg-taxa-debito')?.value)||0;
-  taxasCfg.credito = [1,2,3,4,5,6,7,8,9,10,11,12].map(p=>parseFloat(document.getElementById('cfg-taxa-cred'+p)?.value)||0);
+  if(!_financeiroCarregado) return;
+  const novas = lerTaxasConfiguracao();
+  if(!novas) return;
+  const originais = {...taxasCfg};
+  Object.assign(taxasCfg,novas);
   showLoading(true);
   const err = await saveFinanceiro();
   showLoading(false);
-  if(err) showToast('Erro ao salvar taxas: '+err.message,'error');
+  if(err){ Object.assign(taxasCfg,originais); showToast('Erro ao salvar taxas: '+err.message,'error'); }
   else showToast('Taxas salvas!');
 }
 
@@ -13682,6 +13744,9 @@ function calcValorLiquido(total, forma, parcelas){
 }
 
 async function salvarConfiguracoes(){
+  const temTaxas = !!document.getElementById('cfg-taxa-debito');
+  const taxasNovas = temTaxas && _financeiroCarregado ? lerTaxasConfiguracao() : null;
+  if(temTaxas && _financeiroCarregado && !taxasNovas) return;
   const nome_cli  = document.getElementById('cfg-nome-cli').value.trim();
   const nome_resp = document.getElementById('cfg-nome-resp').value.trim();
   const telefone  = document.getElementById('cfg-telefone').value.trim();
@@ -13716,11 +13781,7 @@ async function salvarConfiguracoes(){
   if(recallEl) cfg.recall_meses = parseInt(recallEl.value)||6;
   const reviewEl = document.getElementById('cfg-google-review-link');
   if(reviewEl) cfg.google_review_link = reviewEl.value.trim();
-  const taxaDebEl = document.getElementById('cfg-taxa-debito');
-  if(taxaDebEl){
-    taxasCfg.debito = parseFloat(taxaDebEl.value)||0;
-    taxasCfg.credito = [1,2,3,4,5,6,7,8,9,10,11,12].map(p=>parseFloat(document.getElementById('cfg-taxa-cred'+p)?.value)||0);
-  }
+  if(taxasNovas) Object.assign(taxasCfg,taxasNovas);
   // Precificação (salário/horas/tributos/desperdício/margem/% manutenção)
   // fica na MESMA tela de Configurações, mas antes só era capturada pelo
   // botão separado "Salvar precificação" — clicar em "Salvar alterações"
@@ -13816,22 +13877,80 @@ function toggleDarkMode(){
 })();
 
 // ── EXPORTAR BACKUP ──
+
+function backupPermitido(){
+  if(_papelUsuario!=='dono' || !clinicaId || !currentUser?.id || currentUser.id!==clinicaData?.user_id){
+    showToast('Somente o titular da clínica pode exportar ou restaurar backups.','warn');
+    return false;
+  }
+  if(!_financeiroCarregado){
+    showToast('Carregue os dados da clínica antes de usar o backup.','warn');
+    return false;
+  }
+  return true;
+}
+async function backupLerTabela(tabela,colunas='*',limite){
+  if(limite){
+    const {data,error}=await _sb.from(tabela).select(colunas).eq('clinica_id',clinicaId)
+      .order(tabela==='financeiro_config'?'updated_at':'id',{ascending:false}).limit(limite);
+    if(error || !Array.isArray(data)) throw new Error('Não foi possível conferir '+tabela+'.');
+    return data;
+  }
+  const registros=[];
+  for(let inicio=0;;inicio+=500){
+    const {data,error}=await _sb.from(tabela).select(colunas).eq('clinica_id',clinicaId).order('id',{ascending:true}).range(inicio,inicio+499);
+    if(error || !Array.isArray(data)) throw new Error('Não foi possível ler '+tabela+'.');
+    registros.push(...data);
+    if(data.length<500) return registros;
+  }
+}
+const _backupFinanceiroCampos={procs:'procs',mats:'mats',estoque:'estoque',procInsumos:'proc_insumos',
+  vendas:'vendas',despesas:'despesas',combos:'combos',cfg:'cfg',taxasCfg:'taxas_cfg',descCfg:'desc_cfg'};
+const _backupFinanceiroListas=new Set(['procs','mats','vendas','despesas','combos']);
+function backupValidarFinanceiro(f){
+  if(!f || typeof f!=='object' || Array.isArray(f)) throw new Error('Bloco financeiro inválido.');
+  for(const k of Object.keys(_backupFinanceiroCampos)){
+    const v=f[k];
+    if(_backupFinanceiroListas.has(k)
+      ? !Array.isArray(v) || v.some(i=>!i || typeof i!=='object' || Array.isArray(i))
+      : !v || typeof v!=='object' || Array.isArray(v)) throw new Error('Bloco financeiro inválido: '+k+'.');
+  }
+  if(Object.values(f.procInsumos).some(v=>!Array.isArray(v)) || (f.pagPac!=null && !Array.isArray(f.pagPac))) throw new Error('Receitas ou pagamentos inválidos.');
+  return f;
+}
+function backupFinanceiroPersistido(row){
+  if(!row) return null;
+  const f={};
+  for(const [k,col] of Object.entries(_backupFinanceiroCampos)){
+    const v=row[col];
+    if(v==null) f[k]=_backupFinanceiroListas.has(k)?[]:{};
+    else f[k]=typeof v==='string'?JSON.parse(v):v;
+  }
+  f.pagPac=f.cfg?._pagPac??[];
+  return backupValidarFinanceiro(f);
+}
 async function exportarBackup(){
+  if(!backupPermitido()) return;
   showLoading(true);
   try {
-    const { data: allProcDentes } = await _sb.from('procedimentos_dentes').select('*').eq('clinica_id', clinicaId);
+    if(_saveLock) await _saveLock;
+    const [pacs,agenda,profs,allProcDentes,allAtend,allPlano,finRows] = await Promise.all([
+      backupLerTabela('pacientes'),backupLerTabela('agendamentos'),backupLerTabela('profissionais'),
+      backupLerTabela('procedimentos_dentes'),backupLerTabela('atendimentos_odonto'),backupLerTabela('plano_tratamento'),
+      backupLerTabela('financeiro_config','*',2)
+    ]);
+    if(finRows.length>1) throw new Error('Há mais de um registro financeiro; confira a base antes de exportar.');
+    const fin=backupFinanceiroPersistido(finRows[0]);
     const procDentesMap = {};
     (allProcDentes||[]).forEach(r => { (procDentesMap[r.paciente_id] = procDentesMap[r.paciente_id] || []).push(r); });
     // Histórico de atendimentos e plano de tratamento também ficam em
     // tabelas próprias (não vinham no backup antes — achado revisando o
     // que "Exportar todos os dados" realmente cobria).
-    const { data: allAtend } = await _sb.from('atendimentos_odonto').select('*').eq('clinica_id', clinicaId);
     const atendMap = {};
     (allAtend||[]).forEach(r => { (atendMap[r.paciente_id] = atendMap[r.paciente_id] || []).push(r); });
-    const { data: allPlano } = await _sb.from('plano_tratamento').select('*').eq('clinica_id', clinicaId);
     const planoMap = {};
     (allPlano||[]).forEach(r => { (planoMap[r.paciente_id] = planoMap[r.paciente_id] || []).push(r); });
-    const pacientesComOdonto = pacientes.map(p => ({
+    const pacientesComOdonto = pacs.map(p => ({
       ...p,
       procedimentos_dentes: procDentesMap[p.id] || [],
       atendimentos_odonto: atendMap[p.id] || [],
@@ -13841,9 +13960,10 @@ async function exportarBackup(){
       exportadoEm: new Date().toISOString(),
       clinica: clinicaData,
       pacientes: pacientesComOdonto,
-      agendamentos: agendamentos,
-      profissionais: profissionais,
-      financeiro: { procs, mats, estoque, procInsumos, vendas, despesas, combos, cfg, taxasCfg, descCfg, pagPac }
+      agendamentos: agenda,
+      profissionais: profs,
+      financeiro: fin,
+      escopo:'Arquivo parcial: não inclui galeria, anexos nem um dump integral do banco.'
     };
     const blob = new Blob([JSON.stringify(backup, null, 2)], {type:'application/json'});
     const url = URL.createObjectURL(blob);
@@ -13853,9 +13973,9 @@ async function exportarBackup(){
     a.click();
     URL.revokeObjectURL(url);
     localStorage.setItem('rwdent-ultimo-backup', new Date().toISOString());
-    logAtividade('Backup exportado', `${pacientes.length} pacientes, ${agendamentos.length} agendamentos`);
+    logAtividade('Backup exportado', `${pacs.length} pacientes, ${agenda.length} agendamentos`);
     atualizarUltimoBackup();
-    showToast('Backup exportado com sucesso!');
+    showToast('Backup JSON exportado. Galeria e anexos não estão incluídos.');
   } catch(e){ showToast('Erro ao exportar: '+e.message,'error'); }
   showLoading(false);
 }
@@ -13868,6 +13988,7 @@ async function exportarBackup(){
 async function importarBackup(file){
   if(!file) return;
   const inputEl = document.getElementById('backup-import-input');
+  if(!backupPermitido()){ if(inputEl) inputEl.value=''; return; }
   if(!confirm('Restaurar backup?\n\nSó restaura o que estiver vazio agora — pacientes, agenda, profissionais e financeiro já cadastrados NÃO são apagados nem alterados.')) {
     if(inputEl) inputEl.value = '';
     return;
@@ -13879,11 +14000,20 @@ async function importarBackup(file){
     const backup = JSON.parse(texto);
     if(!backup || typeof backup !== 'object') throw new Error('Arquivo não parece ser um backup do RWDent.');
 
+    if(backup.financeiro!=null) backupValidarFinanceiro(backup.financeiro);
+    if(_saveLock) await _saveLock;
+    const [dbProf,dbPac,dbAgenda,dbDentes,dbAtend,dbPlano,dbFin] = await Promise.all([
+      backupLerTabela('profissionais','id',1),backupLerTabela('pacientes','id',1),
+      backupLerTabela('agendamentos','id',1),backupLerTabela('procedimentos_dentes','id',1),
+      backupLerTabela('atendimentos_odonto','id',1),backupLerTabela('plano_tratamento','id',1),
+      backupLerTabela('financeiro_config','id',1)
+    ]);
+
     // 1) Profissionais primeiro — precisa dos ids novos pra remapear quem
     // atendeu em agendamentos/vendas.
     const mapaProf = {};
     if(Array.isArray(backup.profissionais) && backup.profissionais.length){
-      if(profissionais.length === 0){
+      if(!dbProf.length && profissionais.length === 0){
         for(const pr of backup.profissionais){
           const { id: velhoId, ...dados } = pr;
           delete dados.clinica_id;
@@ -13899,7 +14029,7 @@ async function importarBackup(file){
     // 2) Pacientes + dados clínicos aninhados (odontograma, atendimentos, plano)
     const mapaPac = {};
     if(Array.isArray(backup.pacientes) && backup.pacientes.length){
-      if(pacientes.length === 0){
+      if(!dbPac.length && !dbDentes.length && !dbAtend.length && !dbPlano.length && pacientes.length===0){
         for(const p of backup.pacientes){
           const { id: velhoId, procedimentos_dentes, atendimentos_odonto, plano_tratamento, prontuarios, ...dados } = p;
           delete dados.clinica_id;
@@ -13932,7 +14062,7 @@ async function importarBackup(file){
 
     // 3) Agendamentos — remapeia paciente e profissional pros novos ids
     if(Array.isArray(backup.agendamentos) && backup.agendamentos.length){
-      if(agendamentos.length === 0){
+      if(!dbAgenda.length && agendamentos.length===0){
         for(const a of backup.agendamentos){
           const { id, clinica_id, paciente_id, prof_id, ...dados } = a;
           const { data: novo, error } = await _sb.from('agendamentos').insert([{
@@ -13950,31 +14080,24 @@ async function importarBackup(file){
 
     // 4) Financeiro (preços, materiais, estoque, vendas etc — um blob só)
     if(backup.financeiro){
-      const financeiroVazio = !procs.length && !mats.length && !vendas.length && !combos.length && !despesas.length;
-      if(financeiroVazio){
-        const f = backup.financeiro;
-        if(Array.isArray(f.procs)) procs = f.procs;
-        if(Array.isArray(f.mats)) mats = f.mats;
-        if(f.estoque && typeof f.estoque === 'object') estoque = f.estoque;
-        if(f.procInsumos && typeof f.procInsumos === 'object') procInsumos = f.procInsumos;
-        if(Array.isArray(f.vendas)){
-          vendas = f.vendas.map(v => ({
-            ...v,
-            pacienteId: v.pacienteId!=null ? (mapaPac[v.pacienteId] ?? v.pacienteId) : v.pacienteId,
-            profissional_id: v.profissional_id!=null ? (mapaProf[v.profissional_id] ?? v.profissional_id) : v.profissional_id
-          }));
-          nextVendaId = vendas.length ? Math.max(...vendas.map(v=>Number(v.id)||0)) + 1 : 1;
-        }
-        if(Array.isArray(f.despesas)) despesas = f.despesas;
-        if(Array.isArray(f.combos)) combos = f.combos;
-        if(f.cfg && typeof f.cfg === 'object') cfg = { ...cfg, ...f.cfg };
-        if(f.taxasCfg && typeof f.taxasCfg === 'object') taxasCfg = f.taxasCfg;
-        if(f.descCfg && typeof f.descCfg === 'object') descCfg = f.descCfg;
-        if(f.pagPac && typeof f.pagPac === 'object') pagPac = f.pagPac;
-        const _eF = await saveFinanceiro();
-        relatorio.push(_eF ? '❌ Erro ao salvar financeiro: '+_eF.message : '✅ Financeiro restaurado (preços, materiais, estoque, vendas)');
-      } else {
-        relatorio.push('⏭️ Financeiro já tinha dados (preços/materiais/vendas) — não mexido');
+      const emMemoria = [procs,mats,vendas,combos,despesas,pagPac].some(a=>a.length)
+        || Object.keys(estoque).length || Object.keys(procInsumos).length;
+      const temRegistro = dbFin.length || (await backupLerTabela('financeiro_config','id',1)).length;
+      if(!temRegistro && !emMemoria){
+        const f=backup.financeiro;
+        const vendasNovas=f.vendas.map(v=>({...v,
+          pacienteId:v.pacienteId!=null?(mapaPac[v.pacienteId]??v.pacienteId):v.pacienteId,
+          profissional_id:v.profissional_id!=null?(mapaProf[v.profissional_id]??v.profissional_id):v.profissional_id}));
+        const dados={...f,vendas:vendasNovas,cfg:{...f.cfg,_pagPac:f.pagPac||[]}};
+        const payload={clinica_id:clinicaId,updated_at:new Date().toISOString()};
+        for(const [k,col] of Object.entries(_backupFinanceiroCampos)) payload[col]=JSON.stringify(dados[k]);
+        // INSERT somente. Nunca chamar saveFinanceiro(), que pode atualizar um registro existente.
+        const {error}=await _sb.from('financeiro_config').insert([payload]);
+        if(error) throw error;
+        await loadFinanceiro();
+        relatorio.push('Financeiro restaurado para clínica sem registro anterior.');
+      }else{
+        relatorio.push('Financeiro existente não foi alterado.');
       }
     }
 
@@ -13986,7 +14109,7 @@ async function importarBackup(file){
     if(typeof renderLista==='function') renderLista();
     if(typeof renderHomeStats==='function') renderHomeStats();
     logAtividade('Backup importado', relatorio.join(' · '));
-    alert('Restauração concluída:\n\n' + relatorio.join('\n'));
+    alert('Restauração parcial finalizada (sem galeria ou anexos):\n\n' + relatorio.join('\n'));
   } catch(e){
     showLoading(false);
     showToast('Erro ao restaurar backup: '+e.message,'error');

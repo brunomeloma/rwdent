@@ -3,6 +3,13 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="robots" content="noindex,nofollow"><meta http-equiv="Content-Security-Policy" content="connect-src 'none'; form-action 'none'; worker-src 'none'; object-src 'none'; img-src 'self' data: blob:; base-uri 'none'">
+<script>
+  if (new URLSearchParams(location.hash.slice(1)).get('type') === 'recovery') {
+    location.replace('/index.html?reset=1' + location.hash);
+    // Do not let this page's normal Auth client consume the recovery session.
+    window.stop();
+  }
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <meta name="theme-color" content="#d4735a" />
 <meta name="mobile-web-app-capable" content="yes" />
@@ -259,7 +266,7 @@
   </div>
 
   <!-- Demo mode banner -->
-  <div class="demo-banner active" id="demo-banner"><i class="ti ti-info-circle"></i> AMBIENTE DE TESTE · Nenhum dado real · Não insira informações de pacientes</div>
+  <div class="demo-banner active" id="demo-banner"><i class="ti ti-info-circle"></i> AMBIENTE DE TESTE · Nenhum dado real · Não insira dados de pacientes</div>
 
   <!-- Page Content -->
   <div class="page-content" id="page-content">
@@ -872,7 +879,7 @@
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button class="btn-danger" onclick="zerarTodoEstoque()" title="Zera atual, mínimo e ponto de compra de todos os materiais — pra recontar tudo do zero"><i class="ti ti-eraser"></i> Zerar estoque</button>
             <button class="btn-secondary" onclick="deleteEstSelecionados()" id="btn-del-est" style="display:none;"><i class="ti ti-trash"></i> Excluir selecionados</button>
-            <button class="btn-secondary" onclick="rwExemploNota()"><i class="ti ti-scan"></i> Testar nota fiscal de exemplo</button>
+            <button class="btn-secondary" onclick="rwExemploNota()"><i class="ti ti-scan"></i> Testar nota simples</button><button class="btn-primary" onclick="rwExemploNotaKit()"><i class="ti ti-package"></i> Testar kit 3+3 (simulado)</button><a class="btn-secondary" href="/tests/fixtures/danfe-kit-ficticia.pdf" download><i class="ti ti-file-type-pdf"></i> Baixar nota fictícia</a>
             <button class="btn-primary" onclick="openAddMat()"><i class="ti ti-plus"></i> Novo material</button>
           </div>
         </div>
@@ -2241,7 +2248,7 @@
   <div style="color:var(--rose-text);font-size:14px;">Carregando...</div>
 </div>
 
-<script src="app.js?v=99"></script>
+<script src="app.js?v=100"></script>
 <script src="rw-calendar.js?v=2"></script>
 <script src="rw-shell.js?v=3" defer></script>
 
