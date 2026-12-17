@@ -7628,7 +7628,7 @@ function nfAbrirRevisao(itens){
   modal.style.cssText = 'display:flex;align-items:flex-start;justify-content:center;padding:20px;overflow-y:auto;';
   modal.innerHTML = `<div class="modal-box" style="max-width:640px;max-height:88vh;overflow-y:auto;padding:24px;">
     <h3 style="font-size:15px;font-weight:800;color:var(--rose-dark);margin-bottom:6px;"><i class="ti ti-scan"></i> Revisar nota fiscal</h3>
-    <p style="font-size:12px;color:var(--rose-text);margin-bottom:16px;">Confira o material e a quantidade de cada linha antes de somar ao estoque. Linhas com ⚠️ vieram sem material certo — escolha manualmente ou desmarque pra pular.</p>
+    <p style="font-size:12px;color:var(--rose-text);margin-bottom:16px;">Confira o material e a quantidade de cada linha antes de somar ao estoque. Linhas com ⚠️ começam desmarcadas. Confira a embalagem e digite a quantidade na unidade do estoque antes de marcar.</p>
     <div id="nf-revisao-lista" style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="btn-secondary" id="nf-revisao-cancelar">Cancelar</button>
@@ -7641,14 +7641,15 @@ function nfAbrirRevisao(itens){
   const matsAtivos = mats.filter(m=>!m.arquivado);
   lista.innerHTML = itens.map((it,i)=>{
     const semMatch = !it.material_id;
-    const avisoTxt = it.confianca!=='alta' && it.observacao ? it.observacao : (semMatch ? 'material não identificado — escolha manualmente' : '');
+    const avisoTxt = it.observacao ? it.observacao : (semMatch ? 'material não identificado — escolha manualmente' : '');
     const opcoesMats = matsAtivos.map(m=>`<option value="${m.id}" ${m.id===it.material_id?'selected':''}>${escapeHtml(m.nome)} (${escapeHtml(m.unid||'unid')})</option>`).join('');
     const nomeSugerido = String(it.produto_nota||'').replace(/'/g,'').slice(0,80);
-    return `<div style="border:1.5px solid ${semMatch?'#f5c6cb':'var(--rose-light)'};border-radius:10px;padding:10px;">
+    return `<div style="border:1.5px solid ${semMatch||it.revisar_quantidade?'#f5c6cb':'var(--rose-light)'};border-radius:10px;padding:10px;">
       <label style="display:flex;align-items:center;gap:6px;">
-        <input type="checkbox" id="nf-inc-${i}" ${it.material_id?'checked':''}/>
-        <span style="font-size:12px;color:var(--rose-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(it.produto_nota)}">${escapeHtml(it.produto_nota)}${it.valor_unitario?` — ${fmtBRL(it.valor_unitario)}/un`:''}</span>
+        <input type="checkbox" id="nf-inc-${i}" ${it.material_id&&!it.revisar_quantidade?'checked':''}/>
+        <span style="font-size:12px;color:var(--rose-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(it.produto_nota)}">${escapeHtml(it.produto_nota)}${it.valor_unitario?` — ${fmtBRL(it.valor_unitario)}/${escapeHtml(it.material_unid||'unid')}`:''}</span>
       </label>
+      <div style="font-size:11px;margin:4px 0 0 22px;">Na nota: ${escapeHtml(String(it.quantidade_nota ?? 'quantidade ilegível'))} ${escapeHtml(it.unidade_nota || '(unidade não lida)')}</div>
       ${avisoTxt ? `<div style="font-size:10.5px;color:${semMatch?'#dc2626':'#856404'};font-weight:600;margin:3px 0 0 22px;">⚠️ ${escapeHtml(avisoTxt)}</div>` : ''}
       <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;align-items:center;margin-left:22px;">
         <select id="nf-mat-${i}" style="flex:1;min-width:160px;padding:6px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;">
@@ -7656,7 +7657,7 @@ function nfAbrirRevisao(itens){
           <option value="__novo__" style="font-weight:700;">+ Criar material novo</option>
           ${opcoesMats}
         </select>
-        <input type="number" id="nf-qtd-${i}" value="${it.quantidade}" min="0" step="0.01" style="width:80px;padding:6px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;text-align:right;"/>
+        <input type="number" id="nf-qtd-${i}" aria-label="Quantidade na unidade do estoque" placeholder="Qtd. estoque" value="${it.quantidade || ''}" min="0" step="0.01" style="width:80px;padding:6px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;text-align:right;"/>
       </div>
       <div id="nf-novo-${i}" style="display:none;margin-top:6px;margin-left:22px;gap:6px;flex-wrap:wrap;background:var(--rose-lighter);border-radius:8px;padding:8px;">
         <input type="text" id="nf-novo-nome-${i}" value="${escapeHtml(nomeSugerido)}" placeholder="Nome do material" style="flex:2;min-width:140px;padding:6px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;"/>
@@ -7686,7 +7687,7 @@ function nfAbrirRevisao(itens){
       qtdEl.step = passo;
       if(qtdEl.value!=='') qtdEl.value = arredondarQtd(qtdEl.value, unidRef);
     };
-    sel?.addEventListener('change', ()=>{ syncPasso(); if(sel.value && incEl) incEl.checked = true; });
+    sel?.addEventListener('change', ()=>{ qtdEl.value = ''; syncPasso(); incEl.checked = false; });
     novoUnidEl?.addEventListener('input', syncPasso);
     syncPasso();
   });
@@ -7699,7 +7700,11 @@ function nfAbrirRevisao(itens){
     // uma linha anterior (e duplicado de novo numa segunda tentativa).
     for(let i=0;i<itens.length;i++){
       if(!document.getElementById(`nf-inc-${i}`)?.checked) continue;
-      if(document.getElementById(`nf-mat-${i}`)?.value === '__novo__'){
+      const sel = document.getElementById(`nf-mat-${i}`)?.value;
+      if(!sel || !(Number(document.getElementById(`nf-qtd-${i}`)?.value)>0)){
+        showToast('Confira o material e preencha a quantidade da linha '+(i+1)+'.','warn'); return;
+      }
+      if(sel === '__novo__'){
         const nome = document.getElementById(`nf-novo-nome-${i}`)?.value.trim();
         if(!nome){ showToast('Preencha o nome do material novo na linha "'+itens[i].produto_nota+'".','warn'); return; }
       }
@@ -7725,7 +7730,7 @@ function nfAbrirRevisao(itens){
         } else {
           const unid = document.getElementById(`nf-novo-unid-${i}`)?.value.trim() || 'unid';
           const cat  = document.getElementById(`nf-novo-cat-${i}`)?.value.trim() || 'Geral';
-          const custoUnit = Number(it.valor_unitario)||0;
+          const custoUnit = 0; // não reaproveita preço convertido para outro material/unidade
           matId = nextMatId++;
           const novoMat = { id:matId, nome, cat, unid, qtde:1, preco:custoUnit, custo:custoUnit };
           mats.push(novoMat);
@@ -7735,7 +7740,7 @@ function nfAbrirRevisao(itens){
       } else {
         matId = Number(selVal)||0;
       }
-      if(matId) aplicar.push({matId, qtd, valorUnit: it.valor_unitario});
+      if(matId) aplicar.push({matId, qtd, valorUnit: Number(it.material_id) === matId ? it.valor_unitario : null});
     }
     if(!aplicar.length){ showToast('Marque ao menos um item com material e quantidade.','warn'); return; }
     showLoading(true);
