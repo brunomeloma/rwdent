@@ -1186,7 +1186,7 @@ function switchTab(tab){
       loadFinanceiro().then(()=>{
         showLoading(false);
         if(tab==='financeiro') renderFinanceiroDash();
-        if(tab==='procedimentos_fin'){ recalcularInsumos(true); renderProcs(); }
+        if(tab==='procedimentos_fin'){ renderProcs(); }
         if(tab==='materiais_fin') renderMats();
         if(tab==='estoque_fin') renderEstoque();
         if(tab==='vendas_fin') renderVendas();
@@ -1196,7 +1196,7 @@ function switchTab(tab){
     }
     requestAnimationFrame(()=>{
       if(tab==='financeiro') renderFinanceiroDash();
-      if(tab==='procedimentos_fin'){ recalcularInsumos(true); renderProcs(); }
+      if(tab==='procedimentos_fin'){ renderProcs(); }
       if(tab==='materiais_fin') renderMats();
       if(tab==='estoque_fin') renderEstoque();
       if(tab==='vendas_fin') renderVendas();
@@ -6510,19 +6510,27 @@ function manutConfirmar(){
 async function loadFinanceiro(){
   if(!clinicaId) return;
 
-  const safe = (str, def) => { if(str===null||str===undefined) return def; try{ const v=JSON.parse(str); return (v!==null&&v!==undefined)?v:def; }catch(e){ return def; } };
+  const safe = (str, def) => { if(str===null||str===undefined) return def; try{ const v=typeof str==='string'?JSON.parse(str):str; return (v!==null&&v!==undefined)?v:def; }catch(e){ return def; } };
 
   // Sem .single() (ver comentário em _saveFinanceiroImpl): se houver mais de
   // uma linha por engano, pega a mais recente em vez de dar erro e cair no
   // "não tem nada salvo" — que resetava a config pros padrões de fábrica.
-  const { data: _rowsLoad } = await _sb.from('financeiro_config')
+  _financeiroCarregado = false;
+  const { data: _rowsLoad, error: _loadFinError } = await _sb.from('financeiro_config')
     .select('*').eq('clinica_id', clinicaId).order('updated_at',{ascending:false}).limit(1);
-  const data = _rowsLoad && _rowsLoad[0];
+  if(_loadFinError || !Array.isArray(_rowsLoad)){
+    showToast('Não foi possível carregar os dados financeiros. Nenhum padrão foi aplicado.','error');
+    return;
+  }
+  const data = _rowsLoad[0];
 
   let precisaSalvar = false;
 
   if(data){
-    // Carrega EXATAMENTE o que está no banco — não sobrescreve com padrões
+    // Um registro existente é fonte de verdade, inclusive listas vazias.
+    const campos = ['procs','mats','estoque','proc_insumos','vendas','despesas','combos','cfg','taxas_cfg','desc_cfg'];
+    try{ campos.forEach(k=>{ if(typeof data[k]==='string') JSON.parse(data[k]); }); }
+    catch(e){ showToast('Dados financeiros inválidos. O salvamento foi bloqueado para preservar o registro.','error'); return; }
     const _procs = safe(data.procs, []);
     const _mats  = safe(data.mats,  []);
     procs       = _procs.length ? _procs : [];
@@ -6541,20 +6549,20 @@ async function loadFinanceiro(){
   // Só preenche com padrão se realmente não tem nada salvo
   // Alinhador Transparente (proc 207/214, material 170/171) é exclusivo da
   // clínica Rhaiza — clínica nova não recebe esses itens no pacote padrão.
-  if(!procs.length){
+  if(!data && !procs.length){
     procs = DEFAULT_PROCS_FIN.filter(p=>_isRhaizaClinic || ![207,214].includes(p.id)).map((p,i)=>({...p,id:p.id||i+1}));
     precisaSalvar = true;
   }
-  if(!mats.length){
+  if(!data && !mats.length){
     mats = DEFAULT_MATS_FIN.filter(m=>_isRhaizaClinic || ![170,171].includes(m.id)).map((m,i)=>({...m,id:m.id||i+1}));
     precisaSalvar = true;
   }
-  if(!combos.length){
+  if(!data && !combos.length){
     combos = DEFAULT_COMBOS_FIN.map(c=>({...c}));
     precisaSalvar = true;
   }
   // Insumos: só adiciona padrão para procedimentos que não têm nada salvo
-  Object.entries(DEFAULT_PROC_INSUMOS_DATA).forEach(([k,v])=>{
+  if(!data) Object.entries(DEFAULT_PROC_INSUMOS_DATA).forEach(([k,v])=>{
     if(!procInsumos[k] || !procInsumos[k].length){
       procInsumos[k] = JSON.parse(JSON.stringify(v));
       precisaSalvar = true;
@@ -6568,7 +6576,7 @@ async function loadFinanceiro(){
   nextComboId = combos.length ? Math.max(...combos.map(c=>c.id||200))+ 1 : 207;
   nextDespesaId = despesas.length ? Math.max(...despesas.map(d=>d.id||0)) + 1 : 1;
 
-  recalcularInsumos(true);
+  if(!data) recalcularInsumos(true);
 
   _financeiroCarregado = true;
 
@@ -6598,7 +6606,7 @@ async function loadFinanceiro(){
     }
   }
 
-  await injetarNovosMatsOrto();
+  if(!data) await injetarNovosMatsOrto();
 }
 
 let _saveLock = null;
