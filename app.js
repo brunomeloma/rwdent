@@ -647,10 +647,10 @@ async function adminLiberarPix(id){
 }
 
 async function adminRejeitar(id){
-  if(!confirm('Tem certeza que deseja rejeitar/revogar esta conta?')) return;
+  if(!confirm('Revogar o acesso ao RWDent? Isso não cancela cobranças recorrentes. Para interrompê-las, cancele a assinatura no painel do Mercado Pago.')) return;
   const { error } = await _sb.from('clinicas').update({status:'rejeitado', expira_em: null}).eq('id', id);
   if(error){ showToast('Erro: '+error.message,'error'); return; }
-  showToast('Conta rejeitada.','warn');
+  showToast('Acesso ao RWDent revogado; a assinatura do Mercado Pago não foi cancelada.','warn');
   loadAdminPanel();
 }
 
