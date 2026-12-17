@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
 <meta name="description" content="RWDent — Sistema de gestão odontológica completo. Agenda, prontuário, financeiro, odontograma e muito mais para sua clínica." />
 <meta name="referrer" content="strict-origin-when-cross-origin" />
 <meta http-equiv="X-Content-Type-Options" content="nosniff" />
@@ -140,6 +140,29 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
   .form-row{grid-template-columns:1fr;}
   .login-panel{padding:28px 20px;}
 }
+
+:root{--rose:#ad355f;--rose-dark:#62213f;--rose-light:#efd2df;--rose-lighter:#fff1f6}
+body{background:#f8eff3;color:#422638}
+.login-page{max-width:1440px;margin:auto;padding:clamp(16px,4vw,66px);min-height:100dvh}
+.login-brand{border-radius:28px 0 0 28px;padding:48px;background-color:#632440}
+.brand-title{font-size:clamp(42px,5vw,76px);line-height:1.1}
+.brand-subtitle{font-size:17px;line-height:1.5;max-width:360px}
+.login-panel{border-radius:0 28px 28px 0;width:46%;padding:48px 32px}
+.login-footer{position:static;margin-top:32px}
+.login-form{max-width:398px}
+.login-header h2{font-size:36px;color:#56223c}
+.form-group input{font-size:16px;min-height:48px;border-radius:12px}
+.btn-primary{background:#a4325a;min-height:48px;border-radius:12px}
+.tab-btn{color:#715568;min-height:44px}
+:focus-visible{outline:3px solid #3471ac;outline-offset:2px}
+@media(max-width:860px){
+ .login-page{padding:0;background:white}
+ .login-brand{border-radius:0;min-height:0;padding:24px 24px 40px;display:grid;grid-template-columns:auto 1fr;gap:8px 14px;align-items:center;background:linear-gradient(120deg,#51203c,#a83a65)}
+ .brand-logo{margin:0}
+ .brand-title{font-size:36px;margin:0}
+ .brand-subtitle{grid-column:1/-1;font-size:14px;margin:0}
+ .login-panel{border-radius:24px 24px 0 0;width:100%;padding:26px 20px;justify-content:flex-start}
+}
 </style>
 </head>
 <body>
@@ -173,11 +196,11 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
           <p>Entre com suas credenciais para acessar a clínica</p>
         </div>
         <div class="form-group">
-          <label>E-mail</label>
+          <label for="login-email">E-mail</label>
           <input type="email" id="login-email" placeholder="clinica@email.com" autocomplete="username"/>
         </div>
         <div class="form-group">
-          <label>Senha</label>
+          <label for="login-pass">Senha</label>
           <input type="password" id="login-pass" placeholder="Sua senha" autocomplete="current-password"/>
         </div>
         <button class="btn-primary" id="btn-login" onclick="doLogin()">
@@ -197,30 +220,30 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
         </div>
         <div class="form-row">
           <div class="form-group">
-            <label>Nome do responsável</label>
+            <label for="cad-nome">Nome do responsável</label>
             <input type="text" id="cad-nome" placeholder="Dr. João Silva"/>
           </div>
           <div class="form-group">
-            <label>Nome da clínica</label>
+            <label for="cad-clinica">Nome da clínica</label>
             <input type="text" id="cad-clinica" placeholder="Clínica Sorriso"/>
           </div>
         </div>
         <div class="form-group">
-          <label>E-mail profissional</label>
+          <label for="cad-email">E-mail profissional</label>
           <input type="email" id="cad-email" placeholder="dr.joao@clinica.com"/>
         </div>
         <div class="form-row">
           <div class="form-group">
-            <label>Senha</label>
+            <label for="cad-pass">Senha</label>
             <input type="password" id="cad-pass" placeholder="Mínimo 6 caracteres"/>
           </div>
           <div class="form-group">
-            <label>Confirmar senha</label>
+            <label for="cad-pass2">Confirmar senha</label>
             <input type="password" id="cad-pass2" placeholder="Repita a senha"/>
           </div>
         </div>
         <div class="form-group">
-          <label>Telefone / WhatsApp</label>
+          <label for="cad-telefone">Telefone / WhatsApp</label>
           <input type="tel" id="cad-telefone" placeholder="(00) 00000-0000"/>
         </div>
         <button class="btn-primary" id="btn-cad" onclick="doCadastro()">
