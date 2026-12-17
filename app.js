@@ -3833,13 +3833,13 @@ function renderArcada(containerId, dentes){
     const gap = (i === mid) ? '<div class="odonto-quadrant-gap"></div>' : '';
     const numDiv = `<div class="ot-num">${num}</div>`;
     const faceStatus = odontoSelDente===num ? odontoMainFaceStatus : odontoExtractFaceStatusFromObs(d.obs);
-    const toothHTML = getToothSVG(num, cond, '', faceStatus);
+    const toothHTML = `<button type="button" class="odonto-tooth-button" aria-label="Dente ${num}: abrir detalhes" aria-pressed="${odontoSelDente===num}" onclick="odontoClicarDente(${num})">${getToothSVG(num, cond, '', faceStatus)}${numDiv}</button>`;
     const faceHTML = odontoFaceGridHTML(num, faceStatus, 'odontoFaceGridClick');
     // Upper: frontal → number → faces; Lower: faces → number → frontal
     const inner = upper
-      ? `${toothHTML}${numDiv}${faceHTML}`
-      : `${faceHTML}${numDiv}${toothHTML}`;
-    return `${gap}<div class="odonto-dente-wrap${sel}" onclick="odontoClicarDente(${num})" title="${escapeHtml(title)}">${inner}</div>`;
+      ? `${toothHTML}${faceHTML}`
+      : `${faceHTML}${toothHTML}`;
+    return `${gap}<div class="odonto-dente-wrap${sel}" title="${escapeHtml(title)}">${inner}</div>`;
   }).join('');
 }
 
@@ -4727,10 +4727,9 @@ function pacRenderArcada(id, dentes){
     const cl    = TOOTH_COND_COLORS[cond] || TOOTH_COND_COLORS.higido;
     const frontSVG = getFrontalSVG(type, upper, cl, cond === 'extraido', faceStatus, cond);
     const faceGrid = getFaceGridPacHTML(num, faceStatus);
-    const frontWrap = `<div onclick="pacClicarDente(${num});event.stopPropagation()" style="cursor:pointer;${pendingStyle}">${frontSVG}</div>`;
-    const numDiv = `<div class="ot-num" onclick="pacClicarDente(${num});event.stopPropagation()" style="cursor:pointer;">${num}</div>`;
-    const views = `<div class="ot-views">${frontWrap}${faceGrid}</div>`;
-    const inner = upper ? `${numDiv}${views}` : `${views}${numDiv}`;
+    const numDiv = `<span class="ot-num">${num}</span>`;
+    const frontWrap = `<button type="button" class="odonto-tooth-button" aria-label="Dente ${num}: abrir detalhes" aria-pressed="${pacDenteSel===num}" onclick="pacClicarDente(${num})" style="${pendingStyle}">${upper ? numDiv+frontSVG : frontSVG+numDiv}</button>`;
+    const inner = `<div class="ot-views">${frontWrap}${faceGrid}</div>`;
     return `${gap}<div class="odonto-dente-wrap${sel}" title="${escapeHtml(tip)}">${pendingDot}${inner}</div>`;
   }).join('');
 }
@@ -4802,9 +4801,9 @@ function getFaceGridPacHTML(num, faceStatus) {
     const shape = isRect
       ? `<rect x="11" y="11" width="10" height="10" fill="${f}" stroke="${s}" stroke-width="1.1"/>`
       : `<polygon points="${pts}" fill="${f}" stroke="${s}" stroke-width="1.1"/>`;
-    return `<g class="fg-zone" onclick="pacClickFace(${num},'${face}',event)">${shape}</g>`;
+    return `<g class="fg-zone" role="button" tabindex="0" aria-label="${face}, dente ${num}: ${st==='none'?'sem marcação':st==='treated'?'tratado':'não tratado'}" onclick="pacClickFace(${num},'${face}',event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();pacClickFace(${num},'${face}',event)}">${shape}</g>`;
   }
-  return `<svg class="ot-face-grid" width="36" height="36" viewBox="0 0 32 32"
+  return `<svg class="ot-face-grid" width="64" height="64" viewBox="0 0 32 32"
     xmlns="http://www.w3.org/2000/svg" onclick="event.stopPropagation()"
     title="1º toque: tratado; 2º: não tratado; 3º: limpar">
     <rect width="32" height="32" rx="3" fill="#f7f1ee" stroke="#c9b5ae" stroke-width="0.8"/>
