@@ -244,6 +244,7 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
         </div>
         <div class="rw-signup-note"><b>Plano mensal: R$ 69,90</b><span>O cadastro não realiza cobrança. A liberação e as opções de contratação são conferidas antes de iniciar a assinatura.</span></div>
         <label class="rw-signup-consent"><input id="cad-termos" type="checkbox"/> <span>Li e aceito os <a href="/termos.html" target="_blank" rel="noopener">Termos de Uso</a> e a <a href="/privacidade.html" target="_blank" rel="noopener">Política de Privacidade</a>.</span></label>
+        <div class="rw-signup-note" style="margin-top:8px"><span>Na versão real, após o cadastro, o WhatsApp de Bruno abre com uma mensagem pronta. Nenhuma mensagem real é enviada nesta prévia.</span></div>
         <button class="btn-primary" id="btn-cad" onclick="doCadastro()">
           <i class="ti ti-send"></i><span id="btn-cad-text">Criar conta da clínica</span>
         </button>
@@ -257,6 +258,8 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
           <h2>Cadastro em análise</h2>
           <p>Seu pedido de acesso está aguardando aprovação.</p>
           <div class="rw-signup-note" id="pending-next"><b>O que acontece agora?</b><span>Confirme seu e-mail, aguarde a liberação e entre com a senha criada. Nenhuma cobrança foi feita.</span></div>
+          <button id="pending-whatsapp" type="button" class="btn-primary" style="background:#176b48" onclick="mostrarWhatsAppCadastroDemo()"><i class="ti ti-brand-whatsapp"></i> Simular abertura do WhatsApp</button>
+          <div class="rw-signup-note" id="pending-whatsapp-demo" hidden><b>Mensagem fictícia para (99) 98849-2438</b><span id="pending-whatsapp-text"></span><small>Simulação: não abre o WhatsApp real nem envia nada.</small></div>
           <button class="btn-primary" onclick="doLogout()"><i class="ti ti-login"></i> Voltar para entrar</button>
           <a class="link-btn" href="/admin-demo.html" style="display:block;margin-top:15px">Ver aviso administrativo fictício</a><a class="link-btn" href="/comercial.html" style="display:block;margin-top:15px">Conhecer o plano</a>
         </div>
@@ -490,6 +493,19 @@ async function renovarAssinatura(){
   }
 }
 
+function linkWhatsAppCadastro(nomeClinica=''){
+  const clinica=String(nomeClinica||'').replace(/\s+/g,' ').trim().slice(0,120);
+  const mensagem='Olá, Bruno! Acabei de solicitar o cadastro no RWDent'+(clinica?' para a clínica '+clinica:'')+'. Gostaria de informações sobre a liberação do acesso e a assinatura.';
+  return 'https://wa.me/5599988492438?text='+encodeURIComponent(mensagem);
+}
+function mostrarWhatsAppCadastroDemo(nomeClinica){
+  const nome=typeof nomeClinica==='string'?nomeClinica:document.getElementById('cad-clinica').value;
+  const mensagem=new URL(linkWhatsAppCadastro(nome)).searchParams.get('text');
+  document.getElementById('pending-whatsapp-text').textContent=mensagem;
+  document.getElementById('pending-whatsapp-demo').hidden=false;
+}
+function abrirWhatsAppCadastro(nomeClinica){ mostrarWhatsAppCadastroDemo(nomeClinica); }
+
 async function doCadastro() {
   const nome     = document.getElementById('cad-nome').value.trim();
   const clinica  = document.getElementById('cad-clinica').value.trim();
@@ -545,6 +561,8 @@ async function doCadastro() {
       document.querySelector('#panel-pending p').textContent = 'Nenhum e-mail foi enviado. Simulamos a confirmação para que você possa ver o aviso no painel administrativo de demonstração.';
       document.getElementById('pending-next').hidden = false;
     }
+    // Somente um retorno de cadastro sem erro abre o contato; confirmação de e-mail continua necessária.
+    if(document.getElementById('panel-pending').style.display !== 'none') abrirWhatsAppCadastro(clinica);
 
   } catch(e) {
     show('Erro inesperado: ' + e.message);
