@@ -14312,6 +14312,101 @@ async function exportarBackup(){
   showLoading(false);
 }
 
+// ── BACKUP DE FOTOS / ANEXOS (somente leitura, arquivo local) ──
+let _rwBackupPreparado = null;
+let _rwBackupTimer = null;
+let _rwBackupExecutando = false;
+let _rwBackupSalvando = false;
+let _rwBackupEpoch = 0;
+
+function rwBackupStatus(mensagem){
+  const status = document.getElementById('backup-completo-status');
+  if(status) status.textContent = mensagem || '';
+}
+function limparBackupCompleto(mensagem=''){
+  _rwBackupEpoch++;
+  _rwBackupPreparado = null;
+  if(_rwBackupTimer) clearTimeout(_rwBackupTimer);
+  _rwBackupTimer = null;
+  const acoes = document.getElementById('backup-completo-acoes');
+  if(acoes){ acoes.hidden = true; acoes.style.display = 'none'; }
+  rwBackupStatus(mensagem);
+}
+function rwBackupContexto(clinica, dono){
+  if(String(clinicaId)!==String(clinica) || String(currentUser?.id)!==String(dono) ||
+      String(clinicaData?.user_id)!==String(dono) || _papelUsuario!=='dono' || !_financeiroCarregado){
+    throw new Error('A sessão ou clínica mudou. Prepare o backup novamente.');
+  }
+}
+async function prepararBackupCompleto(){
+  if(_rwBackupExecutando || !backupPermitido()) return;
+  limparBackupCompleto();
+  _rwBackupExecutando = true;
+  const botao = document.getElementById('backup-completo-preparar');
+  if(botao) botao.disabled = true;
+  const id = String(clinicaId), dono = String(currentUser.id), epoch = _rwBackupEpoch;
+  const guard = () => {
+    if(epoch!==_rwBackupEpoch) throw new Error('Cópia cancelada. Prepare novamente.');
+    rwBackupContexto(id,dono);
+  };
+  try{
+    if(_saveLock) await _saveLock;
+    guard();
+    if(!window.RWBackupCompleto) throw new Error('Atualize o RWDent para usar o backup com arquivos.');
+    const copia = await window.RWBackupCompleto.createArchive({
+      client:_sb,clinicId:id,ownerId:dono,clinic:JSON.parse(JSON.stringify(clinicaData)),
+      guard,progress:rwBackupStatus
+    });
+    guard();
+    const nome='rwdent-backup-com-arquivos-'+new Date().toISOString().slice(0,10)+'.json';
+    const blob=new Blob([copia.json],{type:'application/json'});
+    _rwBackupPreparado={blob,nome,id,dono};
+    const acoes=document.getElementById('backup-completo-acoes');
+    if(acoes){acoes.hidden=false;acoes.style.display='flex';}
+    const compartilhar=document.getElementById('backup-completo-share');
+    if(compartilhar){
+      let disponivel=false;
+      try{ disponivel=!!(navigator.share && navigator.canShare?.({files:[new File([blob],nome,{type:blob.type})]})); }catch(_){ }
+      compartilhar.hidden=!disponivel;
+      compartilhar.style.display=disponivel?'':'none';
+    }
+    rwBackupStatus('Pronto: '+copia.total+' arquivo(s), '+(copia.size/1048576).toFixed(2)+' MB. Toque em Salvar.');
+    _rwBackupTimer=setTimeout(()=>limparBackupCompleto('Cópia expirada por segurança. Prepare novamente.'),5*60*1000);
+  }catch(e){
+    limparBackupCompleto(e.message||'Não foi possível preparar o backup.');
+    showToast('Backup não concluído. Nenhum arquivo parcial foi salvo.','error');
+  }finally{
+    _rwBackupExecutando=false;
+    if(botao)botao.disabled=false;
+  }
+}
+async function salvarBackupCompleto(share){
+  const copia = _rwBackupPreparado;
+  if(!copia || _rwBackupSalvando) return;
+  _rwBackupSalvando=true;
+  try{
+    rwBackupContexto(copia.id,copia.dono);
+    if(share){
+      if(!navigator.share || !navigator.canShare?.({files:[new File([copia.blob],copia.nome,{type:copia.blob.type})]})) throw new Error('Use Salvar arquivo JSON.');
+      await navigator.share({files:[new File([copia.blob],copia.nome,{type:copia.blob.type})]});
+    }else{
+      const url=URL.createObjectURL(copia.blob);
+      const a=document.createElement('a');
+      a.href=url;a.download=copia.nome;
+      document.body.appendChild(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+    }
+    rwBackupContexto(copia.id,copia.dono);
+    _cliStorageSet('ultimo-backup',new Date().toISOString());
+    atualizarUltimoBackup();
+    limparBackupCompleto('Exportação iniciada. Confira o arquivo no dispositivo e guarde em local privado.');
+  }catch(e){
+    if(e.name==='AbortError'){rwBackupStatus('Salvamento cancelado. A cópia continua pronta por alguns minutos.');return;}
+    limparBackupCompleto(e.message||'Não foi possível salvar. Prepare novamente.');
+  }finally{ _rwBackupSalvando=false; }
+}
+window.addEventListener('pagehide',()=>limparBackupCompleto());
+
 // ── RESTAURAR BACKUP ──
 // Regra de segurança: só restaura uma área (pacientes, agenda,
 // profissionais, financeiro) se ela estiver VAZIA hoje — nunca sobrescreve
@@ -14331,6 +14426,7 @@ async function importarBackup(file){
     const texto = await file.text();
     const backup = JSON.parse(texto);
     if(!backup || typeof backup !== 'object') throw new Error('Arquivo não parece ser um backup do RWDent.');
+    if(backup.formato === 'rwdent-backup-clinica-v2') throw new Error('Este backup inclui fotos e arquivos e exige recuperação assistida. Nenhum registro foi alterado.');
 
     if(backup.financeiro!=null) backupValidarFinanceiro(backup.financeiro);
     if(_saveLock) await _saveLock;

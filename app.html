@@ -2145,9 +2145,19 @@
           <h2 style="font-size:13px;font-weight:700;color:var(--rose-dark);margin-bottom:14px;display:flex;align-items:center;gap:8px;text-transform:uppercase;letter-spacing:.5px;"><i class="ti ti-database-export"></i> Backup</h2>
           <div id="ultimo-backup-info" style="font-size:12px;color:var(--rose-text);margin-bottom:10px;display:flex;align-items:center;gap:6px;"></div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;">
-            <button class="btn-secondary" onclick="exportarBackup()" style="padding:8px 16px;font-size:13px;"><i class="ti ti-download"></i> Exportar todos os dados (JSON)</button>
+            <button class="btn-primary" id="backup-completo-preparar" onclick="prepararBackupCompleto()" style="padding:12px 16px;font-size:14px;min-height:44px;"><i class="ti ti-download"></i> Backup com fotos e anexos (JSON)</button>
+            <button class="btn-secondary" onclick="exportarBackup()" style="padding:12px 16px;font-size:13px;min-height:44px;"><i class="ti ti-file-export"></i> Exportar somente dados (JSON)</button>
             <button class="btn-secondary" onclick="document.getElementById('backup-import-input').click()" style="padding:8px 16px;font-size:13px;"><i class="ti ti-database-import"></i> Restaurar backup</button>
             <input type="file" id="backup-import-input" accept=".json" style="display:none;" onchange="importarBackup(this.files[0])"/>
+          </div>
+          <div id="backup-completo-stage" style="margin-top:12px;display:grid;gap:10px;max-width:100%;">
+            <p id="backup-completo-status" role="status" aria-live="polite" style="margin:0;font-size:13px;color:var(--rose-text);overflow-wrap:anywhere;"></p>
+            <div id="backup-completo-acoes" hidden style="display:none;flex-wrap:wrap;gap:8px;">
+              <button class="btn-primary" type="button" onclick="salvarBackupCompleto(false)" style="min-height:44px;padding:12px 16px;"><i class="ti ti-download"></i> Salvar arquivo JSON</button>
+              <button class="btn-secondary" type="button" id="backup-completo-share" hidden style="min-height:44px;padding:12px 16px;" onclick="salvarBackupCompleto(true)"><i class="ti ti-share"></i> Salvar em Arquivos</button>
+              <button class="btn-secondary" type="button" onclick="limparBackupCompleto()" style="min-height:44px;padding:12px 16px;">Cancelar</button>
+            </div>
+            <p style="margin:0;font-size:12px;color:var(--rose-text);">O backup com fotos inclui arquivos privados, prontuários, anamneses e dados financeiros. Salve em local protegido. Não envie por mensagens. A recuperação desse arquivo precisa de procedimento assistido, sem sobrescrever registros atuais. Senhas e configurações internas não são incluídas.</p>
           </div>
           <p style="font-size:11px;color:var(--rose-text);margin-top:8px;">Só restaura o que estiver <strong>vazio</strong> hoje (ex: se você já tem pacientes cadastrados, a restauração não mexe neles) — pensado pra recuperar uma conta nova ou vazia, nunca sobrescreve dado que já existe.</p>
           </div><!-- /dono-only backup -->
@@ -2293,7 +2303,8 @@
 <script src="rw-fin-insights.js?v=1"></script>
 <script src="rw-invoice-review.js?v=3"></script>
 <script src="painel-tv-controle.js?v=2"></script>
-<script src="app.js?v=115"></script>
+<script src="rw-backup-completo.js?v=2"></script>
+<script src="app.js?v=116"></script>
 <script src="rw-calendar.js?v=4"></script>
 <script src="rw-online-booking-staff.js?v=1" defer></script>
 <script src="rw-shell.js?v=5" defer></script>
@@ -2777,13 +2788,13 @@
   width:316px;max-width:calc(100vw - 24px);
   background:#fff;border-radius:14px;
   box-shadow:0 6px 32px rgba(90,30,10,.14),0 1px 8px rgba(0,0,0,.07);
-  flex-direction:column;overflow:hidden;
+  flex-direction:column;overflow:hidden;box-sizing:border-box;
   transform:translateY(10px) scale(.97);opacity:0;
   transition:transform .22s ease,opacity .18s ease;
   max-height:min(420px,calc(100vh - 100px));
 }
-#ai-box.ai-visible{display:flex;}
-#ai-box.ai-open{transform:translateY(0) scale(1);opacity:1;}
+#ai-box.ai-visible{display:flex;pointer-events:none;}
+#ai-box.ai-open{transform:translateY(0) scale(1);opacity:1;pointer-events:auto;}
 
 /* Header */
 .ai-hd{
@@ -2805,7 +2816,7 @@
 
 /* Área de mensagens */
 .ai-msgs{
-  flex:1;overflow-y:auto;padding:10px 10px;
+  flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:10px 10px;
   display:flex;flex-direction:column;gap:8px;
   scroll-behavior:smooth;
 }
@@ -2850,7 +2861,7 @@
   padding:7px 10px 9px;border-top:1px solid #fce4da;flex-shrink:0;
 }
 #ai-input{
-  flex:1;border:1.5px solid #f0cfc4;border-radius:18px;
+  flex:1;min-width:0;width:0;border:1.5px solid #f0cfc4;border-radius:18px;
   padding:6px 12px;font-size:12.5px;outline:none;
   font-family:inherit;color:#2a1008;background:#fff;
   transition:border-color .15s;
@@ -2872,7 +2883,12 @@
 @media(max-width:768px){
   /* Acima da barra de navegação inferior para não cobrir o botão "Mais" */
   #ai-btn{right:12px;bottom:96px;}
-  #ai-box{right:8px;bottom:158px;width:calc(100vw - 16px);max-height:min(420px,calc(100vh - 180px));}
+  #ai-box{left:8px;right:8px;bottom:84px;width:auto;max-width:none;max-height:min(520px,calc(100dvh - 100px));}
+  #ai-box.ai-open{transform:none;}
+  #ai-box #ai-input{font-size:16px;}
+  #ai-box .ai-hd-close,#ai-box #ai-send{min-width:44px;min-height:44px;flex-shrink:0;}
+  #ai-box.ai-keyboard .ai-chips{display:none;}
+  #ai-box .ai-hd-close{touch-action:manipulation;}
 }
 </style>
 
@@ -2933,30 +2949,64 @@
   function _aiPosicionarBox(){
     const b=_aiBtn(), box=document.getElementById('ai-box');
     if(!b||!box) return;
-    if(!b.style.left){ box.style.left='auto';box.style.right='20px';box.style.top='auto';box.style.bottom='80px'; return; }
-    const r = b.getBoundingClientRect();
-    const boxW = Math.min(316, window.innerWidth-24);
-    if(r.left + r.width/2 < window.innerWidth/2){
-      box.style.left = Math.max(8, Math.min(r.left, window.innerWidth-boxW-8))+'px';
-      box.style.right = 'auto';
-    } else {
-      box.style.right = Math.max(8, window.innerWidth - r.right)+'px';
-      box.style.left = 'auto';
+    const vv=window.visualViewport;
+    const vx=vv?.offsetLeft||0, vy=vv?.offsetTop||0;
+    const vw=vv?.width||window.innerWidth, vh=vv?.height||window.innerHeight;
+    const mobile=window.matchMedia('(max-width:768px)').matches;
+    const keyboard=mobile && (window.innerHeight-vh)>120;
+    box.classList.toggle('ai-keyboard',keyboard);
+    let left=vx+8, top=vy+8, right=vx+vw-8, bottom=vy+vh-8;
+    if(mobile){
+      // Tela inteira, independente da posição salva da bolinha.
+      const header=document.querySelector('#app .header')?.getBoundingClientRect();
+      const nav=document.querySelector('.mobile-bottom-nav')?.getBoundingClientRect();
+      if(!keyboard && header?.height>0 && header.bottom>=top && header.bottom<bottom) top=header.bottom+8;
+      if(!keyboard && nav?.height>0 && nav.top>top && nav.top<=bottom) bottom=nav.top-8;
+      if(bottom-top<148){top=vy+8;bottom=vy+vh-8;}
+      const height=Math.max(0,Math.min(520,bottom-top));
+      box.style.left=left+'px';box.style.right='auto';
+      box.style.width=Math.max(0,right-left)+'px';
+      box.style.maxWidth='none';
+      box.style.top='auto';box.style.bottom=Math.max(0,window.innerHeight-bottom)+'px';
+      box.style.maxHeight=height+'px';
+      return;
     }
-    if(r.top > window.innerHeight/2){
-      box.style.bottom = (window.innerHeight - r.top + 10)+'px';
-      box.style.top = 'auto';
-    } else {
-      box.style.top = (r.bottom + 10)+'px';
-      box.style.bottom = 'auto';
-    }
+    // Desktop: posicionar perto da bolinha, mas limitar pelos dois lados.
+    const r=b.getBoundingClientRect();
+    const width=Math.max(0,Math.min(360,right-left));
+    const x=Math.max(left,Math.min(r.right-width,right-width));
+    const above=Math.max(0,r.top-top-10);
+    const below=Math.max(0,bottom-r.bottom-10);
+    const useAbove=above>=below;
+    const available=Math.max(above,below);
+    box.style.left=x+'px';box.style.right='auto';box.style.width=width+'px';
+    box.style.maxWidth='none';box.style.maxHeight=Math.max(0,Math.min(480,available<148?bottom-top:available))+'px';
+    if(available<148){box.style.top=top+'px';box.style.bottom='auto';}
+    else if(useAbove){box.style.top='auto';box.style.bottom=Math.max(0,window.innerHeight-r.top+10)+'px';}
+    else{box.style.top=(r.bottom+10)+'px';box.style.bottom='auto';}
   }
   (function(){
     const b=_aiBtn(); if(!b) return;
     let ativo=false, sx=0, sy=0, bx=0, by=0;
     _aiRestaurarPos();
     window.addEventListener('resize', ()=>{
-      if(b.style.left){ const [x,y]=_aiClamp(parseFloat(b.style.left),parseFloat(b.style.top)); _aiApply(x,y); if(_open) _aiPosicionarBox(); }
+      if(b.style.left){ const [x,y]=_aiClamp(parseFloat(b.style.left),parseFloat(b.style.top)); _aiApply(x,y); }
+      if(_open) _aiPosicionarBox();
+    });
+    // Safari/iPhone altera o viewport visual ao abrir teclado, girar ou rolar.
+    let viewportFrame=0;
+    const ajustarViewport=()=>{
+      if(!_open || viewportFrame) return;
+      viewportFrame=requestAnimationFrame(()=>{viewportFrame=0;if(_open) _aiPosicionarBox();});
+    };
+    window.visualViewport?.addEventListener('resize',ajustarViewport);
+    window.visualViewport?.addEventListener('scroll',ajustarViewport);
+    document.addEventListener('keydown',e=>{
+      if(_open && e.key==='Escape'){e.preventDefault();window.aiToggle();}
+    });
+    document.addEventListener('pointerdown',e=>{
+      const box=document.getElementById('ai-box');
+      if(_open && box && !box.contains(e.target) && !b.contains(e.target)) window.aiToggle();
     });
     b.addEventListener('pointerdown', e=>{
       ativo=true; _dragMoved=false; sx=e.clientX; sy=e.clientY;
@@ -3000,7 +3050,8 @@
 
   /* ── Toggle abrir/fechar ── */
   window.aiToggle = function(){
-    if(_dragMoved){ _dragMoved=false; return; } // clique após arrastar não abre
+    if(_dragMoved && !_open){ _dragMoved=false; return; } // clique após arrastar não abre
+    _dragMoved=false; // o X sempre fecha, inclusive depois de arrastar
     const box  = document.getElementById('ai-box');
     const icon = document.getElementById('ai-btn-icon');
     _open = !_open;
@@ -3010,11 +3061,12 @@
       requestAnimationFrame(()=>{ box.classList.add('ai-open'); });
       icon.className = 'ti ti-x';
       if(_firstOpen){ _firstOpen = false; _sendWelcome(); }
-      setTimeout(()=>{ document.getElementById('ai-input').focus(); }, 200);
+      if(!window.matchMedia('(max-width:768px)').matches) setTimeout(()=>{ if(_open) document.getElementById('ai-input')?.focus(); }, 200);
     } else {
-      box.classList.remove('ai-open');
+      box.classList.remove('ai-open','ai-keyboard');
+      document.getElementById('ai-input')?.blur();
       icon.className = 'ti ti-sparkles';
-      setTimeout(()=>{ box.classList.remove('ai-visible'); }, 220);
+      setTimeout(()=>{ if(!_open) box.classList.remove('ai-visible'); }, 220);
     }
   };
 
