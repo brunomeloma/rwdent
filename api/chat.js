@@ -6,10 +6,11 @@ const { OpenAI } = require('openai');
 const ACTIONS = Object.freeze({
   abrir_agenda: ['Revisar na agenda', 'calendario'],
   abrir_pacientes: ['Revisar em pacientes', 'pacientes'],
-  abrir_orcamentos: ['Revisar em orçamentos', 'venda_rapida'],
+  abrir_orcamentos: ['Revisar orçamento do paciente', 'pacientes'],
   abrir_vendas: ['Revisar em vendas', 'vendas_fin'],
   abrir_estoque: ['Revisar no estoque', 'estoque_fin'],
-  abrir_insumos: ['Revisar em materiais', 'materiais_fin']
+  abrir_insumos: ['Revisar em materiais', 'materiais_fin'],
+  abrir_procedimentos: ['Revisar procedimentos e preços', 'procedimentos_fin']
 });
 const routes = Object.freeze({
   agenda: ['abrir_agenda', 'Na agenda, escolha o dia e o horário e confira a disponibilidade do profissional. Só confirme depois de revisar os dados.'],
@@ -17,6 +18,7 @@ const routes = Object.freeze({
   orcamentos: ['abrir_orcamentos', 'Revise o orçamento no sistema: selecione os procedimentos e dentes, confira as condições e só então salve. Não alterei valores.'],
   vendas: ['abrir_vendas', 'Revise a venda e a forma de pagamento no sistema antes de registrar qualquer alteração. Não fiz lançamentos.'],
   estoque: ['abrir_estoque', 'Confira o material, a quantidade e a unidade no estoque. Se for nota fiscal, revise a leitura antes de confirmar a entrada. Nenhum item foi movimentado.'],
+  procedimentos: ['abrir_procedimentos', 'Abra Procedimentos para conferir os preços cadastrados. O assistente não altera tabela, taxas ou receitas.'],
   insumos: ['abrir_insumos', 'Abra Materiais para conferir a unidade, o custo e a receita do procedimento. Nenhum valor ou insumo foi alterado.']
 });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -83,7 +85,8 @@ function classify(message) {
   if (/\b(agendar|agenda|consulta|horario|remarcar|retorno|agendamento)\b/.test(msg)) return 'agenda';
   if (/\b(orcamento|orcamentos|orcar)\b/.test(msg)) return 'orcamentos';
   if (/\b(venda|vendas|pagamento|recebimento|baixar|taxa|parcelamento)\b/.test(msg)) return 'vendas';
-  if (/\b(insumo|insumos|materiais|material|receita|procedimento|preco)\b/.test(msg)) return 'insumos';
+  if (/\b(insumo|insumos|materiais|material|receita)\b/.test(msg)) return 'insumos';
+  if (/\b(procedimento|preco|precos)\b/.test(msg)) return 'procedimentos';
   if (/\b(paciente|pacientes|cadastro|prontuario|anamnese)\b/.test(msg)) return 'pacientes';
   return null;
 }
@@ -101,7 +104,7 @@ function propose(secret, scope, action) {
   return { id, action, label, target, args };
 }
 function verifyProposal(secret, scope, p) {
-  if (!plain(p) || Object.keys(p).length !== 5 || !has(ACTIONS, p.action) || !plain(p.args) || Object.keys(p.args).length) return null;
+  if (!plain(p) || Object.keys(p).length !== 5 || typeof p.action !== 'string' || !has(ACTIONS, p.action) || !plain(p.args) || Object.keys(p.args).length) return null;
   const [label, target] = ACTIONS[p.action];
   if (p.label !== label || p.target !== target || typeof p.id !== 'string') return null;
   const m = /^(\d{13})\.([A-Za-z0-9_-]{24})\.([A-Za-z0-9_-]{43})$/.exec(p.id);
@@ -121,35 +124,86 @@ async function genericGuide(topic) {
     ['CEREBRAS_API_KEY', 'https://api.cerebras.ai/v1', 'gpt-oss-120b'],
     ['GEMINI_API_KEY', 'https://generativelanguage.googleapis.com/v1beta/openai/', 'gemini-3.5-flash-lite']
   ].filter(([key]) => !!env(key));
-  for (const [key, baseURL, model] of configs.slice(0, 2)) {
-    try {
-      const client = new OpenAI({ apiKey: env(key), baseURL, timeout: 3500, maxRetries: 0 });
-      const r = await client.chat.completions.create({
-        model,
-        messages: [
-          { role: 'system', content: 'Responda em português em até 2 frases de texto simples. Dê apenas orientação genérica de organização do trabalho de uma clínica odontológica. Não dê diagnóstico, orientação clínica, jurídica ou financeira. Não diga que realizou algo, não invente preços, resultados ou recursos. Não inclua links.' },
-          { role: 'user', content: 'Tema genérico: ' + topic }
-        ]
-      });
-      const raw = r?.choices?.[0]?.message?.content;
-      if (typeof raw === 'string' && raw.trim() && !/[<>]|https?:|www\./i.test(raw)) return raw.trim().slice(0, 350);
-    } catch (_) { /* deterministic fallback, no provider/request logging */ }
-  }
+  if (!configs.length) return null;
+  try {
+    const { createProviderBudget, createCompletion } = require('../lib/ai-provider-policy');
+    const clients = {}, candidates = [];
+    for (const [key, baseURL, model] of configs.slice(0, 2)) {
+      clients[key] = new OpenAI({ apiKey: env(key), baseURL, timeout: 3500, maxRetries: 0 });
+      candidates.push({ prov: key, model });
+    }
+    const { resp } = await createCompletion({
+      clients, candidates, budget: createProviderBudget({ totalMs: 7000, perAttemptMs: 3500, maxAttempts: 2 }),
+      params: { messages: [
+        { role: 'system', content: 'Responda em português em até 2 frases de texto simples. Dê apenas orientação genérica de organização do trabalho de uma clínica odontológica. Não dê diagnóstico, orientação clínica, jurídica ou financeira. Não diga que realizou algo, não invente preços, resultados ou recursos. Não inclua links.' },
+        { role: 'user', content: 'Tema genérico: ' + topic }
+      ] }
+    });
+    const raw = resp?.choices?.[0]?.message?.content;
+    if (typeof raw === 'string' && raw.trim() && !/[<>]|https?:|www\./i.test(raw)) return raw.trim().slice(0, 350);
+  } catch (_) { /* deterministic fallback, no provider/request logging */ }
   return null;
 }
 
+function validDay(value) {
+  if (typeof value !== 'string' || !/^20\d{2}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + 'T12:00:00Z');
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value;
+}
+
+function clinicDay(tomorrow) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(new Date()).map(p => [p.type, p.value]));
+  const d = new Date(parts.year + '-' + parts.month + '-' + parts.day + 'T12:00:00Z');
+  if (tomorrow) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+function localRead(message) {
+  const short = message.trim().replace(/[?!.]+$/, '');
+  const day = /^(?:(?:mostrar|mostre|ver|veja|consultar|consulte)\s+(?:a\s+)?)?agenda(?:\s+(?:de\s+)?(hoje|amanhã|amanha|20\d{2}-\d{2}-\d{2}))?$/i.exec(short);
+  if (day) {
+    const time = (day[1] || 'hoje').toLowerCase();
+    if (!['hoje', 'amanhã', 'amanha'].includes(time) && !validDay(time)) return null;
+    return { name: 'ver_agenda', args: { data: validDay(time) ? time : clinicDay(time !== 'hoje') } };
+  }
+  const price = /^(?:(?:qual (?:é|e) o )?preço (?:de |da |do )?|quanto custa\s+)([\p{L}\p{N} ()-]{2,80})$/iu.exec(short);
+  if (price) return { name: 'buscar_preco_procedimento', args: { nome: price[1].trim() } };
+  return null;
+}
+
+async function readAgenda(scope, day) {
+  if (!validDay(day)) return { ok: false, codigo: 'data_invalida', mensagem: 'Informe uma data válida.' };
+  const { data, error } = await scope.sb.from('agendamentos').select('horario')
+    .eq('clinica_id', scope.clinicId).eq('data', day).order('horario').limit(101);
+  if (error || !Array.isArray(data)) return { ok: false, codigo: 'agenda_indisponivel', mensagem: 'Não consegui consultar a agenda.' };
+  const counts = new Map();
+  for (const item of data.slice(0, 100)) {
+    const time = typeof item.horario === 'string' ? /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/.exec(item.horario.trim()) : null;
+    if (!time) continue;
+    const slot = time[1] + ':' + time[2];
+    counts.set(slot, (counts.get(slot) || 0) + 1);
+  }
+  return { ok: true, tipo: 'agenda', data: day, total: Math.min(data.length, 100), parcial: data.length > 100,
+    horarios: [...counts].map(([hora, quantidade]) => ({ hora, quantidade })),
+    mensagem: 'Horários com registros. Disponibilidade, cancelamentos e profissional devem ser conferidos na agenda.' };
+}
+
 async function clinicLookup(scope, tool) {
-  if (!plain(tool)) return null;
+  if (!plain(tool) || typeof tool.name !== 'string') return null;
   const columns = {
     buscar_preco_procedimento: 'procs',
     consultar_estoque: 'mats,estoque',
-    rascunho_orcamento: 'procs'
+    rascunho_orcamento: 'procs,taxas_cfg'
   };
-  if (!has(columns, tool.name) || !plain(tool.args)) return null;
+  if (!plain(tool.args)) return null;
+  if (tool.name === 'ver_agenda') return readAgenda(scope, tool.args.data);
+  if (!has(columns, tool.name)) return null;
   const r = await scope.sb.from('financeiro_config').select(columns[tool.name]).eq('clinica_id', scope.clinicId)
     .order('updated_at', { ascending: false }).limit(1);
   if (r.error) return { ok: false, error: 'Não consegui consultar os dados desta clínica.' };
-  const { executeClinicTool } = require('./lib/ai-clinic-tools');
+  const { executeClinicTool } = require('../lib/ai-clinic-tools');
   return executeClinicTool(tool.name, tool.args, r.data?.[0] || {});
 }
 
@@ -192,6 +246,15 @@ module.exports = async function handler(req, res) {
     const last = body.messages.at(-1);
     if (last?.role !== 'user' || typeof last.content !== 'string' || !last.content.trim() || last.content.length > 2000) {
       return res.status(400).json({ error: 'Escreva uma mensagem de até 2.000 caracteres.' });
+    }
+    const lookup = localRead(last.content);
+    if (lookup) {
+      const result = await clinicLookup(scope, lookup);
+      const action = lookup.name === 'ver_agenda' ? 'abrir_agenda' : 'abrir_procedimentos';
+      const reply = !result?.ok ? (result?.mensagem || 'Não consegui confirmar essa informação. Confira no sistema.') :
+        lookup.name === 'ver_agenda' ? 'Estes são os horários com registros na sua agenda, sem dados dos pacientes.' :
+          'Este é o preço cadastrado. Nenhum valor foi recalculado ou alterado.';
+      return res.status(200).json({ reply, result, refreshApp: false, proposals: secret ? [propose(secret, scope, action)] : [] });
     }
     const topic = classify(last.content);
     if (!topic) return res.status(200).json({
