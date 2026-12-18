@@ -1,0 +1,106 @@
+/* RWDent • marfim e grafite, com identidade personalizada por clínica.
+ * Apenas apresentação; valores de clínica, preços, estoque e status preservados.
+ * Os tons de marca personalizados continuam prioritários nas variáveis --rose. */
+:root{
+ --rw-terra:#555956;--rw-terra-deep:#343837;--rw-ivory:#faf7f2;--rw-sand:#e3dfd4;--rw-petrol:var(--rose-dark);--rw-petrol-soft:var(--rose-lighter);
+ --rose:#555956;--rose-dark:#343837;--rose-text:#5a5c57;--rose-light:#e3dfd4;--rose-lighter:#efede7;--rose-mid:#b5b1a5;
+ --rw-paper:#fffdfa;--rw-bg:var(--rw-ivory);--rw-ink:#2d302d;--rw-muted:#66665e;--rw-line:var(--rw-sand);
+ --rw-shadow:0 8px 25px rgba(65,44,37,.055);
+}
+html:not(.dark-mode) body{background:var(--rw-bg)}
+html:not(.dark-mode) #app .page-content{background:var(--rw-bg)!important}
+html:not(.dark-mode) #app .header,html:not(.dark-mode) #app .topnav-links,html:not(.dark-mode) #app .mobile-bottom-nav{background:var(--rw-paper)!important}
+html:not(.dark-mode) #app .header .topnav-brand-icon{background:linear-gradient(145deg,var(--rose),var(--rose-dark))!important}
+html:not(.dark-mode) #app .topnav-links>.topnav-item.active,
+html:not(.dark-mode) #app .topnav-links .tn-group-btn.has-active,
+html:not(.dark-mode) #app .topnav-links .tn-dropdown-item.active,
+html:not(.dark-mode) #app .mobile-nav-item.active{background:var(--rw-petrol-soft)!important;color:var(--rw-petrol)!important;font-weight:750!important}
+html:not(.dark-mode) #app .topnav-links>.topnav-item.active{box-shadow:inset 3px 0 var(--rw-petrol)!important}
+html:not(.dark-mode) #app .mobile-nav-item.active .ti{color:var(--rw-petrol)!important}
+html:not(.dark-mode) #app .home-hero-banner{
+ background:radial-gradient(ellipse at 88% 10%,#e7e3d7 0,transparent 53%),linear-gradient(135deg,#fffdfa,#eeebe3)!important;
+ border:1px solid var(--rw-line)!important;border-left:5px solid var(--rose)!important;
+ box-shadow:0 8px 26px #3438370a!important;position:relative;
+}
+html:not(.dark-mode) #app .home-hero-greeting{color:var(--rw-ink)!important;font-weight:800!important}
+html:not(.dark-mode) #app .home-hero-date{color:var(--rw-petrol)!important;font-weight:750!important}
+html:not(.dark-mode) #app .home-hero-stat{background:#fffdfaeb!important;border:1px solid #e3dfd4!important;box-shadow:none!important;backdrop-filter:none!important}
+html:not(.dark-mode) #app .home-hero-stat-val{color:var(--rw-petrol)!important;font-weight:800!important}
+html:not(.dark-mode) #app .home-hero-stat-lbl{color:#68675e!important;font-size:11px!important;font-weight:650}
+#app .rw-home-quick{border:1px solid var(--rw-line)!important;background:var(--rw-paper)!important;padding:15px!important;box-shadow:none!important;margin-bottom:20px!important;gap:9px!important;display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))}
+#app .rw-home-quick>button,#app .rw-home-quick>a{margin-left:0!important;min-width:0;min-height:46px!important;padding:10px 11px!important;justify-content:flex-start;text-align:left;white-space:normal;line-height:1.25}
+html:not(.dark-mode) #app .rw-home-quick>button:nth-child(2){background:var(--rose-lighter)!important;color:var(--rose-dark)!important;border:1px solid var(--rose-light)!important}
+html:not(.dark-mode) #app .rw-home-quick>a:nth-child(3),html:not(.dark-mode) #app .rw-home-quick>button:nth-child(3),html:not(.dark-mode) #app .rw-home-quick>button:nth-child(4){background:var(--rw-paper)!important;color:var(--rw-petrol)!important;border-color:var(--rw-line)!important}
+html:not(.dark-mode) #app .card{border-color:var(--rw-line)!important}
+html:not(.dark-mode) #app .section-header h2 i,html:not(.dark-mode) #app .mobile-more-grid button i{color:var(--rw-petrol)!important}
+html:not(.dark-mode) #app .fin-table th{background:#eeede7!important;color:var(--rw-petrol)!important}
+html:not(.dark-mode) #app input:focus,html:not(.dark-mode) #app select:focus,html:not(.dark-mode) #app textarea:focus{border-color:var(--rw-petrol)!important;outline:2px solid #e2e2db!important;outline-offset:1px}
+html:not(.dark-mode) #app button:focus-visible,html:not(.dark-mode) #app a:focus-visible{outline-color:var(--rw-petrol)!important}
+#app #cal-card .rw-cal-daychip.selected,#app #cal-card .cal-view-btn.active,
+#app #tab-venda_rapida .vr-pag-btn.active,#app #tab-venda_rapida .vr-cat-btn.active{background:var(--rw-petrol)!important;color:white!important;border-color:var(--rw-petrol)!important}
+#app #cal-card .rw-cal-daychip.selected .rw-cal-dow,#app #cal-card .rw-cal-daychip.selected .rw-cal-count,#app #cal-card .rw-cal-daychip.selected strong{color:#fff!important}
+#app #cal-card .rw-cal-daychip.today:not(.selected){border-color:var(--rose-dark)!important}
+html:not(.dark-mode) #app .vendas-subtab.active{color:var(--rw-petrol)!important;border-bottom-color:var(--rw-petrol)!important}
+html:not(.dark-mode) #app #vendas-subtabs{background:var(--rw-paper)!important;border-color:var(--rw-line)!important}
+html:not(.dark-mode) #app #tab-venda_rapida #vr-total,html:not(.dark-mode) #app #tab-venda_rapida #vr-tot-m{color:var(--rw-petrol)!important;font-weight:800!important}
+html:not(.dark-mode) #app #tab-venda_rapida .vr-cart-item{background:#fffdfa!important;border-color:var(--rw-line)!important}
+html:not(.dark-mode) #app #tab-venda_rapida #vr-taxa-row,html:not(.dark-mode) #app #tab-venda_rapida #vr-taxa-row-m{color:var(--rw-petrol)!important}
+#ai-box,#ai-btn{--ai-ink:#2d302d;--ai-muted:#66665e;--ai-deep:var(--rose-dark);--ai-terra:var(--rose);--ai-line:#e3dfd4;--ai-paper:#faf7f2;--ai-pale:#efede7}
+#ai-box .ai-dock-head{background:linear-gradient(125deg,var(--rose),var(--rose-dark))}
+#ai-box .ai-start-grid button i{color:var(--rw-petrol)}
+#ai-box .ai-start-grid button:hover{border-color:var(--rw-petrol);background:var(--rose-lighter)}
+#ai-box .ai-result strong{color:var(--rw-petrol)}
+#ai-box .ai-card-actions .ai-primary{background:var(--rw-petrol);border-color:var(--rw-petrol)}
+#boot-loading{background:radial-gradient(ellipse at 12% 5%,#ece9df 0,transparent 50%),var(--rw-ivory)!important}
+#boot-loading .rw-boot-progress span{background:linear-gradient(90deg,var(--rw-terra),var(--rw-terra-deep))!important}
+html:not(.dark-mode) .login-page .login-brand{background:linear-gradient(140deg,#545953,#343837 66%,#303330)!important}
+html:not(.dark-mode) .login-page .login-panel{background:transparent}
+html:not(.dark-mode) .login-page .rw-login-feature i{background:linear-gradient(90deg,#ece8dc 67%,#fff3 67%)!important}
+html:not(.dark-mode) .login-page .brand-logo{background:linear-gradient(145deg,var(--rw-terra),var(--rw-terra-deep))!important}
+html:not(.dark-mode) .login-page .btn-primary{background:var(--rw-terra-deep)!important}
+html:not(.dark-mode) .login-page input:focus{border-color:var(--rw-petrol)!important;outline-color:var(--rw-petrol)!important}
+html:not(.dark-mode) .login-page .rw-signup-current{color:var(--rw-petrol)!important;background:var(--rw-petrol-soft)!important;border-color:#dbdcd4!important}
+/* Marketing surfaces have their own semantic tokens. */
+body.rw-marketing{--ink:#2d302d;--muted:#66665e;--rust:#343837;--dark:#343837;--clay:#555956;--sand:#faf7f2;--line:#e3dfd4;--blush:#efede7}
+body.rw-marketing .hero{background:radial-gradient(ellipse at 92% 30%,#e4e0d3,transparent 52%)}
+body.rw-marketing .mock .sample{background:var(--rw-petrol-soft);color:var(--rw-petrol)}
+body.rw-marketing .tag{color:var(--rw-petrol)}body.rw-marketing .band .tag{color:#e3dfd4}
+body.rw-marketing .links a:hover,body.rw-marketing .textlink:hover{color:var(--rw-petrol)}
+@media(max-width:768px){
+ #app .rw-home-quick{grid-template-columns:repeat(2,minmax(0,1fr));padding:10px!important}
+ #app .rw-home-quick>button,#app .rw-home-quick>a{font-size:12px!important}
+ #app .home-hero-stat-lbl{font-size:10px!important}
+ #app .home-hero-banner{padding:17px!important}
+ html{scroll-padding-top:calc(var(--header-h) + 12px);scroll-padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+ #app .page-content{height:auto!important;overflow:visible!important}
+ #tab-venda_rapida,#tab-venda_rapida .vr-mobile{min-width:0;max-width:100%}
+ #tab-venda_rapida .vr-mobile{padding:12px 12px 14px!important;gap:12px!important}
+ #vendas-sub-aparelhos,#vendas-sub-alinhador,#vendas-sub-clareamento{max-height:none!important;overflow:visible!important}
+ #vendas-subtabs{max-width:100%;min-width:0}#vendas-subtabs .vendas-subtab{min-height:44px}
+ #vr-dropdown{max-height:min(42dvh,20rem)!important;overscroll-behavior-y:contain}
+ #vr-dropdown>[onclick]{min-height:48px;flex-shrink:0;padding:10px 12px!important}
+ #vr-dropdown>[onclick]>div:first-child,#vr-carrinho-m>div>div:first-child>div{min-width:0;overflow-wrap:anywhere}
+ #vr-carrinho-m>div>div:last-child{flex-wrap:wrap;gap:6px 10px}
+ #vr-carrinho-m button{min-width:44px;min-height:44px;flex-shrink:0}
+ .vr-mobile .vr-pag-btn{min-height:48px;justify-content:center}
+ body.rw-sale-keyboard #app .mobile-bottom-nav,body.rw-sale-keyboard #ai-btn{visibility:hidden}
+}
+@media(prefers-reduced-motion:reduce){#app button,#app a{scroll-behavior:auto!important}}
+.dark-mode{--rw-petrol:#a7c8cf;--rw-petrol-soft:#2a4247}
+
+@media(max-width:480px){#ai-btn.ai-visible{padding:0 8px;min-width:58px;height:45px;gap:4px;bottom:calc(81px + env(safe-area-inset-bottom));right:12px}#ai-btn.ai-visible .ai-brand-mark{width:28px;height:28px;flex-basis:28px}#ai-btn.ai-visible>span:last-child{font-size:0}#ai-btn.ai-visible>span:last-child::after{content:"IA";font-size:11px;font-weight:800}}
+.dark-mode #app #cal-card .rw-cal-daychip.selected,.dark-mode #app #cal-card .cal-view-btn.active,.dark-mode #app #tab-venda_rapida .vr-pag-btn.active,.dark-mode #app #tab-venda_rapida .vr-cat-btn.active{background:#343837!important;color:white!important;border-color:#343837!important}
+
+html:not(.dark-mode) #app .home-hero-banner{border-left-color:var(--rose)!important}
+html:not(.dark-mode) #app .home-hero-banner .home-hero-stat{background:#fffdfa!important}
+html:not(.dark-mode) #app .btn-primary,html:not(.dark-mode) #app .rw-home-quick>button:first-child{background:var(--rose-dark)!important;color:#fffdfa!important;border-color:var(--rose-dark)!important;box-shadow:none!important}
+#ai-btn.ai-visible{background:var(--rose-dark)!important;color:white!important;box-shadow:0 6px 18px #34383724!important;border-color:#d2d0c7!important}
+#ai-btn .ai-brand-mark{background:var(--rose)!important;color:white!important}
+html:not(.dark-mode) #app .header .topnav-brand-icon{background:var(--rose-dark)!important}
+html:not(.dark-mode) #app .home-hero-greeting{color:#292d2a!important}
+html:not(.dark-mode) #app .rw-home-quick>button:nth-child(2){background:var(--rose-lighter)!important;color:var(--rose-dark)!important;border-color:var(--rose-light)!important}
+
+#app .rw-brand-presets{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px;max-width:360px}
+#app .rw-brand-presets button{min-height:44px;border:1px solid var(--rw-line);background:var(--rw-paper);color:var(--rw-ink);border-radius:9px;padding:8px 10px;font-size:12px;display:flex;align-items:center;gap:6px}#app .rw-brand-presets i{width:14px;height:14px;border-radius:50%;background:var(--swatch);border:1px solid #0002;flex:none}
+
+#ai-box .ai-hd,#ai-box #ai-send{background:var(--rose-dark)!important}#ai-box .ai-chip{border-color:var(--rose-light)!important;color:var(--rose-dark)!important}#ai-box .ai-msg.bot .ai-bubble{background:var(--rose-lighter)!important;color:var(--rw-ink)!important}#ai-btn.ai-visible{border-radius:50%!important;width:52px;min-width:52px;height:52px}#ai-btn.ai-visible::before{animation:none}

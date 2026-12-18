@@ -383,6 +383,7 @@ function _hslToHex(h, s, l){
 // sem precisar recriar cada tela manualmente.
 function aplicarCorMarca(hex){
   if(!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return;
+  if(hex.toLowerCase()==='#555956'){limparCorMarca();return;}
   const [h,s,l] = _hexToHsl(hex);
   const root = document.documentElement.style;
   root.setProperty('--rose', hex);
@@ -13666,7 +13667,7 @@ async function renderConfiguracoes(){
   document.getElementById('cfg-endereco').value  = clinicaData.endereco  || cfg.endereco  || '';
   document.getElementById('cfg-maps-link').value = clinicaData.maps_link || cfg.maps_link || '';
   const corEl = document.getElementById('cfg-cor-marca');
-  if(corEl) corEl.value = clinicaData.cor_marca || '#d4735a';
+  if(corEl) corEl.value = clinicaData.cor_marca || '#555956';
   const logoPrev = document.getElementById('cfg-logo-preview');
   if(logoPrev){
     if(clinicaData.logo_url){ logoPrev.src = clinicaData.logo_url; logoPrev.style.display=''; }

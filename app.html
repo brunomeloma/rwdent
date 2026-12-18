@@ -49,6 +49,7 @@
 <link rel="stylesheet" href="rw-clinic-layout.css?v=3"/>
 <link rel="stylesheet" href="odontogram-layout.css?v=1"/>
 <link rel="stylesheet" href="rw-calendar.css?v=2"/>
+<link rel="stylesheet" href="rw-palette.css?v=2">
 </head>
 <body>
 <div id="toast" class="toast"></div>
@@ -2014,10 +2015,11 @@
             <div class="form-group">
               <label>Cor principal</label>
               <div style="display:flex;align-items:center;gap:8px;">
-                <input type="color" id="cfg-cor-marca" value="#d4735a" oninput="aplicarCorMarca(this.value)" style="width:64px;height:40px;padding:2px;cursor:pointer;"/>
+                <input type="color" id="cfg-cor-marca" value="#555956" aria-label="Cor principal da marca" oninput="aplicarCorMarca(this.value)" style="width:64px;height:40px;padding:2px;cursor:pointer;"/>
                 <button class="btn-primary" style="padding:9px 14px;font-size:12px;" onclick="salvarCorMarca()"><i class="ti ti-check"></i> Salvar cor</button>
               </div>
-              <div style="font-size:10px;color:var(--rose-text);margin-top:3px;max-width:260px;">Muda a cor de botões, ícones e destaques em todo o sistema. A pré-visualização já muda na hora; clique em "Salvar cor" pra valer pra todo mundo da clínica.</div>
+              <div style="font-size:10px;color:var(--rose-text);margin-top:3px;max-width:260px;">Marfim e grafite são o padrão do RWDent. Escolha uma cor ou use um dos temas abaixo. A pré-visualização muda na hora; clique em "Salvar cor" para aplicar à clínica.</div>
+              <div class="rw-brand-presets" aria-label="Temas de marca sugeridos"><button type="button" style="--swatch:#555956" onclick="document.getElementById('cfg-cor-marca').value='#555956';aplicarCorMarca('#555956')"><i aria-hidden="true"></i>Grafite</button><button type="button" style="--swatch:#c87860" onclick="document.getElementById('cfg-cor-marca').value='#c87860';aplicarCorMarca('#c87860')"><i aria-hidden="true"></i>Terracota</button><button type="button" style="--swatch:#b18b45" onclick="document.getElementById('cfg-cor-marca').value='#b18b45';aplicarCorMarca('#b18b45')"><i aria-hidden="true"></i>Dourado</button><button type="button" style="--swatch:#365c68" onclick="document.getElementById('cfg-cor-marca').value='#365c68';aplicarCorMarca('#365c68')"><i aria-hidden="true"></i>Azul-petróleo</button><button type="button" style="--swatch:#242424" onclick="document.getElementById('cfg-cor-marca').value='#242424';aplicarCorMarca('#242424')"><i aria-hidden="true"></i>Preto</button></div>
             </div>
           </div>
           <hr style="border-color:var(--rose-light);margin:24px 0;"/>
@@ -2262,7 +2264,7 @@
   <div style="color:var(--rose-text);font-size:14px;">Carregando...</div>
 </div>
 
-<script src="app.js?v=102"></script>
+<script src="app.js?v=104"></script>
 <script src="rw-calendar.js?v=2"></script>
 <script src="rw-shell.js?v=3" defer></script>
 
