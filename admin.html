@@ -125,6 +125,12 @@ tr:hover td{background:#fdf8f6;}
     <div class="page-sub">Gerencie os pedidos de acesso dos dentistas</div>
 
     <div class="stats" id="stats"></div>
+    <section class="table-wrap" style="padding:1rem;margin-bottom:1rem" aria-labelledby="cadastro-alertas-titulo">
+      <h2 id="cadastro-alertas-titulo" style="margin:0 0 .5rem;font-size:1.125rem">Novos cadastros</h2>
+      <p id="cadastro-alertas-status" role="status" aria-live="polite">Carregando avisos…</p>
+      <ul id="cadastro-alertas-lista" style="padding-inline-start:1.25rem"></ul>
+      <button type="button" id="cadastro-alertas-atualizar" class="ftab">Atualizar avisos</button>
+    </section>
 
     <div class="filter-tabs">
       <button class="ftab active" onclick="filterBy('todos',this)">Todos</button>
@@ -164,6 +170,10 @@ const _sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     });
 let clinicas = [];
 let filtroAtual = 'todos';
+let cadastroAlertsTimer;
+let cadastroAlertsActive = false;
+let cadastroAlertsVersion = 0;
+document.getElementById('cadastro-alertas-atualizar').addEventListener('click', () => Promise.all([loadCadastroAlerts(), loadClinicas()]));
 
 (async()=>{
   const { data:{ session } } = await _sb.auth.getSession();
@@ -191,6 +201,7 @@ async function adminLogin(){
 }
 
 async function adminLogout(){
+  stopCadastroAlerts();
   await _sb.auth.signOut();
   document.getElementById('app').style.display='none';
   document.getElementById('login-screen').style.display='flex';
@@ -210,7 +221,75 @@ async function showApp(){
   }
   document.getElementById('login-screen').style.display='none';
   document.getElementById('app').style.display='';
-  await loadClinicas();
+  await Promise.all([loadClinicas(), startCadastroAlerts()]);
+}
+
+async function startCadastroAlerts(){
+  stopCadastroAlerts();
+  cadastroAlertsActive = true;
+  cadastroAlertsTimer = setInterval(() => {
+    if (document.visibilityState !== 'hidden') loadCadastroAlerts();
+  }, 30000);
+  await loadCadastroAlerts();
+}
+
+function stopCadastroAlerts(){
+  clearInterval(cadastroAlertsTimer);
+  cadastroAlertsActive = false;
+  cadastroAlertsVersion++;
+  document.getElementById('cadastro-alertas-lista').replaceChildren();
+  document.getElementById('cadastro-alertas-status').textContent = 'Carregando avisos…';
+}
+
+async function loadCadastroAlerts(){
+  if (!cadastroAlertsActive) return;
+  const version = ++cadastroAlertsVersion;
+  const list = document.getElementById('cadastro-alertas-lista');
+  const status = document.getElementById('cadastro-alertas-status');
+  try {
+    const {data, count, error} = await _sb.from('rwdent_cadastro_alertas')
+      .select('clinica_id,criado_em,clinicas(nome_cli)', {count:'exact'})
+      .is('lido_em', null).order('criado_em', {ascending:false}).limit(20);
+    if (version !== cadastroAlertsVersion) return;
+    if (error) throw error;
+    const format = new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'});
+    list.replaceChildren(...(data || []).map(aviso => {
+      const item = document.createElement('li');
+      item.style.marginBottom = '.5rem';
+      const name = aviso.clinicas?.nome_cli || 'Nova clínica';
+      item.append(document.createTextNode(name + ' · ' + format.format(new Date(aviso.criado_em)) + ' '));
+      const mark = document.createElement('button');
+      mark.type = 'button';
+      mark.className = 'ftab';
+      mark.textContent = 'Marcar como visto';
+      mark.setAttribute('aria-label', 'Marcar aviso de ' + name + ' como visto');
+      mark.addEventListener('click', () => acknowledgeCadastroAlert(aviso.clinica_id, mark));
+      item.append(mark);
+      return item;
+    }));
+    const total = count ?? data?.length ?? 0;
+    const newStatus = total === 0 ? 'Nenhum cadastro novo para revisar.' :
+      total === 1 ? '1 cadastro novo com e-mail confirmado.' :
+      total + ' cadastros novos com e-mail confirmado.' +
+        (total > 20 ? ' Mostrando os 20 mais recentes.' : '');
+    if (status.textContent !== newStatus) status.textContent = newStatus;
+  } catch {
+    if (version !== cadastroAlertsVersion) return;
+    status.textContent = 'Os avisos não estão disponíveis agora. Você ainda pode consultar a lista de clínicas abaixo.';
+  }
+}
+
+async function acknowledgeCadastroAlert(id, button){
+  if (!cadastroAlertsActive) return;
+  button.disabled = true;
+  try {
+    const {error} = await _sb.from('rwdent_cadastro_alertas')
+      .update({lido_em:new Date().toISOString()}).eq('clinica_id',id).is('lido_em',null);
+    if (error) throw error;
+    await loadCadastroAlerts();
+  } catch {
+    if (cadastroAlertsActive) showToast('Não foi possível marcar o aviso. Tente novamente.', 'error');
+  } finally { button.disabled = false; }
 }
 
 async function loadClinicas(){
