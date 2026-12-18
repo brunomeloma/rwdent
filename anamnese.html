@@ -4,11 +4,21 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <meta name="robots" content="noindex, nofollow">
-<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="referrer" content="no-referrer">
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
 <title>Ficha de Saúde — RWDent</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 <link rel="apple-touch-icon" sizes="180x180" href="/img/icon-180.png" />
+<script>
+const rwAnamnesePublicaToken = (() => {
+  const query = new URLSearchParams(location.search).get('token');
+  const fragment = new URLSearchParams(location.hash.slice(1)).get('token');
+  if(query || fragment) history.replaceState(null,'',location.pathname);
+  if(query && fragment && query!==fragment) return null;
+  const token=fragment||query;
+  return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(token||'')?token:null;
+})();
+</script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
   :root {
@@ -663,22 +673,17 @@
 const SUPABASE_URL      = 'https://xdncwmxjdqiwykbcaddd.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhkbmN3bXhqZHFpd3lrYmNhZGRkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODEyMjMwNDMsImV4cCI6MjA5Njc5OTA0M30.9qBm7G2xg-DifQu5NPrcNIw6YG0dbVkZ725I4WhG6yM';
 
-const _sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const _sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
 
 let currentStep = 1;
 const totalSteps = 4;
-let pacienteId = null;
-let clinicaId  = null;
-let anamneseToken = null;
+let rwAnamneseEnviando = false;
 
 // ── Init ──
 document.addEventListener('DOMContentLoaded', init);
 
 async function init() {
-  const params = new URLSearchParams(window.location.search);
-  anamneseToken = params.get('token');
-
-  if (!anamneseToken) {
+  if (!rwAnamnesePublicaToken) {
     showError();
     return;
   }
@@ -686,8 +691,8 @@ async function init() {
   showLoading(true);
 
   try {
-    const { data: rows, error } = await _sb.rpc('rwdent_get_anamnese_context', {
-      p_token: anamneseToken
+    const { data: rows, error } = await _sb.rpc('rwdent_get_anamnese_context_v2', {
+      p_token: rwAnamnesePublicaToken
     });
 
     const context = Array.isArray(rows) ? rows[0] : rows;
@@ -697,86 +702,15 @@ async function init() {
       return;
     }
 
-    pacienteId = context.paciente_id;
-    clinicaId = context.clinica_id;
-    document.getElementById('clinic-name').textContent = context.clinica_nome || 'Clinica';
-
-    const badge = document.getElementById('patient-name');
-    badge.textContent = context.paciente_nome || 'Paciente';
-    badge.style.display = 'inline-block';
-
-    if (context.dados) {
-      prefillForm(context.dados);
-    }
-
-  } catch (e) {
-    console.error(e);
-    showLoading(false);
+    document.getElementById('clinic-name').textContent = context.clinica_nome || 'Clínica';
+    // Não baixar dados clínicos nem identificar paciente numa página pública.
+  } catch (_) {
     showError();
-    return;
+  } finally {
+    showLoading(false);
   }
-
-  showLoading(false);
 }
 
-function prefillForm(d) {
-  // Text / number fields
-  setVal('an-queixa', d.queixa);
-  setVal('an-pa', d.pa);
-  setVal('an-med-qual', d.medicacaoQual);
-  setVal('an-alergia-qual', d.alergiaQual);
-  setVal('an-doenca-esp', d.doencaEsp);
-  setVal('an-sangGeng-quando', d.sangGengQuando);
-  setVal('an-gestante-semana', d.gestanteSemana);
-  setVal('an-escovacoes', d.escovacoes);
-  setVal('an-ultimo-trat', d.ultimoTrat);
-  setVal('an-antec-fam', d.antecFam);
-
-  // Radios
-  setRadio('an-pa-tipo', d.paTipo);
-  setRadio('an-med', d.medicacao);
-  setRadio('an-alergia', d.alergia);
-  setRadio('an-cirurgia', d.cirurgia);
-  setRadio('an-sangramento', d.sangramento);
-  setRadio('an-cicatriz', d.cicatriz);
-  setRadio('an-anest', d.anestesia);
-  setRadio('an-dordente', d.dorDente);
-  setRadio('an-sangGeng', d.sangGeng);
-  setRadio('an-bocaseca', d.bocaSeca);
-  setRadio('an-dormaxilar', d.dorMaxilar);
-  setRadio('an-parasFunc', d.parasFunc);
-  setRadio('an-tatuagem', d.tatuagem);
-  setRadio('an-fumante', d.fumante);
-  setRadio('an-gestante', d.gestante);
-  setRadio('an-fio', d.fio);
-
-  // Checkboxes (doencas)
-  if (d.doencas) {
-    Object.entries(d.doencas).forEach(([k, v]) => {
-      const el = document.getElementById('an-d-' + k);
-      if (el) el.checked = !!v;
-    });
-  }
-
-  // Show conditional fields if needed
-  if (d.medicacao === 'sim') toggleConditional('med-qual', true);
-  if (d.alergia === 'sim') toggleConditional('alergia-qual', true);
-  if (d.sangGeng === 'sim') toggleConditional('sangGeng-quando', true);
-  if (d.gestante === 'sim') toggleConditional('gestante-semana', true);
-}
-
-function setVal(id, v) {
-  const el = document.getElementById(id);
-  if (el && v) el.value = v;
-}
-
-function setRadio(name, v) {
-  if (!v) return;
-  const el = document.querySelector(`input[name="${name}"][value="${v}"]`);
-  if (el) el.checked = true;
-}
-
-// ── Navigation ──
 function navigate(dir) {
   const nextStep = currentStep + dir;
   if (nextStep < 1) return;
@@ -831,6 +765,7 @@ function toggleConditional(id, show) {
 
 // ── Submit ──
 async function submitForm() {
+  if(rwAnamneseEnviando || !rwAnamnesePublicaToken) return;
   const radio = (name) => document.querySelector(`input[name="${name}"]:checked`)?.value || '';
   const val   = (id)   => document.getElementById(id)?.value || '';
   const chk   = (id)   => document.getElementById(id)?.checked || false;
@@ -873,19 +808,20 @@ async function submitForm() {
     antecFam       : val('an-antec-fam'),
   };
 
+  rwAnamneseEnviando=true;
+  const btn=document.getElementById('btn-next');
+  if(btn)btn.disabled=true;
   showLoading(true);
-
-  const { error } = await _sb.rpc('rwdent_submit_anamnese', {
-    p_token: anamneseToken,
-    p_dados: anamnese
-  });
-
-  showLoading(false);
-
-  if (error) {
-    console.error('Erro ao salvar:', error);
-    showToast('Erro ao salvar. Tente novamente.');
+  try {
+    const {error}=await _sb.rpc('rwdent_submit_anamnese_v2',{p_token:rwAnamnesePublicaToken,p_dados:anamnese});
+    if(error) throw error;
+  } catch (_) {
+    showToast('Não foi possível confirmar o envio. Se o link já foi utilizado ou venceu, fale com a clínica.');
     return;
+  } finally {
+    rwAnamneseEnviando=false;
+    if(btn)btn.disabled=false;
+    showLoading(false);
   }
 
   // Show success

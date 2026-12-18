@@ -87,10 +87,54 @@
    const atual=state.atual&&Date.now()-state.atual.chamado_em<120000?state.atual:null;
    return {data:{fila:state.fila,atual,dono:!staff,pareada:!!state.token},error:null};
  }
+ const receivedNoteFixtures=new Set();
+ function receiptMock(params){
+   if(!session()||params.p_clinica!==ci)return {data:null,error:{message:'NF_SEM_ACESSO'}};
+   const row=tables.financeiro_config.find(r=>r.id===params.p_id);
+   const hashes=params.p_assinaturas||[];
+   if(!row||!hashes.length||!hashes.every(x=>/^[fk]:[a-f0-9]{64}$/.test(x)))return {data:null,error:{message:'NF_ENTRADA_INVALIDA'}};
+   if(hashes.some(x=>receivedNoteFixtures.has(x)))return {data:null,error:{message:'NF_JA_RECEBIDA'}};
+   if(row.updated_at!==params.p_revisao)return {data:null,error:{message:'NF_REVISAO_MUDOU'}};
+   const stock=JSON.parse(row.estoque);
+   for(const [id, entry] of Object.entries(params.p_entradas||{})){
+     const mat=JSON.parse(row.mats).find(m=>String(m.id)===id&&!m.arquivado);
+     const old=stock[id]||{atual:0,min:0,compra:0};
+     if(!mat||!(entry.qtd>0)||Number(old.atual)+entry.qtd!==entry.final)return {data:null,error:{message:'NF_PREVIA_DIVERGENTE'}};
+     stock[id]={...old,atual:entry.final};
+   }
+   hashes.forEach(x=>receivedNoteFixtures.add(x));
+   row.estoque=JSON.stringify(stock);
+   row.updated_at=new Date(Math.max(Date.now(),Date.parse(row.updated_at)+1)).toISOString();
+   auditWrites.push({table:'financeiro_config',operation:'rwdent_receber_nota'});
+   return {data:[{id:row.id,updated_at:row.updated_at,estoque:row.estoque}],error:null};
+ }
  const api={auth:{getSession:async()=>({data:{session:session()},error:null}),signInWithPassword:async({email})=>{if(email!==owner.email&&email!==member.email)return {data:null,error:{message:'Use apenas a conta fictícia exibida.'}};sessionStorage.setItem(sessionKey,'1');return {data:{user,session:session()},error:null}},signOut:async()=>{sessionStorage.removeItem(sessionKey);return {error:null}},signUp:async({email})=>{if(email!=='nova-clinica@example.test')return {error:err};localStorage.setItem('rw-demo-alert-v1',JSON.stringify({at:new Date().toISOString(),read:false}));return {data:{user:{id:'fake-new-titular'},session:null},error:null}},resetPasswordForEmail:async()=>({error:err}),updateUser:async()=>({error:err}),getUser:async()=>({data:{user},error:null}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})},
- from:createQuery,rpc:async(name,params)=>name==='rw_painel_tv_operar'?tvMock(params||{}):({data:(name==='rwdent_minha_clinica'||name==='rwdent_minha_clinica_v2')?copy({...clinic,feature_alinhadores:false}):false,error:null}),
+ from:createQuery,rpc:async(name,params)=>name==='rwdent_receber_nota'?receiptMock(params||{}):name==='rw_painel_tv_operar'?tvMock(params||{}):({data:(name==='rwdent_minha_clinica'||name==='rwdent_minha_clinica_v2')?copy({...clinic,feature_alinhadores:false}):false,error:null}),
  storage:{from:()=>({list:async()=>({data:[],error:null}),upload:async()=>({error:err}),remove:async()=>({error:err}),createSignedUrl:async()=>({data:null,error:err}),getPublicUrl:()=>({data:{publicUrl:''}})})}};
- window.supabase={createClient:()=>api};
+  // RPC de checkout existe só no banco sintético; preserva rotas de fixture de outros módulos.
+ const rwOtherFixtureRpc=api.rpc;
+ api.rpc=async(name,p)=>{
+   if(name!=='rwdent_fin_finalizar_itens')return rwOtherFixtureRpc(name,p);
+   if(!session()||p.p_clinica!==ci)return {data:null,error:{code:'42501',message:'Clínica fixture inválida'}};
+   seedFinancialFixture();
+   const f=tables.financeiro_config.find(r=>String(r.id)===String(p.p_fin_id)&&r.clinica_id===ci&&r.updated_at===p.p_revisao);
+   const patient=tables.pacientes.find(r=>String(r.id)===String(p.p_paciente)&&r.clinica_id===ci);
+   const plan=(p.p_planos||[]).map(id=>tables.plano_tratamento.find(r=>String(r.id)===String(id)&&r.clinica_id===ci&&String(r.paciente_id)===String(p.p_paciente)&&r.status==='aprovado'));
+   if(!f||!patient||plan.some(x=>!x))return {data:null,error:{code:'40001',message:'Snapshot fixture não confirmado'}};
+   if(window.rwFixtureRejectPartial)return {data:null,error:{code:'23514',message:'Recusa atômica fixture'}};
+   const previous=JSON.parse(f.vendas||'[]').find(v=>String(v.id)===String(p.p_aberta_id)&&v.status==='orcamento');
+   const target=JSON.parse(p.p_vendas).find(v=>String(v.id)===String(p.p_fechada_id)&&v.status==='finalizada');
+   if(!previous||!target)return {data:null,error:{code:'22023',message:'Venda fixture não confirmada'}};
+   const atendimentos=tables.atendimentos_odonto;
+   const row={...copy(p.p_atendimento),id:Math.max(0,...atendimentos.map(r=>Number(r.id)||0))+1,clinica_id:ci,paciente_id:patient.id};
+   f.updated_at=new Date(Math.max(Date.now(),Date.parse(f.updated_at||0)+1)).toISOString();
+   f.vendas=p.p_vendas; f.estoque=p.p_estoque;
+   for(const r of plan)r.status='realizado';
+   atendimentos.push(row);
+   auditWrites.push({table:'financeiro_config',operation:'update'},{table:'plano_tratamento',operation:'update'},{table:'atendimentos_odonto',operation:'insert'});
+   return {data:[{id:f.id,updated_at:f.updated_at,atendimento:copy(row)}],error:null};
+ };
+window.supabase={createClient:()=>api};
  // Second safety barrier in addition to connect-src 'none' in both HTML documents.
 
  /* AI demonstration only: never reaches an external provider or modifies fixture records. */
@@ -194,14 +238,14 @@
  window.open=()=>{if(typeof showToast==='function')showToast('Links externos estão bloqueados nesta demonstração.','warn');return null};
  document.addEventListener('click',e=>{const a=e.target.closest?.('a[href]');if(!a)return;const u=new URL(a.href,location.href);if(u.protocol==='blob:'||u.protocol==='data:'||u.hash&&u.pathname===location.pathname)return;if(u.origin===location.origin&&['/','/app.html','/index.html','/tests/fixtures/danfe-kit-ficticia.pdf','/painel-tv.html','/comercial.html','/admin-demo.html','/privacidade.html','/termos.html'].includes(u.pathname))return;e.preventDefault();if(typeof showToast==='function')showToast('Link externo desativado neste ambiente de teste.','warn');},true);
  try{localStorage.setItem('rwdent_tour_visto_'+user.id,'1');localStorage.removeItem('rwdent-push-on')}catch{}
- window.rwExemploNotaKit=function(){
-  if(typeof nfAbrirRevisao!=='function')return;
-  nfAbrirRevisao([{material_id:901,produto_nota:'KIT PROMOCIONAL — 3 clareamentos de consultório',quantidade_nota:3,unidade_nota:'UN',quantidade:3,material_unid:'unid',valor_unitario:null,revisar_quantidade:true,confianca:'baixa',observacao:'Composição explícita de 1 kit: 3 clareamentos de consultório. Confira a unidade cadastrada. Preço total do kit não atribuído ao componente.'},
-  {material_id:902,produto_nota:'KIT PROMOCIONAL — 3 clareamentos caseiros grátis',quantidade_nota:3,unidade_nota:'UN',quantidade:3,material_unid:'unid',valor_unitario:null,revisar_quantidade:true,confianca:'baixa',observacao:'Composição explícita de 1 kit: 3 clareamentos caseiros de bonificação. Não atribuir custo do kit a este item.'}]);
+ window.rwExemploNotaKit=async function(){
+  if(typeof nfAbrirRevisao!=='function'||!window.RW_INVOICE)return;
+  nfAbrirRevisao([{material_id:901,componente_kit:true,grupo_kit:'demo',kits_nota:1,unidades_por_kit:3,produto_nota:'KIT PROMOCIONAL — 3 clareamentos de consultório',quantidade_nota:3,unidade_nota:'UN',quantidade:3,material_unid:'unid',valor_unitario:null,revisar_quantidade:true,confianca:'baixa',observacao:'Composição explícita de 1 kit: 3 clareamentos de consultório. Confira a unidade cadastrada. Preço total do kit não atribuído ao componente.'},
+  {material_id:902,componente_kit:true,grupo_kit:'demo',kits_nota:1,unidades_por_kit:3,produto_nota:'KIT PROMOCIONAL — 3 clareamentos caseiros grátis',quantidade_nota:3,unidade_nota:'UN',quantidade:3,material_unid:'unid',valor_unitario:null,revisar_quantidade:true,confianca:'baixa',observacao:'Composição explícita de 1 kit: 3 clareamentos caseiros de bonificação. Não atribuir custo do kit a este item.'}],{assinatura:await RW_INVOICE.assinaturaArquivos([new Blob(['demo-kit-ficticio'])],ci)});
  };
- window.rwExemploNota=function(){
-  if(typeof nfAbrirRevisao!=='function')return;
-  nfAbrirRevisao([{material_id:5,produto_nota:'AGULHA CURTA CX 100 UN — exemplo de nota',quantidade_nota:3,unidade_nota:'CX',quantidade:300,material_unid:'UNID',valor_unitario:.45,revisar_quantidade:false,observacao:'3 caixas × 100 unidades'},
-  {material_id:8,produto_nota:'BABADOR PCT — embalagem não especificada',quantidade_nota:2,unidade_nota:'PCT',quantidade:null,material_unid:'unid',valor_unitario:null,revisar_quantidade:true,observacao:'Confira quantas unidades existem em cada pacote antes de adicionar.'}]);
+ window.rwExemploNota=async function(){
+  if(typeof nfAbrirRevisao!=='function'||!window.RW_INVOICE)return;
+  nfAbrirRevisao([{material_id:5,unidades_por_embalagem:100,produto_nota:'AGULHA CURTA CX 100 UN — exemplo de nota',quantidade_nota:3,unidade_nota:'CX',quantidade:300,material_unid:'UNID',valor_unitario:.45,revisar_quantidade:false,observacao:'3 caixas × 100 unidades'},
+  {material_id:8,produto_nota:'BABADOR PCT — embalagem não especificada',quantidade_nota:2,unidade_nota:'PCT',quantidade:null,material_unid:'unid',valor_unitario:null,revisar_quantidade:true,observacao:'Confira quantas unidades existem em cada pacote antes de adicionar.'}],{assinatura:await RW_INVOICE.assinaturaArquivos([new Blob(['demo-caixa-ficticia'])],ci)});
  };
 })();

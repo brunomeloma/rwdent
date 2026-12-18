@@ -83,6 +83,45 @@
     return {stock:next,changed};
   }
 
+
+  // Portal NF-e / MOC 7.0 section 2.2.6.2: 44 digits, right-to-left
+  // weights 2..9, modulo 11. This checks format, not fiscal authorization.
+  function chaveFiscal(value){
+    const key=String(value??'').trim().replace(/[. \t-]/g,'');
+    if(!/^\d{44}$/.test(key)||/^([0-9])\1{43}$/.test(key))return null;
+    let sum=0;
+    for(let i=42,w=2;i>=0;i--,w=w===9?2:w+1)sum+=Number(key[i])*w;
+    const rest=sum%11;
+    return Number(key[43])===(rest<2?0:11-rest)?key:null;
+  }
+  function chavesEmTexto(text){
+    const matches=String(text||'').matchAll(/chave\s+de\s+acesso[^\d\n]*(?:\n[ \t]*)?((?:\d[. \t-]*){44})(?![. \t-]*\d)/gi);
+    return [...new Set([...matches].map(m=>chaveFiscal(m[1])).filter(Boolean))];
+  }
+  async function sha256(data){
+    if(!globalThis.crypto?.subtle) throw Error('Este navegador não conseguiu identificar o documento com segurança.');
+    const digest=await globalThis.crypto.subtle.digest('SHA-256',data);
+    return [...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('');
+  }
+  const scoped=(tipo,clinica,value)=>new TextEncoder().encode(JSON.stringify(['rwdent-nf-v1',tipo,String(clinica),value]));
+  async function assinaturaArquivos(files,clinica){
+    if(!clinica||!Array.isArray(files)||!files.length||files.length>8)throw Error('Envie os arquivos de uma única nota (até 8 arquivos).');
+    const hashes=[];
+    let total=0;
+    for(const f of files){
+      if(!f||typeof f.arrayBuffer!=='function'||!Number.isSafeInteger(f.size)||f.size<1||f.size>16000000||(total+=f.size)>36000000)
+        throw Error('Confira os tamanhos antes de enviar: até 16 MB por arquivo e 36 MB no total.');
+      hashes.push(await sha256(await f.arrayBuffer()));
+    }
+    if(new Set(hashes).size!==hashes.length)throw Error('O mesmo arquivo foi selecionado duas vezes. Envie cada página só uma vez.');
+    return 'f:'+await sha256(scoped('arquivos',clinica,hashes.sort()));
+  }
+  async function assinaturaChave(value,clinica){
+    const key=chaveFiscal(value);
+    if(!clinica||!key)throw Error('Informe a chave de acesso de 44 dígitos exatamente como aparece no DANFE.');
+    return 'k:'+await sha256(scoped('chave',clinica,key));
+  }
+
   function pendencias({agenda, vendas, mats, estoque, hoje, status, financeiro}){
     const list=Array.isArray(agenda)?agenda:null;
     const manageable=(list||[]).filter(a=>a?.data===hoje&&!['cancelado','faltou','remarcado','compareceu'].includes(status(a)));
@@ -94,5 +133,5 @@
     }
     return rows;
   }
-  return {unit,amount,plan,restorePlan,pendencias};
+  return {unit,amount,plan,restorePlan,pendencias,chaveFiscal,chavesEmTexto,assinaturaArquivos,assinaturaChave};
 });

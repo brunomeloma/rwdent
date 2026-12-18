@@ -27,6 +27,7 @@ function ativo(cli) {
 
 module.exports = async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Cache-Control','no-store');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Método não permitido.' });
 
   const cleanStr = s => String(s || '').replace(/[^\x20-\x7E]/g, '').trim();
@@ -37,7 +38,7 @@ module.exports = async function handler(req, res) {
     return res.status(500).json({ error: 'Servidor sem chaves do Supabase configuradas.' });
   }
 
-  const authHeader  = req.headers['authorization'] || '';
+  const authHeader  = typeof req.headers?.authorization==='string'?req.headers.authorization:'';
   const accessToken = cleanStr(authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '');
   if (!accessToken) return res.status(401).json({ error: 'Faça login.' });
 
@@ -74,9 +75,9 @@ module.exports = async function handler(req, res) {
 
     // Dispositivo vinculado à única clínica operacional selecionável no app atual.
     const { data: vinc, error: vincErr } = await sbAdmin.from('clinica_membros')
-      .select('clinica_id').eq('user_id', user.id).eq('papel', 'secretaria').limit(2);
-    if (vincErr) return res.status(503).json({ error: 'Não foi possível conferir o vínculo.' });
-    if (vinc?.length > 1) return res.status(409).json({ error: 'Seleção de clínica necessária.' });
+      .select('clinica_id,papel').eq('user_id', user.id).limit(2);
+    if (vincErr || !Array.isArray(vinc)) return res.status(503).json({ error: 'Não foi possível conferir o vínculo.' });
+    if (vinc.length > 1 || (vinc.length===1 && vinc[0].papel!=='secretaria')) return res.status(409).json({ error: 'Seleção de clínica necessária.' });
     let q = sbAdmin.from('clinicas').select('id, status, expira_em');
     q = vinc?.length ? q.eq('id', vinc[0].clinica_id) : q.eq('user_id', user.id);
     const { data: cli, error: cliErr } = await q.maybeSingle();

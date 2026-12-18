@@ -6,7 +6,7 @@
     if(dialog) return;
     dialog=document.createElement('dialog');
     dialog.id='rw-painel-equipe';
-    dialog.style.cssText='border:1px solid #e7d1c6;border-radius:20px;padding:clamp(16px,4vw,28px);width:min(92vw,660px);max-height:88dvh;overflow:auto;font:inherit;color:#3b251f;background:#fffaf7;box-shadow:0 20px 80px #4a2a1f40';
+    dialog.style.cssText='border:1px solid #e7d1c6;border-radius:20px;padding:clamp(16px,4vw,28px);width:min(92vw,660px);max-height:88dvh;overflow:auto;font:inherit;color:var(--dark,#272727);background:var(--surface,#fffdf8);box-shadow:0 20px 80px #4a2a1f40';
     dialog.innerHTML=`<header style="display:flex;justify-content:space-between;gap:14px;align-items:start"><div><small style="color:#8e402b;font-weight:800">RECEPÇÃO · RWDENT</small><h2 style="margin:5px 0">Painel de chamadas</h2></div><button type="button" class="btn-secondary" id="rwtv-fechar" aria-label="Fechar">✕</button></header>
       <p style="margin:10px 0 15px">Chame pela senha. O primeiro nome é opcional e aparece na TV: use só se for adequado para a recepção.</p>
       <form id="rwtv-add" style="display:grid;gap:8px"><label for="rwtv-nome">Primeiro nome (opcional)</label><input id="rwtv-nome" autocomplete="off" maxlength="25" placeholder="Deixe em branco para usar só a senha" style="padding:11px;border:1px solid #d2ada0;border-radius:10px;font:inherit"><button type="button" class="btn-secondary" id="rwtv-usar-nome" hidden>Usar primeiro nome da agenda</button><button type="submit" class="btn-primary">Gerar senha e adicionar à fila</button></form>
@@ -44,7 +44,7 @@
     by('rwtv-fila').replaceChildren(...q.map(it=>{const el=document.createElement('li');el.textContent=rotulo(it);return el;}));
     by('rwtv-parear').disabled=!state?.dono;by('rwtv-revogar').disabled=!state?.dono||!state?.pareada;
     by('rwtv-chamar').disabled=!q.length;by('rwtv-repetir').disabled=!state?.atual;by('rwtv-limpar').disabled=!state?.atual;
-    by('rwtv-add').querySelector('button').disabled=!state;
+    by('rwtv-add').querySelector('button[type=submit]').disabled=!state;
   }
   async function operar(acao, extra={}){
     if(busy||!context||!dialog.open) return false;
@@ -57,7 +57,7 @@
       state=data;paint();
       if(acao==='listar'){
         if(by('rwtv-status').dataset.offline){delete by('rwtv-status').dataset.offline;announce('Conexão restabelecida.');}
-      }else announce(acao==='adicionar'?'Senha adicionada.':acao==='chamar'||acao==='repetir'?'Chamada enviada à TV.':acao==='limpar'?'Tela limpa.':acao==='revogar'?'TV desconectada.':'Chave criada. Digite na TV.');
+      }else announce(acao==='adicionar'?'Senha adicionada.':acao==='chamar'||acao==='repetir'?'Chamada registrada. A TV conectada atualizará em instantes.':acao==='limpar'?'Tela limpa.':acao==='revogar'?'TV desconectada.':'Chave criada. Digite na TV.');
       return true;
     }catch{
       if(epoch===version){state=null;paint();by('rwtv-status').dataset.offline='1';announce('Não foi possível sincronizar. Confira o acesso e se o painel está ativado para esta clínica.');}

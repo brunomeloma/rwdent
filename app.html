@@ -307,7 +307,7 @@
         <button class="btn-primary" onclick="rwNovoPaciente()" style="font-size:13px;font-weight:600;padding:10px 18px;display:flex;align-items:center;gap:7px;border-radius:11px;background:rgba(212,115,90,.1);color:var(--rose-dark);border:1.5px solid rgba(212,115,90,.25);box-shadow:none;transition:all .2s cubic-bezier(.4,0,.2,1);">
           <i class="ti ti-user-plus" style="font-size:16px;"></i> Novo Paciente
         </button>
-        <a class="btn-secondary" href="/painel-tv.html" target="_blank" rel="noopener noreferrer" style="font-size:13px;font-weight:600;min-height:44px;display:flex;align-items:center;gap:7px;text-decoration:none;"><span aria-hidden="true">▣</span> Painel de TV (prévia)</a>
+        <button type="button" class="btn-secondary" onclick="rwAbrirPainelTV()" style="font-size:13px;font-weight:600;min-height:44px"><span aria-hidden="true">▣</span> Painel de chamadas da TV</button>
         <button class="btn-secondary" onclick="relProdutividade()" style="font-size:13px;font-weight:600;padding:10px 18px;display:flex;align-items:center;gap:7px;margin-left:auto;border-radius:11px;transition:all .2s cubic-bezier(.4,0,.2,1);">
           <i class="ti ti-chart-dots-3" style="font-size:16px;"></i> Relatórios
         </button>
@@ -2276,10 +2276,12 @@
 
 <script src="rw-odontogram-anatomy.js?v=2"></script>
 <script src="rw-termo-consentimento.js?v=1"></script>
+<script src="rw-documentos.js?v=1"></script>
 <script src="rw-prontuario.js?v=1"></script>
 <script src="rw-fin-insights.js?v=1"></script>
-<script src="rw-invoice-review.js?v=2"></script>
-<script src="app.js?v=110"></script>
+<script src="rw-invoice-review.js?v=3"></script>
+<script src="painel-tv-controle.js?v=2"></script>
+<script src="app.js?v=111"></script>
 <script src="rw-calendar.js?v=4"></script>
 <script src="rw-shell.js?v=3" defer></script>
 
@@ -2301,22 +2303,23 @@
 <!-- ══ MODAL RECEITUÁRIO ══ -->
 <div class="modal-overlay" id="modal-receituario" onclick="if(event.target===this)closeModal('modal-receituario')">
   <div class="modal-box" style="max-width:520px;">
-    <h2 class="modal-title"><i class="ti ti-file-text"></i> Receituário</h2>
-    <div class="form-group"><label>Paciente (opcional)</label>
-      <input type="text" id="rx-paciente" placeholder="Deixe em branco pra imprimir e escrever o nome à mão"/>
+    <h2 class="modal-title"><i class="ti ti-file-text"></i> Documentos odontológicos</h2>
+    <div class="form-group"><label for="rx-kind">Documento</label>
+      <select id="rx-kind"><option value="receituario">Receituário</option><option value="atestado">Atestado</option></select>
     </div>
-    <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--rose-text);margin:-6px 0 14px;cursor:pointer;">
-      <input type="checkbox" id="rx-sem-data" style="accent-color:var(--rose);"/> Não incluir a data (deixar em branco pra preencher depois)
-    </label>
-    <div class="form-group"><label>Profissional (assina o receituário)</label>
-      <select id="rx-prof"></select>
+    <div class="form-group"><label for="rx-mode">Formato</label>
+      <select id="rx-mode" onchange="rwDocumentoModo()"><option value="rascunho">Rascunho para revisar e assinar</option><option value="modelo">Modelo em branco</option></select>
+      <p id="rx-hint" style="font-size:12px;color:var(--rose-text);padding-top:6px;"></p>
     </div>
-    <div class="form-group"><label>Receita / orientações</label>
-      <textarea id="rx-texto" rows="8" placeholder="Ex:
-Amoxicilina 500mg — 1 cápsula de 8/8h por 7 dias
-Nimesulida 100mg — 1 comprimido de 12/12h por 3 dias se dor
-
-Pode deixar em branco e imprimir só com o cabeçalho, pra escrever à mão depois."></textarea>
+    <div class="form-group"><label for="rx-paciente">Paciente vinculado a este prontuário</label>
+      <input type="text" id="rx-paciente" readonly/>
+    </div>
+    <div class="form-group"><label for="rx-data">Data a constar no documento</label>
+      <input type="date" id="rx-data"/>
+    </div>
+    <div class="form-group"><label for="rx-prof">Profissional responsável</label><select id="rx-prof"></select></div>
+    <div class="form-group"><label for="rx-texto">Texto preenchido pelo profissional responsável</label>
+      <textarea id="rx-texto" rows="6" maxlength="10000" placeholder="O RWDent não preenche conteúdo clínico automaticamente."></textarea>
     </div>
     <div class="modal-footer">
       <button class="btn-secondary" onclick="closeModal('modal-receituario')">Cancelar</button>

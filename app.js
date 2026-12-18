@@ -1841,17 +1841,27 @@ function rwAgendaDuration(row){
 function rwAgendaActive(row){
   return !['cancelado','remarcado'].includes(String(agGetStatus(row)||'').toLowerCase());
 }
-function rwAgendaOverlap(row,horario,duration,ignoreId){
+function rwAgendaEpoch(data){return Date.parse(data+'T00:00:00.000Z');}
+function rwAgendaOverlap(row,data,horario,duration,ignoreId){
   if((ignoreId!=null&&String(row.id)===String(ignoreId))||!rwAgendaActive(row))return false;
   const start=rwAgendaMinute(horario),other=rwAgendaMinute(row.horario);
-  return start!=null&&other!=null&&start<other+rwAgendaDuration(row)&&other<start+duration;
+  const delta=(rwAgendaEpoch(row.data)-rwAgendaEpoch(data))/60000;
+  return start!=null&&other!=null&&Number.isFinite(delta)&&start<delta+other+rwAgendaDuration(row)&&delta+other<start+duration;
+}
+function rwAgendaSaveError(error){
+  const msg=error?.code==='23P01'?'Outro agendamento já ocupa este intervalo. Escolha outro horário.':
+    'Não foi possível salvar o agendamento.';
+  showToast(msg,'error');
 }
 async function rwAgendaCheck(cid,profId,data,horario,duration=30,ignoreId=null){
-  const busy=rows=>rows.some(a=>rwAgendaClinic(a,cid)&&String(a.prof_id)===String(profId)&&a.data===data&&rwAgendaOverlap(a,horario,duration,ignoreId));
   if(profId==null)return true;
-  // O estado recente do banco prevalece: outro dispositivo pode ter cancelado
-  // uma consulta que ainda aparece como ativa nesta aba.
-  const result=await _sb.from('agendamentos').select('*').eq('clinica_id',cid).eq('prof_id',profId).eq('data',data);
+  const base=rwAgendaEpoch(data);
+  if(!Number.isFinite(base)||rwAgendaMinute(horario)==null)return false;
+  const prev=new Date(base-86400000).toISOString().slice(0,10), next=new Date(base+86400000).toISOString().slice(0,10);
+  const busy=rows=>rows.some(a=>rwAgendaClinic(a,cid)&&String(a.prof_id)===String(profId)&&rwAgendaOverlap(a,data,horario,duration,ignoreId));
+  // Pré-checagem de conveniência, inclui virada de data. O trigger no
+  // PostgreSQL é a decisão final: outra sessão pode salvar após esta leitura.
+  const result=await _sb.from('agendamentos').select('*').eq('clinica_id',cid).eq('prof_id',profId).gte('data',prev).lte('data',next);
   if(String(cid)!==String(clinicaId)) return false;
   if(result.error||!Array.isArray(result.data)){
     showToast('Não foi possível verificar a disponibilidade. Nada foi salvo. Tente novamente.','error');return false;
@@ -1887,10 +1897,10 @@ async function agendarConsulta(){
     paciente_id: paciente?paciente.id:null, nome,
     telefone: telefone||(paciente&&paciente.telefone)||'',
     prof_id: profId, prof_nome: prof.nome, prof_cor: prof.cor,
-    data, horario, procedimento, obs,
+    data, horario, procedimento, obs:agBuildObs(obs,''),
     clinica_id: cid
   }]).select().single();
-  if(error||!rwAgendaClinic(saved,cid)){showToast('Não foi possível salvar o agendamento.','error');return;}
+  if(error||!rwAgendaClinic(saved,cid)){rwAgendaSaveError(error);return;}
   if(String(cid)!==String(clinicaId))return;
   novo=saved;
   }catch(e){showToast('Não foi possível salvar o agendamento.','error');return;}
@@ -3054,30 +3064,31 @@ async function anamneseSalvar(pacId){
   showToast('Anamnese salva!');
 }
 
+let _rwAnamneseLinkBusy=false;
 async function anamneseEnviarWhatsApp(pacId){
-  const p = pacientes.find(pt => pt.id === pacId);
-  if(!p) return;
-  let link;
-  const { data: tokenRow, error } = await _sb.from('anamnese_links')
-    .insert([{ paciente_id: pacId, clinica_id: clinicaId }])
-    .select('token').single();
-  if(!error && tokenRow){
-    link = `${window.location.origin}/anamnese.html?token=${tokenRow.token}`;
-    p._anamneseLink = { token: tokenRow.token, paciente_id: pacId, expires_at: new Date(Date.now()+7*24*3600000).toISOString(), used_at: null, created_at: new Date().toISOString() };
-  } else {
-    showToast('Erro ao gerar link seguro. Verifique se a tabela anamnese_links existe no Supabase.','error');
-    return;
-  }
-  logAtividade('Anamnese enviada', p.nome||pacId);
-  const msg = `Ola${p.nome ? ', ' + p.nome.split(' ')[0] : ''}! Para agilizar seu atendimento, preencha sua ficha de saude antes da consulta: ${link}`;
-  navigator.clipboard.writeText(link).then(() => {
-    showToast('Link copiado!');
-  }).catch(() => {});
-  const tel = (p.telefone || '').replace(/\D/g, '');
-  const waUrl = tel
-    ? `https://wa.me/${tel.startsWith('55') ? tel : '55' + tel}?text=${encodeURIComponent(msg)}`
-    : `https://wa.me/?text=${encodeURIComponent(msg)}`;
-  window.open(waUrl, '_blank');
+ const p=pacientes.find(pt=>String(pt.id)===String(pacId)&&String(pt.clinica_id)===String(clinicaId));
+ const cid=clinicaId,uid=currentUser?.id;
+ if(_rwAnamneseLinkBusy||!p||!cid||!uid||String(selectedPatientId)!==String(pacId))return;
+ if(Object.keys(p.anamnese?.assinaturas||{}).length){showToast('A ficha assinada foi preservada. Registre informações novas na evolução.','warn');return;}
+ _rwAnamneseLinkBusy=true;
+ try{
+   const {data:tokenRow,error}=await _sb.from('anamnese_links')
+     .insert([{paciente_id:pacId,clinica_id:cid}]).select('token,expires_at,created_at').single();
+   if(error||!tokenRow||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(tokenRow.token))throw Error('Não consegui confirmar o link seguro.');
+   if(clinicaId!==cid||currentUser?.id!==uid||String(selectedPatientId)!==String(pacId))return;
+   const link=window.location.origin+'/anamnese.html#token='+encodeURIComponent(tokenRow.token);
+   p._anamneseLink={token:tokenRow.token,paciente_id:pacId,expires_at:tokenRow.expires_at,used_at:null,created_at:tokenRow.created_at};
+   logAtividade('Link de anamnese criado',p.nome||pacId);
+   try{await navigator.clipboard.writeText(link);showToast('Link de uso único copiado!');}catch{showToast('Link gerado; copie na ficha se o navegador não permitir copiar automaticamente.','warn');}
+   if(clinicaId!==cid||currentUser?.id!==uid||String(selectedPatientId)!==String(pacId))return;
+   const tel=rwAgendaPhone(p.telefone);
+   if(tel){
+     const msg='Olá! Para agilizar seu atendimento, preencha sua ficha antes da consulta: '+link;
+     window.open('https://wa.me/'+tel+'?text='+encodeURIComponent(msg),'_blank','noopener,noreferrer');
+   }
+   renderPatientDetail('anamnese');
+ }catch(e){showToast(e.message||'Não consegui gerar o link.','error');}
+ finally{_rwAnamneseLinkBusy=false;}
 }
 
 function editPatient(id){
@@ -3447,7 +3458,7 @@ function agParseObs(obsRaw){
   return { texto, status };
 }
 function agBuildObs(texto, status){
-  const t = (texto||'').trim();
+  const t=String(texto||'').replace(/<!--AGSTATUS:[\s\S]*?:AGSTATUS-->/g,'').trim();
   if(!status) return t;
   return t + (t?'\n':'') + AG_STATUS_INICIO + status + AG_STATUS_FIM;
 }
@@ -6598,169 +6609,218 @@ function manutConfirmar(){
   showToast('Manutenção registrada — Total: R$ '+total.toFixed(2).replace('.',','));
 }
 
-async function loadFinanceiro(){
-  if(!clinicaId) return;
-
-  const safe = (str, def) => { if(str===null||str===undefined) return def; try{ const v=typeof str==='string'?JSON.parse(str):str; return (v!==null&&v!==undefined)?v:def; }catch(e){ return def; } };
-
-  // Sem .single() (ver comentário em _saveFinanceiroImpl): se houver mais de
-  // uma linha por engano, pega a mais recente em vez de dar erro e cair no
-  // "não tem nada salvo" — que resetava a config pros padrões de fábrica.
-  _financeiroCarregado = false;
-  const { data: _rowsLoad, error: _loadFinError } = await _sb.from('financeiro_config')
-    .select('*').eq('clinica_id', clinicaId).order('updated_at',{ascending:false}).limit(1);
-  if(_loadFinError || !Array.isArray(_rowsLoad)){
-    showToast('Não foi possível carregar os dados financeiros. Nenhum padrão foi aplicado.','error');
-    return;
-  }
-  const data = _rowsLoad[0];
-
-  let precisaSalvar = false;
-
-  if(data){
-    // Um registro existente é fonte de verdade, inclusive listas vazias.
-    const campos = ['procs','mats','estoque','proc_insumos','vendas','despesas','combos','cfg','taxas_cfg','desc_cfg'];
-    const camposLista = new Set(['procs','mats','vendas','despesas','combos']);
-    try{
-      campos.forEach(k=>{
-        if(data[k]==null) return;
-        const valor = typeof data[k]==='string' ? JSON.parse(data[k]) : data[k];
-        if(camposLista.has(k) ? !Array.isArray(valor) : !valor || typeof valor!=='object' || Array.isArray(valor)) throw new Error(k);
-        if(camposLista.has(k) && valor.some(item=>!item || typeof item!=='object' || Array.isArray(item))) throw new Error(k);
-        if(k==='proc_insumos' && Object.values(valor).some(receita=>!Array.isArray(receita))) throw new Error(k);
-      });
-    }
-    catch(e){ showToast('Dados financeiros inválidos. O salvamento foi bloqueado para preservar o registro.','error'); return; }
-    const _procs = safe(data.procs, []);
-    const _mats  = safe(data.mats,  []);
-    procs       = _procs.length ? _procs : [];
-    mats        = _mats.length  ? _mats  : [];
-    estoque     = safe(data.estoque,     {});
-    procInsumos = safe(data.proc_insumos,{});
-    vendas      = safe(data.vendas,      []);
-    despesas    = safe(data.despesas,    []);
-    combos      = safe(data.combos,      []);
-    cfg         = safe(data.cfg,         cfg);
-    pagPac      = Array.isArray(cfg._pagPac) ? cfg._pagPac : [];
-    taxasCfg    = safe(data.taxas_cfg,   taxasCfg);
-    descCfg     = safe(data.desc_cfg,    descCfg);
-  }
-
-  // Só preenche com padrão se realmente não tem nada salvo
-  // Alinhador Transparente (proc 207/214, material 170/171) é exclusivo da
-  // clínica Rhaiza — clínica nova não recebe esses itens no pacote padrão.
-  if(!data && !procs.length){
-    procs = DEFAULT_PROCS_FIN.filter(p=>_isRhaizaClinic || ![207,214].includes(p.id)).map((p,i)=>({...p,id:p.id||i+1}));
-    precisaSalvar = true;
-  }
-  if(!data && !mats.length){
-    mats = DEFAULT_MATS_FIN.filter(m=>_isRhaizaClinic || ![170,171].includes(m.id)).map((m,i)=>({...m,id:m.id||i+1}));
-    precisaSalvar = true;
-  }
-  if(!data && !combos.length){
-    combos = DEFAULT_COMBOS_FIN.map(c=>({...c}));
-    precisaSalvar = true;
-  }
-  // Insumos: só adiciona padrão para procedimentos que não têm nada salvo
-  if(!data) Object.entries(DEFAULT_PROC_INSUMOS_DATA).forEach(([k,v])=>{
-    if(!procInsumos[k] || !procInsumos[k].length){
-      procInsumos[k] = JSON.parse(JSON.stringify(v));
-      precisaSalvar = true;
-    }
-  });
-
-  // Reconstrói nextIds
-  nextProcId  = procs.length  ? Math.max(...procs.map(p=>p.id||0))   + 1 : 103;
-  nextMatId   = mats.length   ? Math.max(...mats.map(m=>m.id||0))    + 1 : 91;
-  nextVendaId = vendas.length ? Math.max(...vendas.map(v=>v.id||0))  + 1 : 1;
-  nextComboId = combos.length ? Math.max(...combos.map(c=>c.id||200))+ 1 : 207;
-  nextDespesaId = despesas.length ? Math.max(...despesas.map(d=>d.id||0)) + 1 : 1;
-
-  if(!data) recalcularInsumos(true);
-
-  _financeiroCarregado = true;
-
-  // Salva padrões sem sobrescrever estoque
-  if(precisaSalvar){
-    // Salva padrões mantendo o estoque atual intacto
-    const _estoqueBackup = JSON.parse(JSON.stringify(estoque));
-    const _eSvPad=await saveFinanceiro();
-    if(_eSvPad) showToast('Erro ao salvar padrões: '+_eSvPad.message,'error');
-    // Após salvar, restaura o estoque do banco (pode ter sido importado antes)
-    const { data: _freshRows } = await _sb.from('financeiro_config').select('estoque').eq('clinica_id',clinicaId).order('updated_at',{ascending:false}).limit(1);
-    const _fresh = _freshRows && _freshRows[0];
-    if(_fresh && _fresh.estoque){
-      try {
-        const _est = JSON.parse(_fresh.estoque);
-        // Usa o estoque do banco se tiver mais itens que o atual
-        if(typeof _est === 'object' && !Array.isArray(_est) && Object.keys(_est).length > Object.keys(estoque).length){
-          estoque = _est;
-        }
-      } catch(e){ /* mantém estoque atual se JSON inválido */ }
-    }
-    // Garante que o backup local não seja perdido se o banco estiver vazio
-    if(Object.keys(estoque).length === 0 && Object.keys(_estoqueBackup).length > 0){
-      estoque = _estoqueBackup;
-      const _eReB=await saveFinanceiro(); // re-salva o backup que estava na memória
-      if(_eReB) showToast('Erro ao salvar backup de estoque: '+_eReB.message,'error');
-    }
-  }
-
-  if(!data) await injetarNovosMatsOrto();
-}
-
+// Todos os escritores locais, inclusive entradas/restore de estoque, usam o
+// mesmo lock. A revisão é da linha de que nasceu a cópia inteira local.
 let _saveLock = null;
-async function saveFinanceiro(){
-  if(!clinicaId) return {message:'clinicaId não definido'};
-  if(!_financeiroCarregado){
-    console.warn('saveFinanceiro bloqueado: dados ainda não carregados do banco');
-    return {message:'Dados financeiros ainda não carregados. Aguarde e tente novamente.'};
-  }
-  if(_saveLock) await _saveLock;
-  let _unlock;
-  _saveLock = new Promise(r=>{ _unlock=r; });
-  try { return await _saveFinanceiroImpl(); }
-  finally { _unlock(); _saveLock=null; }
+let _rwFinRevision = null;
+let _rwFinLoading = null;
+function _rwFinScopeIs(cid, uid){
+  return !!cid && !!uid && String(clinicaId)===String(cid) && currentUser?.id===uid;
 }
-async function _saveFinanceiroImpl(){
-  cfg._pagPac = pagPac;
-  const payload = {
-    clinica_id   : clinicaId,
-    procs        : JSON.stringify(procs),
-    mats         : JSON.stringify(mats),
-    estoque      : JSON.stringify(estoque),
-    proc_insumos : JSON.stringify(procInsumos),
-    vendas       : JSON.stringify(vendas),
-    despesas     : JSON.stringify(despesas),
-    cfg          : JSON.stringify(cfg),
-    taxas_cfg    : JSON.stringify(taxasCfg),
-    updated_at   : new Date().toISOString(),
-    combos       : JSON.stringify(combos),
-    desc_cfg     : JSON.stringify(descCfg)
+function _rwFinInvalidate(cid, uid){
+  if(!_rwFinScopeIs(cid,uid)) return;
+  _rwFinRevision=null;
+  _financeiroCarregado=false;
+}
+function _rwFinLocalData(){
+  return {
+    procs:JSON.stringify(procs), mats:JSON.stringify(mats),
+    estoque:JSON.stringify(estoque), proc_insumos:JSON.stringify(procInsumos),
+    vendas:JSON.stringify(vendas), despesas:JSON.stringify(despesas),
+    cfg:JSON.stringify({...cfg,_pagPac:pagPac}), taxas_cfg:JSON.stringify(taxasCfg),
+    combos:JSON.stringify(combos), desc_cfg:JSON.stringify(descCfg)
   };
-  // Upsert. NÃO usa .single() aqui: .single() dá erro se vier 0 OU 2+ linhas
-  // — e se por qualquer motivo já existir mais de uma linha de
-  // financeiro_config pra essa clínica (ex: duas abas salvando ao mesmo
-  // tempo no passado), esse erro fazia o código achar que "não existe nada"
-  // e criar uma linha nova a cada save, numa bola de neve que deixava tudo
-  // cada vez mais inconsistente — e o load (abaixo) também sofria disso,
-  // fazendo a config voltar pro padrão de vez em quando sem explicação.
-  // Com .limit(1) + array, sempre acha a linha mais recente e atualiza ELA,
-  // em vez de duplicar.
-  const { data: rows, error: erroLeitura } = await _sb.from('financeiro_config')
-    .select('id').eq('clinica_id',clinicaId).order('updated_at',{ascending:false}).limit(1);
-  if(erroLeitura || !Array.isArray(rows)) return erroLeitura || {message:'Não foi possível confirmar o registro financeiro. Nenhuma gravação foi feita.'};
-  const existing = rows[0];
-  let saveError;
-  if(existing){
-    const { error } = await _sb.from('financeiro_config').update(payload).eq('id', existing.id);
-    saveError = error;
-  } else {
-    const { error } = await _sb.from('financeiro_config').insert([payload]);
-    saveError = error;
+}
+function _rwFinReadRevision(row){
+  return row && row.id!=null && (row.updated_at===null || typeof row.updated_at==='string' && Number.isFinite(Date.parse(row.updated_at)));
+}
+function _rwFinNewRevision(old){
+  return new Date(Math.max(Date.now(), old ? Date.parse(old)+1 : 0)).toISOString();
+}
+function _rwFinCanStockRevision(cid,uid,id,revision){
+  const b=_rwFinRevision;
+  if(!_rwFinScopeIs(cid,uid)||!_financeiroCarregado||!b||b.uid!==uid||String(b.cid)!==String(cid)||
+     String(b.id)!==String(id)||b.revision!==revision) return false;
+  try{const live=_rwFinLocalData();return Object.keys(live).every(k=>live[k]===b.snapshot[k]);}
+  catch(e){return false;}
+}
+function _rwFinAcceptStockRevision(cid,uid,id,oldRevision,newRevision,stock){
+  const b=_rwFinRevision;
+  if(!_rwFinScopeIs(cid,uid)) return false;
+  // Somente o estoque foi relido pelo escritor parcial. Não avance a versão
+  // de preços, catálogo ou vendas da cópia inteira se eles ficaram para trás.
+  if(!_rwFinCanStockRevision(cid,uid,id,oldRevision)||!Number.isFinite(Date.parse(newRevision))||
+     Date.parse(newRevision)<=Date.parse(oldRevision)||!stock||typeof stock!=='object'||Array.isArray(stock)){
+    _rwFinInvalidate(cid,uid);return false;
   }
-  if(saveError){ console.error('saveFinanceiro ERRO:', saveError.message); showToast('Erro ao salvar: '+saveError.message,'error'); }
-  return saveError || null;
+  _rwFinRevision={...b,revision:newRevision,snapshot:{...b.snapshot,estoque:JSON.stringify(stock)}};
+  return true;
+}
+async function loadFinanceiro(){
+  const cid=clinicaId, uid=currentUser?.id;
+  if(!_rwFinScopeIs(cid,uid)) return;
+  if(_rwFinLoading&&_rwFinLoading.cid===cid&&_rwFinLoading.uid===uid) return _rwFinLoading.promise;
+  let task;
+  const promise=_rwFinLoadScoped(cid,uid).finally(()=>{if(_rwFinLoading===task)_rwFinLoading=null;});
+  task={cid,uid,promise}; _rwFinLoading=task;
+  return promise;
+}
+async function _rwFinLoadScoped(cid,uid){
+  while(_saveLock) await _saveLock;
+  if(!_rwFinScopeIs(cid,uid)) return;
+  let unlock;
+  _saveLock=new Promise(r=>{unlock=r;});
+  let seeded=false;
+  try{
+    _rwFinInvalidate(cid,uid);
+    const {data:rows,error}=await _sb.from('financeiro_config')
+      .select('*').eq('clinica_id',cid).limit(2);
+    if(!_rwFinScopeIs(cid,uid)) return;
+    if(error||!Array.isArray(rows)||rows.length>1){
+      showToast('Não consegui confirmar um registro financeiro único. Nenhum dado foi alterado.','error');
+      return;
+    }
+    const row=rows[0];
+    if(row&&!_rwFinReadRevision(row)){
+      showToast('O registro financeiro está sem versão válida. Os salvamentos foram bloqueados para preservar os dados.','error');
+      return;
+    }
+    const defaults={
+      cfg:{salario:3000, horas:132, trib:0, desperd:5, margem:100, colabPct:50, pct_manut:15, migr_manut_v2:false},
+      taxas_cfg:{debito:1.5, credito:[2.49,5.1,6.12,7.15,8.19,9.24,10.3,11.36,12.44,13.52,14.61,15.71]},
+      desc_cfg:{val:0,tipo:'pct',maxPar:6}
+    };
+    if(row){
+      const maps=['estoque','proc_insumos','cfg','taxas_cfg','desc_cfg'], lists=['procs','mats','vendas','despesas','combos'];
+      const parsed={};
+      try{
+        for(const k of [...lists,...maps]){
+          const raw=row[k];
+          const val=raw==null ? (defaults[k]??(lists.includes(k)?[]:{})) : typeof raw==='string'?JSON.parse(raw):raw;
+          if(lists.includes(k)?!Array.isArray(val)||val.some(x=>!x||typeof x!=='object'||Array.isArray(x)):!val||typeof val!=='object'||Array.isArray(val)) throw Error();
+          if(k==='proc_insumos'&&Object.values(val).some(r=>!Array.isArray(r))) throw Error();
+          parsed[k]=val;
+        }
+      }catch(e){showToast('Dados financeiros inválidos; a gravação está bloqueada para preservar o registro.','error');return;}
+      procs=parsed.procs; mats=parsed.mats; estoque=parsed.estoque; procInsumos=parsed.proc_insumos;
+      vendas=parsed.vendas; despesas=parsed.despesas; combos=parsed.combos;
+      cfg=parsed.cfg; taxasCfg=parsed.taxas_cfg; descCfg=parsed.desc_cfg;
+      pagPac=Array.isArray(cfg._pagPac)?cfg._pagPac:[];
+    }else{
+      // Ausência confirmada. Nunca reutilizar memória de outra clínica ou uma
+      // cópia antiga, nem reinstalar padrões sobre um registro existente.
+      procs=JSON.parse(JSON.stringify(DEFAULT_PROCS_FIN.filter(p=>_isRhaizaClinic||![207,214].includes(p.id)).map((p,i)=>({...p,id:p.id||i+1}))));
+      mats=JSON.parse(JSON.stringify(DEFAULT_MATS_FIN.filter(m=>_isRhaizaClinic||![170,171].includes(m.id)).map((m,i)=>({...m,id:m.id||i+1}))));
+      combos=JSON.parse(JSON.stringify(DEFAULT_COMBOS_FIN));
+      procInsumos=JSON.parse(JSON.stringify(DEFAULT_PROC_INSUMOS_DATA));
+      vendas=[]; despesas=[]; pagPac=[]; estoque={};
+      cfg=defaults.cfg; taxasCfg=defaults.taxas_cfg; descCfg=defaults.desc_cfg;
+      recalcularInsumos(true);
+    }
+    nextProcId=procs.length?Math.max(...procs.map(p=>p.id||0))+1:103;
+    nextMatId=mats.length?Math.max(...mats.map(m=>m.id||0))+1:91;
+    nextVendaId=vendas.length?Math.max(...vendas.map(v=>v.id||0))+1:1;
+    nextComboId=combos.length?Math.max(...combos.map(c=>c.id||200))+1:207;
+    nextDespesaId=despesas.length?Math.max(...despesas.map(d=>d.id||0))+1:1;
+    const base={cid,uid,id:row?.id??null,revision:row?.updated_at??null,snapshot:_rwFinLocalData()};
+    _rwFinRevision=base;
+    // Não exponha acesso de escrita aos padrões não confirmados. Inserção
+    // com conflito ignorado depende de UNIQUE(clinica_id) no banco.
+    if(!row){
+      const err=await _saveFinanceiroImpl(base,base.snapshot);
+      if(err){showToast(err.message,'warn');return;}
+      seeded=true;
+    }
+    if(_rwFinScopeIs(cid,uid)) _financeiroCarregado=true;
+  }catch(e){_rwFinInvalidate(cid,uid);showToast('Não consegui carregar o financeiro. Recarregue para conferir os dados antes de editar.','warn');}
+  finally{_saveLock=null;unlock();}
+  if(seeded&&_rwFinScopeIs(cid,uid)&&_financeiroCarregado) await injetarNovosMatsOrto();
+}
+async function saveFinanceiro(){
+  const base=_rwFinRevision;
+  const stale={message:'O financeiro mudou ou não está confirmado. Reabra o financeiro e confira o registro antes de repetir.'};
+  if(!base || !_financeiroCarregado || !_rwFinScopeIs(base.cid,base.uid)) return stale;
+  let proposed;
+  try{proposed=_rwFinLocalData();}catch(e){_rwFinInvalidate(base.cid,base.uid);return stale;}
+  while(_saveLock) await _saveLock;
+  if(_rwFinRevision!==base||!_financeiroCarregado||!_rwFinScopeIs(base.cid,base.uid)){
+    _rwFinInvalidate(base.cid,base.uid);
+    return stale;
+  }
+  let unlock;
+  _saveLock=new Promise(r=>{unlock=r;});
+  try{return await _saveFinanceiroImpl(base,proposed);}
+  finally{_saveLock=null;unlock();}
+}
+async function _saveFinanceiroImpl(base,proposed){
+  const {cid,uid,id,revision,snapshot}=base;
+  const edited=Object.fromEntries(Object.entries(proposed).filter(([k,v])=>id==null||v!==snapshot[k]));
+  if(!Object.keys(edited).length) return null;
+  const revisionAttempt=_rwFinNewRevision(revision);
+  try{
+    if(_rwFinRevision!==base||!_rwFinScopeIs(cid,uid)) throw Error();
+    const updateRow={...edited,updated_at:revisionAttempt};
+    let result;
+    if(id==null){
+      result=await _sb.from('financeiro_config').upsert([{...updateRow,clinica_id:cid}],{onConflict:'clinica_id',ignoreDuplicates:true}).select('id,updated_at');
+    }else{
+      let query=_sb.from('financeiro_config').update(updateRow).eq('clinica_id',cid).eq('id',id);
+      query=revision===null ? query.is('updated_at',null) : query.eq('updated_at',revision);
+      result=await query.select('id,updated_at');
+    }
+    const rows=result?.data;
+    if(result?.error||!Array.isArray(rows)||rows.length!==1||
+       !_rwFinReadRevision(rows[0])||(id!=null&&String(rows[0].id)!==String(id))||
+       Date.parse(rows[0].updated_at)!==Date.parse(revisionAttempt)||
+       _rwFinRevision!==base||!_rwFinScopeIs(cid,uid)) throw Error();
+    _rwFinRevision={cid,uid,id:rows[0].id,revision:rows[0].updated_at,snapshot:{...snapshot,...edited}};
+    return null;
+  }catch(e){
+    _rwFinInvalidate(cid,uid);
+    // Pode ser conflito, ou resposta perdida depois do commit. Não reaplique
+    // automaticamente nem marque sucesso até o usuário consultar a linha nova.
+    const err={message:'Gravação financeira não confirmada. Reabra o financeiro e confira a versão atual antes de repetir. Nenhuma alteração antiga será reenviada.'};
+    if(_rwFinScopeIs(cid,uid)) showToast(err.message,'warn');
+    return err;
+  }
+}
+
+async function _rwFinFinalizePartial({pacId,vendaId,idFinal,planos,atendimento}){
+  const base=_rwFinRevision;
+  const fail={error:'Finalização não confirmada. Reabra o financeiro e confira o plano, o orçamento e o atendimento antes de repetir.'};
+  if(!base||base.id==null||!_financeiroCarregado||!_rwFinScopeIs(base.cid,base.uid)) return fail;
+  const {cid,uid,id,revision,snapshot}=base;
+  let proposed;
+  try{proposed=_rwFinLocalData();}catch(e){_rwFinInvalidate(cid,uid);return fail;}
+  while(_saveLock) await _saveLock;
+  if(_rwFinRevision!==base||!_financeiroCarregado||!_rwFinScopeIs(cid,uid)){
+    _rwFinInvalidate(cid,uid);return fail;
+  }
+  if(Object.keys(proposed).some(k=>k!=='vendas'&&k!=='estoque'&&proposed[k]!==snapshot[k])){
+    _rwFinInvalidate(cid,uid);
+    return {error:'Há outras alterações não confirmadas. Reabra o financeiro e revise a venda antes de tentar.'};
+  }
+  let unlock;_saveLock=new Promise(r=>{unlock=r;});
+  try{
+    const {data,error}=await _sb.rpc('rwdent_fin_finalizar_itens',{
+      p_clinica:cid, p_fin_id:id, p_revisao:revision, p_paciente:String(pacId),
+      p_aberta_id:String(vendaId), p_fechada_id:String(idFinal),
+      p_planos:[...new Set(planos.map(String))],
+      p_vendas:proposed.vendas,p_estoque:proposed.estoque,p_atendimento:atendimento
+    });
+    if(error?.code==='PGRST202'||error?.code==='42883'){
+      _rwFinInvalidate(cid,uid);
+      return {error:'Finalização pela ficha indisponível sem a atualização do banco. Nenhum item foi fechado. Revise em Vendas a opção de fechar a venda inteira.'};
+    }
+    const row=Array.isArray(data)&&data.length===1?data[0]:null;
+    if(error||!_rwFinReadRevision(row)||row.updated_at==null||String(row.id)!==String(id)||
+       (revision!=null&&Date.parse(row.updated_at)<Date.parse(revision))||
+       !row.atendimento?.id||String(row.atendimento.clinica_id)!==String(cid)||String(row.atendimento.paciente_id)!==String(pacId)||
+       !_rwFinScopeIs(cid,uid)||_rwFinRevision!==base) throw Error();
+    _rwFinRevision={...base,revision:row.updated_at,snapshot:{...snapshot,vendas:proposed.vendas,estoque:proposed.estoque}};
+    return {atendimento:row.atendimento};
+  }catch(e){_rwFinInvalidate(cid,uid);return fail;}
+  finally{_saveLock=null;unlock();}
 }
 
 // ── Helpers de cálculo ──
@@ -6871,8 +6931,7 @@ function _labelPeriodo(mesId, anoId){
 }
 
 function renderFinanceiroDash(){
-  // Auto-carrega se vazio (não precisa mais de botão)
-  if(procs.length === 0){ carregarPadroes(false); return; }
+  // Um catálogo vazio já salvo é uma escolha registrada, não autorização de repor padrões.
 
   _periodoPopularSelects('fin-mes','fin-ano','fin');
   const _periodo = _labelPeriodo('fin-mes','fin-ano');
@@ -7710,6 +7769,7 @@ async function _pdfLer(file, maxPaginas){
     const texto = _pdfLinhasTexto(await page.getTextContent());
     paginas.push({ p, page, texto, temProduto: /C[ÓO]D\.?\s*PROD|DADOS DOS PRODUTOS/i.test(texto) });
   }
+  const chaves=[...new Set(paginas.flatMap(x=>window.RW_INVOICE.chavesEmTexto(x.texto)))];
   const comProduto = paginas.filter(x=>x.temProduto);
   if(comProduto.length){
     const texto = comProduto.map(x=>{
@@ -7717,7 +7777,7 @@ async function _pdfLer(file, maxPaginas){
       const tabela=x.texto.slice(Math.max(0,inicio)).split(/\n\s*(?:DADOS ADICIONAIS|INFORMA[CÇ][ÕO]ES COMPLEMENTARES|RESERVADO AO FISCO)/i)[0];
       return `--- Página ${x.p} ---\n${tabela}`;
     }).join('\n\n');
-    return { imagens: [], texto };
+    return { imagens: [], texto, chaves };
   }
   const imagens = [];
   for(const { p, page } of paginas.slice(0, 8)){
@@ -7728,33 +7788,37 @@ async function _pdfLer(file, maxPaginas){
     const blob = await new Promise(res=>canvas.toBlob(res,'image/jpeg',0.9));
     if(blob) imagens.push(new File([blob], file.name.replace(/\.pdf$/i,'')+`_p${p}.jpg`, {type:'image/jpeg'}));
   }
-  return { imagens, texto: '' };
+  return { imagens, texto: '', chaves };
 }
 
 async function nfLerArquivos(fileList){
   const scope=clinicaId, user=currentUser?.id;
-  if(!scope||!user||!_financeiroCarregado) return;
-  const brutos = [...(fileList||[])];
+  if(!scope||!user||!_financeiroCarregado||!window.RW_INVOICE) return;
+  const brutos = [...(fileList||[])].filter(f=>f.type==='application/pdf'||f.type.startsWith('image/'));
   const inputEl = document.getElementById('nf-input');
   if(inputEl) inputEl.value = '';
   if(!brutos.length) return;
   if(!confirm('A leitura usa o serviço de IA para processar o PDF ou as imagens da nota. Envie só o documento necessário, sem prontuários ou dados de pacientes. Deseja continuar?')) return;
 
   showLoading(true);
-  let arquivos;
+  let arquivos, assinatura;
+  const chaves=new Set();
   let textoPdf = '';
   try{
+    assinatura=await window.RW_INVOICE.assinaturaArquivos(brutos,scope);
     // PDF com texto vira só texto; PDF escaneado vira imagem (ver _pdfLer).
     // Lê até 12 páginas por PDF (nota real de fornecedor chegou a 8).
     const partes = await Promise.all(brutos.map(async f=>{
       if(f.type==='application/pdf'){
-        const { imagens, texto } = await _pdfLer(f, 12);
+        const { imagens, texto, chaves: doPdf } = await _pdfLer(f, 12);
+        for(const chave of doPdf||[])chaves.add(chave);
         if(texto.trim()) textoPdf += (textoPdf?'\n\n':'') + texto;
         return imagens;
       }
       if(f.type.startsWith('image/')) return [f];
       return [];
     }));
+    if(chaves.size>1)throw Error('Há mais de uma chave fiscal. Envie uma nota por vez.');
     arquivos = partes.flat();
   }catch(e){
     showLoading(false);
@@ -7780,17 +7844,18 @@ async function nfLerArquivos(fileList){
     if(!resp.ok){ showToast(json.error||'Erro ao ler a nota.','error'); return; }
     if(json.aviso){ showToast(json.aviso,'warn'); return; }
     if(!json.itens || !json.itens.length){ showToast('Não consegui identificar produtos nessa nota — tente uma foto mais nítida, bem enquadrada.','warn'); return; }
-    if(clinicaId===scope&&currentUser?.id===user) nfAbrirRevisao(json.itens);
+    if(clinicaId===scope&&currentUser?.id===user) nfAbrirRevisao(json.itens,{assinatura,chave:chaves.values().next().value||''});
   }catch(e){
     showLoading(false);
     showToast('Erro ao ler a nota: '+e.message,'error');
   }
 }
 
-async function nfAbrirRevisao(itens){
+async function nfAbrirRevisao(itens,identidade){
   const cid=clinicaId, uid=currentUser?.id;
   const current=()=>!!cid&&!!uid&&clinicaId===cid&&currentUser?.id===uid&&_financeiroCarregado;
   if(!current()||!window.RW_INVOICE){showToast('Aguarde o estoque da clínica carregar.','warn');return;}
+  if(!/^f:[a-f0-9]{64}$/.test(identidade?.assinatura||'')){showToast('Reenvie a nota para identificar o arquivo antes da entrada.','warn');return;}
   if(document.querySelector('.rw-receipt'))return;
   const modal=document.createElement('div');
   modal.className='modal-overlay';
@@ -7798,11 +7863,24 @@ async function nfAbrirRevisao(itens){
   modal.innerHTML=`<div class="modal-box rw-receipt" role="dialog" aria-modal="true" aria-labelledby="rw-receipt-title">
     <h3 id="rw-receipt-title">Revisar entrada da nota fiscal</h3>
     <p>Nada vem marcado. Confira cada material antes de incluir. Caixa e kit só viram unidades com a composição comprovada. Esta operação não altera preços, custos ou fórmulas.</p>
+    <div class="rw-receipt-row">
+      <label for="rw-nfe-chav">Chave de acesso da NF-e (44 dígitos)</label>
+      <input type="text" id="rw-nfe-chav" inputmode="numeric" maxlength="65" autocomplete="off" data-nfe-key>
+      <small>A chave é resumida no aparelho e não é salva em texto. Identifica a mesma nota em outra foto ou outro PDF.</small>
+      <label><input type="checkbox" data-no-key> Este documento não tem chave de NF-e</label>
+      <small>Sem chave, a proteção reconhece os mesmos arquivos, não uma nova foto. A nota tem uma única entrada: confira todas as linhas antes de confirmar.</small>
+    </div>
     <div data-rows></div><div data-preview hidden class="rw-receipt-confirm" aria-live="polite"></div>
     <div class="rw-receipt-actions"><button type="button" class="btn-secondary" data-close>Cancelar</button><button type="button" class="btn-primary" data-review>Conferir saldos</button><button type="button" class="btn-primary" data-apply hidden>Confirmar entrada</button></div>
   </div>`;
   document.body.appendChild(modal);
   const qs=s=>modal.querySelector(s), esc=escapeHtml, invoice=window.RW_INVOICE;
+  qs('[data-nfe-key]').value=invoice.chaveFiscal(identidade.chave)||'';
+  qs('[data-no-key]').disabled=!!qs('[data-nfe-key]').value;
+  qs('[data-no-key]').addEventListener('change',ev=>{
+    qs('[data-nfe-key]').disabled=ev.target.checked;
+    if(ev.target.checked)qs('[data-nfe-key]').value='';
+  });
   const active=mats.filter(m=>m&&!m.arquivado);
   const fmt=n=>Number(n).toLocaleString('pt-BR',{maximumFractionDigits:3});
   const input=(label,key,v='')=>`<label>${label}<input type="text" inputmode="decimal" data-${key} value="${esc(v)}" autocomplete="off" maxlength="18"></label>`;
@@ -7894,6 +7972,9 @@ async function nfAbrirRevisao(itens){
   qs('[data-review]').onclick=async()=>{
     if(busy||!current())return;clear();setBusy(true);let stage='validação';const editAtReview=editRevision;
     try {
+      const chave=qs('[data-nfe-key]').value;
+      const assinaturas=[identidade.assinatura];
+      if(!qs('[data-no-key]').checked)assinaturas.push(await invoice.assinaturaChave(chave,cid));
       const rows=chosen();
       invoice.plan(rows,active,estoque,arredondarQtd,unidEhInteira);
       stage='leitura';
@@ -7908,7 +7989,8 @@ async function nfAbrirRevisao(itens){
       }
       const plan=invoice.plan(rows,dbMats,dbStock,arredondarQtd,unidEhInteira);
       if(editAtReview!==editRevision)return;
-      prepared={id:base.id,revision:base.updated_at,...plan};
+      prepared={id:base.id,revision:base.updated_at,assinaturas,summary:plan.summary,
+        entradas:Object.fromEntries(plan.summary.map(r=>[r.id,{qtd:r.delta,final:r.after}]))};
       const box=qs('[data-preview]');
       box.innerHTML=`<h4>Saldo atual + entrada = saldo final</h4>${plan.summary.map(r=>`<p>${esc(r.nome)} (${esc(r.unid)})<br><span class="rw-receipt-counts">${fmt(r.before)} + ${fmt(r.delta)} = ${fmt(r.after)}</span></p>`).join('')}<p>Confira os saldos antes de confirmar. Esta é uma entrada, não uma substituição do saldo.</p>`;
       box.hidden=false;qs('[data-apply]').hidden=false;box.scrollIntoView({block:'nearest'});
@@ -7920,23 +8002,51 @@ async function nfAbrirRevisao(itens){
     // Once attempted, freeze this review: a network error may be ambiguous.
     const p=prepared;setBusy(true);
     modal.querySelectorAll('input,select').forEach(el=>el.disabled=true);
-    let unlock;
+    let unlock,submitted=false,certainFailure=false;
     try{
       while(_saveLock)await _saveLock;
-      if(!current())throw Error('Sessão mudou.');
+      if(!current())throw Error('Sua sessão mudou. Entre novamente antes de receber esta nota.');
+      if(typeof _rwFinCanStockRevision==='function'&&!_rwFinCanStockRevision(cid,uid,p.id,p.revision))
+        throw Error('Há dados financeiros desatualizados ou ainda não salvos. Recarregue e confira antes de receber.');
       _saveLock=new Promise(r=>{unlock=r;});
-      const {data,error}=await _sb.from('financeiro_config')
-        .update({estoque:JSON.stringify(p.stock),updated_at:new Date(Math.max(Date.now(),Date.parse(p.revision)+1)).toISOString()})
-        .eq('clinica_id',cid).eq('id',p.id).eq('updated_at',p.revision).select('id,estoque');
-      if(error||!current()||!Array.isArray(data)||data.length!==1)throw Error('Entrada não confirmada.');
+      submitted=true;
+      const {data,error}=await _sb.rpc('rwdent_receber_nota',{
+        p_clinica:cid,p_id:p.id,p_revisao:p.revision,
+        p_assinaturas:p.assinaturas,p_entradas:p.entradas
+      });
+      if(error){
+        const code=String(error.message||'');
+        if(code==='NF_JA_RECEBIDA'){
+          certainFailure=true;
+          throw Error('Esta nota já foi recebida nesta clínica. Não some o estoque novamente.');
+        }
+        if(error.code==='PGRST202'||error.code==='42883'){
+          certainFailure=true;
+          throw Error('O recebimento protegido ainda não está habilitado. Nenhuma entrada foi gravada.');
+        }
+        if(code.startsWith('NF_')){
+          certainFailure=true;
+          if(typeof _rwFinInvalidate==='function')_rwFinInvalidate(cid,uid);
+          throw Error('O saldo ou cadastro mudou antes da confirmação. Recarregue e revise a nota; nada foi somado.');
+        }
+        throw Error('Entrada não confirmada.');
+      }
+      if(!current()||!Array.isArray(data)||data.length!==1||String(data[0].id)!==String(p.id)||!data[0].updated_at)throw Error('Entrada não confirmada.');
       const stock=readJson(data[0].estoque,{});
       if(!p.summary.every(r=>Number(stock[r.id]?.atual)===r.after))throw Error('Saldo não confirmado.');
+      if(typeof _rwFinAcceptStockRevision==='function'&&!_rwFinAcceptStockRevision(cid,uid,p.id,p.revision,data[0].updated_at,stock)){
+        certainFailure=true;
+        modal.remove();
+        showToast('Nota recebida. Recarregue o estoque para ver o novo saldo. Não repita a entrada.','warn');
+        return;
+      }
       estoque=stock;
       modal.remove();renderEstoque();
       showToast('Entrada confirmada. Preços e custos não foram alterados.');
     }catch(e){
+      if(submitted&&!certainFailure&&typeof _rwFinInvalidate==='function')_rwFinInvalidate(cid,uid);
       modal.remove();
-      showToast('Não consegui confirmar a entrada. Confira o estoque atualizado antes de tentar de novo.','warn');
+      showToast(!submitted||certainFailure?e.message:'Não consegui confirmar a entrada. Recarregue e confira o estoque antes de tentar novamente.','warn');
     }finally{if(unlock){unlock();_saveLock=null;}}
   };
   qs('[data-close]').focus();
@@ -11089,25 +11199,40 @@ function rwAbrirAssinaturaAtend(pacId,atendId,role){
   openSignModal('Assinatura '+(role==='paciente'?'do paciente':'do profissional')+' — '+label,async image=>{
     const active=()=>owner.isConnected&&selectedPatientId===pacId&&clinicaId===cid&&currentUser?.id===uid;
     if(!active()||!t.png(image))return;
-    const query=()=>_sb.from('atendimentos_odonto').select('id,assinaturas,rw_doc_rev').eq('clinica_id',cid).eq('paciente_id',pacId).eq('id',atendId);
+    const query=()=>_sb.from('atendimentos_odonto').select('id,assinaturas,rw_doc_rev,data,procedimentos,obs,profissional_id,profissional_nome,dentes_tratados').eq('clinica_id',cid).eq('paciente_id',pacId).eq('id',atendId);
     try{
       const result=await query().maybeSingle();
       if(!active()||result.error||!result.data)throw Error('Registro indisponível.');
       const raw=result.data.assinaturas??null,sigs=t.parsed(raw);
       if(sigs[role])throw Error('Este papel já tem uma assinatura registrada. A assinatura anterior foi preservada.');
-      const merged={...sigs,[role]:image},payload=typeof raw==='object'&&raw!==null?merged:JSON.stringify(merged);
+      const d=window.RWDocs;
+      if(!d)throw Error('Verificação de documento indisponível.');
+      const scope={tipo:'atendimento',clinica:cid,paciente:pacId,id:atendId};
+      const clinical=row=>Object.fromEntries(['data','procedimentos','obs','profissional_id','profissional_nome','dentes_tratados'].map(key=>[key,row[key]??null]));
+      const snapshot={...scope,conteudo:clinical(result.data)};
+      if(d.canonical(clinical(atend))!==d.canonical(snapshot.conteudo))throw Error('Atendimento alterado. Reabra e confira antes de assinar.');
+      const merged=await d.audit(role,sigs,snapshot,image,uid,new Date().toISOString());
+      if(!active())return;
+      const payload=typeof raw==='object'&&raw!==null?merged:JSON.stringify(merged);
       let q=_sb.from('atendimentos_odonto').update({assinaturas:payload}).eq('clinica_id',cid).eq('paciente_id',pacId).eq('id',atendId);
       q=q.eq('rw_doc_rev',rwDocRevision(result.data));
       const saved=await q.select('id,assinaturas').maybeSingle();
       if(saved.error||!saved.data)throw Error('Gravação não confirmada. Reabra o atendimento antes de tentar novamente.');
       const confirmed=t.parsed(saved.data.assinaturas);
-      if(confirmed[role]!==image)throw Error('A assinatura não pôde ser confirmada.');
+      if(confirmed[role]!==image||confirmed[d.signatureKey(role)]?.sha256!==merged[d.signatureKey(role)]?.sha256)throw Error('A assinatura não pôde ser confirmada.');
       atend.assinaturas=saved.data.assinaturas;
       if(active()){assinaturasAtend[getSignKey(pacId,atendId)]=confirmed;pacRenderProcLista();showToast('Assinatura registrada.');}
     }catch(e){if(active())showToast(e.message,'error');}
   });
 }
 
+function rwAssinaturaMetaHtml(sigs,role){
+  const m=sigs?.['rw_meta_'+role];
+  if(!m?.at||!m?.sha256||!Number.isFinite(Date.parse(m.at))||!(/^[a-f0-9]{64}$/).test(m.sha256))return '';
+  return '<details style="margin-top:6px;font-size:11px;overflow-wrap:anywhere;"><summary>Registro do traço</summary>'
+    +escapeHtml(new Date(m.at).toLocaleString('pt-BR'))+' (horário do dispositivo)<br>SHA-256 do conteúdo: '+escapeHtml(m.sha256)
+    +'<p>O hash identifica a cópia do conteúdo. Não é certificado nem confirmação de identidade.</p></details>';
+}
 function renderSignArea(pacId, atendId, nomeAtend, profNome, profCro, sigExist){
   const key = getSignKey(pacId, atendId);
   const sigs = assinaturasAtend[key] || sigExist || {};
@@ -11122,6 +11247,7 @@ function renderSignArea(pacId, atendId, nomeAtend, profNome, profCro, sigExist){
         <div class="sign-preview" style="min-height:60px;">
           ${pacSig ? `<img src="${pacSig}" style="max-height:55px;"/>` : '<span style="font-size:11px;color:var(--rose-text);">Sem assinatura</span>'}
         </div>
+        ${pacSig?rwAssinaturaMetaHtml(sigs,'paciente'):''}
         ${!pacSig?`<button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaPaciente(${pacId},${atendId},'${escapeJsAttr(nomeAtend)}')">
           <i class="ti ti-signature"></i> ${pacSig ? 'Reassinar' : 'Assinar'}
         </button>`:''}
@@ -11131,6 +11257,7 @@ function renderSignArea(pacId, atendId, nomeAtend, profNome, profCro, sigExist){
         <div class="sign-preview" style="min-height:60px;">
           ${profSig ? `<img src="${profSig}" style="max-height:55px;"/>` : '<span style="font-size:11px;color:var(--rose-text);">Sem assinatura</span>'}
         </div>
+        ${profSig?rwAssinaturaMetaHtml(sigs,'profissional'):''}
         ${!profSig?`<button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaProfissional(${pacId},${atendId},'${escapeJsAttr(nomeAtend)}')">
           <i class="ti ti-signature"></i> ${profSig ? 'Reassinar' : 'Assinar'}
         </button>`:''}
@@ -11159,10 +11286,15 @@ function rwAssinarAnamnese(pacId,role){
       if(!active()||read.error||!read.data||JSON.stringify(read.data.dados)!==baseline)throw Error('A anamnese mudou ou ainda não está disponível para assinatura. Reabra o prontuário.');
       const current=t.parsed(read.data.dados),sigs=t.parsed(current.assinaturas);
       if(sigs[role])throw Error('Esta assinatura já existe. O registro anterior foi preservado.');
-      const dados={...current,assinaturas:{...sigs,[role]:image}};
+      const d=window.RWDocs;
+      if(!d)throw Error('Verificação de documento indisponível.');
+      const snapshot={tipo:'anamnese',clinica:cid,paciente:pacId,conteudo:d.stripSignature(current)};
+      const novas=await d.audit(role,sigs,snapshot,image,uid,new Date().toISOString());
+      if(!active())return;
+      const dados={...current,assinaturas:novas};
       const saved=await _sb.from('anamneses').update({dados}).eq('clinica_id',cid).eq('paciente_id',pacId)
         .eq('rw_doc_rev',rwDocRevision(read.data)).select('dados').maybeSingle();
-      if(saved.error||saved.data?.dados?.assinaturas?.[role]!==image)throw Error('Não foi possível confirmar a gravação. Reabra a anamnese.');
+      if(saved.error||saved.data?.dados?.assinaturas?.[role]!==image||saved.data?.dados?.assinaturas?.[d.signatureKey(role)]?.sha256!==novas[d.signatureKey(role)]?.sha256)throw Error('Não foi possível confirmar a gravação. Reabra a anamnese.');
       p.anamnese=saved.data.dados;
       if(active()){renderPatientDetail('anamnese');showToast('Assinatura registrada.');}
     }catch(error){if(active())showToast(error.message,'error');}
@@ -11182,6 +11314,7 @@ function renderAnamneseSignArea(pacId, nomePaciente, profNome, profCro, sigExist
         <div class="sign-preview" style="min-height:60px;">
           ${pacSig ? `<img src="${pacSig}" style="max-height:55px;"/>` : '<span style="font-size:11px;color:var(--rose-text);">Sem assinatura</span>'}
         </div>
+        ${pacSig?rwAssinaturaMetaHtml(sigs,'paciente'):''}
         ${!pacSig?`<button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaPacienteAnamnese(${pacId},'${escapeJsAttr(nomePaciente)}')">
           <i class="ti ti-signature"></i> ${pacSig ? 'Reassinar' : 'Assinar'}
         </button>`:''}
@@ -11191,6 +11324,7 @@ function renderAnamneseSignArea(pacId, nomePaciente, profNome, profCro, sigExist
         <div class="sign-preview" style="min-height:60px;">
           ${profSig ? `<img src="${profSig}" style="max-height:55px;"/>` : '<span style="font-size:11px;color:var(--rose-text);">Sem assinatura</span>'}
         </div>
+        ${profSig?rwAssinaturaMetaHtml(sigs,'profissional'):''}
         ${!profSig?`<button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaProfissionalAnamnese(${pacId},'${escapeJsAttr(nomePaciente)}')">
           <i class="ti ti-signature"></i> ${profSig ? 'Reassinar' : 'Assinar'}
         </button>`:''}
@@ -11247,7 +11381,7 @@ function rwTermoRender(pacId){
     html+='<section id="rw-termo-draft" class="form-grid" style="margin:12px 0;">'
       +'<div class="form-group"><label for="termo-profissional">Profissional responsável</label><select id="termo-profissional"><option value="">Selecione</option>'
       +profissionais.map(pr=>'<option value="'+e(String(pr.id))+'">'+e(pr.nome)+(pr.cro?' · CRO '+e(pr.cro):'')+'</option>').join('')+'</select></div>'
-      +'<div class="form-group full"><label for="rw-termo-plano">Tratamento, alternativas e riscos apresentados</label><textarea id="rw-termo-plano" maxlength="5000" rows="4" placeholder="Descreva o caso e as informações explicadas ao paciente ou responsável. Não use o modelo geral sozinho."></textarea></div>'
+      +'<div class="form-group full"><label for="rw-termo-plano">Tratamento apresentado neste caso</label><textarea id="rw-termo-plano" maxlength="1250" rows="3"></textarea><label for="rw-termo-riscos">Riscos e limitações explicados</label><textarea id="rw-termo-riscos" maxlength="1250" rows="3"></textarea><label for="rw-termo-alternativas">Alternativas e consequências discutidas</label><textarea id="rw-termo-alternativas" maxlength="1250" rows="3"></textarea></div>'
       +'<div class="form-group full"><label><input id="rw-termo-representado" type="checkbox" '+(idade!=null&&idade<18?'checked disabled':'')+'> Assinatura por responsável legal</label></div>'
       +'<div id="rw-termo-representante" class="form-group full"'+(idade!=null&&idade<18?'':' hidden')+'>'
       +'<label for="rw-termo-rep-nome">Nome do responsável legal</label><input id="rw-termo-rep-nome" maxlength="200" value="'+e(resp.nome||'')+'">'
@@ -11273,9 +11407,11 @@ function rwTermoRender(pacId){
     if(!get('rw-termo-revisado')?.checked){showToast('Revise o documento antes de registrar a assinatura.','warn');return;}
     const pr=profissionais.find(x=>String(x.id)===get('termo-profissional')?.value);
     const representado=!!get('rw-termo-representado')?.checked;
+    const detalhes=[['Tratamento',get('rw-termo-plano')?.value],['Riscos e limitações',get('rw-termo-riscos')?.value],['Alternativas e consequências',get('rw-termo-alternativas')?.value]];
+    if(detalhes.some(([,valor])=>!valor?.trim())){showToast('Descreva o tratamento, os riscos e as alternativas discutidas antes de assinar.','warn');return;}
     try{
       const version=t.newVersion({id:crypto.randomUUID(),createdAt:new Date().toISOString(),date:hoje(),text:get('rw-termo-modelo')?.innerText,
-        plan:get('rw-termo-plano')?.value,patient:p,professional:pr,clinic:{id:clinicaId,nome:clinicaData?.nome_cli},
+        plan:detalhes.map(([rotulo,valor])=>rotulo+': '+valor.trim()).join('\n\n'),patient:p,professional:pr,clinic:{id:clinicaId,nome:clinicaData?.nome_cli},
         representative:representado?{nome:get('rw-termo-rep-nome')?.value,doc:get('rw-termo-rep-doc')?.value,vinculo:get('rw-termo-rep-vinculo')?.value}:null});
       rwTermoCapturar(pacId,version,representado?'responsavel':'paciente',true);
     }catch(error){showToast(error.message,'warn');}
@@ -11327,7 +11463,7 @@ function rwTermoPdf(version){
     line('Clínica: '+version.clinic.nome);
     line('Tratamento, riscos e alternativas apresentados: '+version.plan);
     line(version.text);
-    line('Registro de assinatura manuscrita no dispositivo, sem certificação ICP-Brasil.');
+    line('Registro de assinatura manuscrita no dispositivo, sem certificação ICP-Brasil. Para assinatura digital, o signatário pode usar esta cópia em um serviço externo de sua escolha; o RWDent não transmite nem assina este documento.');
     for(const role of [version.representative?'responsavel':'paciente','profissional']){
       const mark=version.signatures?.[role];
       page(33);line(rwTermoLabels[role]+': '+(mark?.name||'sem assinatura')+(mark?.at?' · '+new Date(mark.at).toLocaleString('pt-BR'):''));
@@ -11977,54 +12113,40 @@ async function _pacFinalizarItensSelecionados(vendaId, pacId){
     delete _orcDesc[vendaId];
   }
 
-  const _eFinSel=await saveFinanceiro();
-  if(_eFinSel){
-    if(novaVenda) vendas=vendas.filter(row=>row!==novaVenda);
-    devolverEstoque(aplicado);
-    _rwFinRestoreSale(v,before);
-    if(prevSel) _orcSel[vendaId]=prevSel;
-    if(prevDesc) _orcDesc[vendaId]=prevDesc;
-    showLoading(false);
-    showToast('Erro ao finalizar itens. Nenhum atendimento foi registrado: '+_eFinSel.message,'error');
+  // O banco confirma dinheiro registrado, baixa, plano e atendimento juntos.
+  // Sem RPC válida ou em conflito, esta rota nunca tenta gravar por partes.
+  const descProcs=itensSel.map(i=>i.nome+(i.dente?' (dente '+i.dente+')':'')).join(', ');
+  const dentesTratados=JSON.stringify(itensSel.flatMap(i=>String(i.dente||'').split(',').filter(Boolean).map(d=>({
+    dente:parseInt(d,10),procedimento:i.nome,...(i.faces?{faces:i.faces}:{})
+  }))));
+  const out=await _rwFinFinalizePartial({
+    pacId,vendaId,idFinal:novaVenda?.id??vendaId,planos:planoIdsSel,
+    atendimento:{data:hoje(),procedimentos:descProcs||'Procedimentos realizados',obs:'',
+      profissional_id:profId||null,profissional_nome:profNome,dentes_tratados:dentesTratados}
+  });
+  showLoading(false);
+  if(out.error){
+    if(clinicaId===cid){
+      if(novaVenda) vendas=vendas.filter(row=>row!==novaVenda);
+      devolverEstoque(aplicado);
+      _rwFinRestoreSale(v,before);
+      if(prevSel) _orcSel[vendaId]=prevSel;
+      if(prevDesc) _orcDesc[vendaId]=prevDesc;
+    }
+    showToast(out.error,'warn');
     return;
   }
-  // Uma venda confirmada não é revertida silenciosamente se outro registro
-  // falhar. Escopo explícito e alerta para reconciliar o plano, sem repetir venda.
-  let falhaPlano = false;
-  for(const pid of new Set(planoIdsSel)){
-    const res=await _sb.from('plano_tratamento').update({status:'realizado'})
-      .eq('id',pid).eq('clinica_id',cid).eq('paciente_id',pacId).select('id').maybeSingle();
-    if(res.error||!res.data){ falhaPlano=true; continue; }
-    const pl=pacPlanoList.find(p=>p.id===pid);
-    if(pl&&clinicaId===cid&&String(selectedPatientId)===String(pacId)) pl.status='realizado';
-  }
-
-  // 3. Cria atendimento para os itens finalizados
-  const descProcs = itensSel.map(i=>{
-    const dente = i.dente ? ` (dente ${i.dente})` : '';
-    return `${i.nome||'Procedimento'}${dente}`;
-  }).join(', ');
-  const dentesTratados = JSON.stringify(
-    itensSel.flatMap(i=>(i.dente||'').split(',').filter(Boolean).map(d=>({dente:parseInt(d),procedimento:i.nome,...(i.faces?{faces:i.faces}:{})})))
-  );
-  const {data:novoAtend,error:eAtend} = await _sb.from('atendimentos_odonto').insert([{
-    clinica_id:cid, paciente_id:pacId,
-    data:hoje(), procedimentos:descProcs||'Procedimentos realizados', obs:'',
-    profissional_id:profId||null, profissional_nome:profNome,
-    dentes_tratados:dentesTratados
-  }]).select().single();
-  if(!eAtend && novoAtend && clinicaId===cid && String(selectedPatientId)===String(pacId)) pacProcsList.unshift(novoAtend);
-
-  if(typeof pacRenderPlanoResumo==='function') pacRenderPlanoResumo();
-  if(typeof pacRenderPlanoLista==='function') pacRenderPlanoLista();
-
-  showLoading(false);
-  if(falhaPlano || eAtend) showToast('Venda registrada. Confira o plano e o histórico: nem todos os registros clínicos foram atualizados. Não repita a venda.','warn');
-  else showToast(itensRest.length>0 ? `${itensSel.length} item(ns) finalizado(s)! ${itensRest.length} ficou(aram) pendente(s).` : 'Venda finalizada!');
   if(clinicaId===cid&&String(selectedPatientId)===String(pacId)){
+    for(const pid of planoIdsSel){
+      const pl=pacPlanoList.find(p=>String(p.id)===String(pid));
+      if(pl)pl.status='realizado';
+    }
+    pacProcsList.unshift(out.atendimento);
+    pacRenderPlanoResumo();
+    pacRenderPlanoLista();
     pacRenderOrcamentos(pacId);
     renderPatientDetail('procs');
-    if(!falhaPlano&&!eAtend) setTimeout(()=>{ showToast('Colete as assinaturas do procedimento realizado.','warn'); },800);
+    showToast(itensRest.length?'Venda registrada. O restante continua no orçamento.':'Venda e atendimento registrados.');
   }
 }
 
@@ -12397,9 +12519,9 @@ function pacPlanoRenderParcelamento(total){
 // ── Recibo de pagamento em PDF (jsPDF) ──
 function gerarReciboPagamento(vendaId, pgId, pacId){
   const v = vendas.find(x=>x.id===vendaId);
-  if(!v){ showToast('Venda não encontrada.','error'); return; }
+  if(!v||v.status!=='finalizada'||String(v.pacienteId)!==String(pacId)){ showToast('Venda não encontrada.','error'); return; }
   const pg = (v.pagamentos||[]).find(p=>p.id===pgId);
-  if(!pg){ showToast('Pagamento não encontrado.','error'); return; }
+  if(!pg||_rwFinReceiptMoney(pg.valor)==null){ showToast('Pagamento não encontrado.','error'); return; }
   if(!window.jspdf){ showToast('jsPDF não carregado.','error'); return; }
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF();
@@ -12409,7 +12531,7 @@ function gerarReciboPagamento(vendaId, pgId, pacId){
   const endereco = clinicaData?.endereco || '';
   const telefone = clinicaData?.telefone || '';
   const rose = [212,115,90], dark = [122,48,32], text = [58,32,32];
-  const formaLbl = pg.forma==='pix'?'PIX':pg.forma==='credito'?('Cartão de Crédito'+(pg.parcelas_cartao>1?' em '+pg.parcelas_cartao+'x':'')):pg.forma==='debito'?'Cartão de Débito':'Dinheiro';
+  const formaLbl = _rwFinReceiptMethod(pg.forma,pg.parcelas_cartao);
   const valorExt = fmtBRL(pg.valor);
   const dtPg = new Date(pg.data);
 
@@ -12440,13 +12562,13 @@ function gerarReciboPagamento(vendaId, pgId, pacId){
   doc.text(linhas,14,y); y += linhas.length*6 + 6;
 
   // Situação da venda
-  const pago = vendaValorPago(v);
-  const saldo = Math.max(0,(v.total||0)-pago);
+  const resumo = _rwFinReceiptView(v);
+  const saldo = resumo.total!=null&&resumo.received!=null ? Math.max(0,resumo.total-resumo.received) : null;
   doc.setFontSize(10);
-  doc.text(`Valor total do tratamento: ${fmtBRL(v.total||0)}`,14,y); y+=6;
-  doc.text(`Total pago até a data: ${fmtBRL(pago)}`,14,y); y+=6;
+  doc.text(`Valor total do tratamento: ${resumo.total==null?'Não registrado':fmtBRL(resumo.total)}`,14,y); y+=6;
+  doc.text(`Total pago até a data: ${resumo.received==null?'Não confirmado':fmtBRL(resumo.received)}`,14,y); y+=6;
   doc.setFont(undefined,'bold');
-  doc.text(saldo>0?`Saldo restante: ${fmtBRL(saldo)}`:'Situação: QUITADO',14,y); y+=16;
+  doc.text(saldo==null?'Saldo não confirmado':saldo>0?`Saldo restante: ${fmtBRL(saldo)}`:'Situação: QUITADO',14,y); y+=16;
 
   // Assinatura
   doc.setFont(undefined,'normal'); doc.setDrawColor(...text);
@@ -13993,15 +14115,21 @@ async function importarEstoque(input){
     if((prompt('Digite RESTAURAR para confirmar a substituição dos saldos listados:')||'').trim()!=='RESTAURAR')return;
     while(_saveLock)await _saveLock;
     if(!current()||!backupPermitido())return;
+    if(!_rwFinCanStockRevision(cid,uid,row.id,row.updated_at)){_rwFinInvalidate(cid,uid);throw Error('A versão local do estoque mudou. Reabra o financeiro e revise o arquivo.');}
     _saveLock=new Promise(r=>{unlock=r;});showLoading(true);submitted=true;
     const {data:saved,error:failure}=await _sb.from('financeiro_config')
       .update({estoque:JSON.stringify(plan.stock),updated_at:new Date(Math.max(Date.now(),Date.parse(row.updated_at)+1)).toISOString()})
-      .eq('clinica_id',cid).eq('id',row.id).eq('updated_at',row.updated_at).select('id,estoque');
+      .eq('clinica_id',cid).eq('id',row.id).eq('updated_at',row.updated_at).select('id,estoque,updated_at');
     if(failure||!current()||!Array.isArray(saved)||saved.length!==1)throw Error('Gravação não confirmada.');
     const stock=read(saved[0].estoque);
     if(!plan.changed.every(x=>['atual','min','compra'].every(k=>stock[x.id]?.[k]===x.after[k])))throw Error('Saldo não confirmado.');
-    estoque=stock;renderEstoque();renderMats();showToast('Saldos restaurados. Preços e custos preservados.');
-  }catch(e){showToast(submitted?'Não confirmei a restauração. Confira o estoque atualizado antes de repetir.':e.message,'warn');}
+    if(_rwFinAcceptStockRevision(cid,uid,row.id,row.updated_at,saved[0].updated_at,stock)){
+      estoque=stock;renderEstoque();renderMats();showToast('Saldos restaurados. Preços e custos preservados.');
+    }else showToast('Saldos restaurados no banco. Reabra o financeiro para ver a versão confirmada antes de editar.','warn');
+  }catch(e){
+    if(submitted)_rwFinInvalidate(cid,uid);
+    showToast(submitted?'Não confirmei a restauração. Confira o estoque atualizado antes de repetir.':e.message,'warn');
+  }
   finally{if(unlock){unlock();_saveLock=null;showLoading(false);}}
 }
 
@@ -14554,103 +14682,80 @@ function buscaGlobalNav(e){
   items[_buscaGlobalIdx]?.scrollIntoView({block:'nearest'});
 }
 
-// ── RECEITUÁRIO ──
-// Mesmo padrão HTML + window.print() do recibo (não é jsPDF) — abre o
-// modal pra escolher quem assina e digitar a receita, depois gera o
-// documento numa aba nova. O corpo pode ficar em branco de propósito: aí
-// sai só o cabeçalho + linha de assinatura, pra imprimir e escrever à mão.
+// ── DOCUMENTOS ODONTOLÓGICOS: modelos em branco e rascunhos ──
+let rwDocumentoPaciente=null;
 function abrirReceituario(pacId){
-  const pac = pacientes.find(p=>p.id===pacId);
-  const nomeEl = document.getElementById('rx-paciente'); if(nomeEl) nomeEl.value = pac?.nome||'';
-  const sel = document.getElementById('rx-prof');
-  if(sel){
-    sel.innerHTML = profissionais.length
-      ? profissionais.map(p=>`<option value="${p.id}">${escapeHtml(p.nome)}${p.cro?' — CRO '+escapeHtml(p.cro):''}</option>`).join('')
-      : '<option value="">Nenhum profissional cadastrado</option>';
-    const principal = profissionais.find(p=>p.principal);
-    if(principal) sel.value = principal.id;
-  }
-  const txt = document.getElementById('rx-texto'); if(txt) txt.value = '';
-  const semData = document.getElementById('rx-sem-data'); if(semData) semData.checked = false;
-  openModal('modal-receituario');
+ const paciente=pacientes.find(p=>p.id===pacId);
+ if(!paciente||selectedPatientId!==pacId||!clinicaId||!currentUser?.id)return;
+ rwDocumentoPaciente={id:pacId,clinica:clinicaId,operador:currentUser.id,nome:paciente.nome};
+ const set=(id,value)=>{const el=document.getElementById(id);if(el)el.value=value;};
+ const sel=document.getElementById('rx-prof');
+ sel.innerHTML='<option value="">Selecione</option>'+profissionais.map(p=>'<option value="'+escapeHtml(String(p.id))+'">'+escapeHtml(p.nome)+(p.cro?' · CRO '+escapeHtml(p.cro):'')+'</option>').join('');
+ const principal=profissionais.find(p=>p.principal&&p.cro);
+ if(principal)sel.value=String(principal.id);
+ set('rx-paciente',paciente.nome);set('rx-kind','receituario');set('rx-mode','rascunho');set('rx-data',hoje());set('rx-texto','');
+ rwDocumentoModo();
+ openModal('modal-receituario');
 }
-// Sem paciente vinculado é permitido de propósito — nome pode ter sido
-// trocado na mão no campo (ex: receita pra outra pessoa da família, ou
-// grafia diferente do cadastro), então não trava em "paciente não achado".
-// Gera em jsPDF (mesmo padrão do orçamento/recibo) em vez de HTML +
-// window.print() — abrir a aba e mandar imprimir passava pelo sistema de
-// impressão do navegador/celular, que injeta sozinho um rodapé com URL e
-// data (visto num print real: "https://rwdent.com.br/app.html ... Página
-// 1 de 1" no rodapé, sem eu ter colocado isso). Gerando o PDF direto não
-// passa por esse pipeline, então não tem como sobrar lixo do navegador.
+function rwDocumentoModo(){
+ const modelo=document.getElementById('rx-mode')?.value==='modelo';
+ for(const id of ['rx-paciente','rx-data','rx-texto'])document.getElementById(id).disabled=modelo;
+ const hint=document.getElementById('rx-hint');
+ if(hint)hint.textContent=modelo?'Modelo sem dados do paciente, data ou texto, para preencher e assinar manualmente.':'Rascunho com dados do prontuário. O profissional responsável deve revisar e assinar; este PDF não é assinado pelo RWDent.';
+}
 function gerarReceituario(){
-  if(!window.jspdf){ showToast('jsPDF não carregado.','error'); return; }
-  const { jsPDF } = window.jspdf;
-  const doc = new jsPDF();
-  // Nome do paciente e data são opcionais de propósito: serve pra gerar um
-  // receituário em branco (cabeçalho + linha de assinatura) quando a Dra.
-  // quer preencher/escrever tudo à mão na hora.
-  const nomePaciente = (document.getElementById('rx-paciente')?.value||'').trim();
-  const profId = Number(document.getElementById('rx-prof')?.value)||null;
-  const prof = profissionais.find(p=>p.id===profId);
-  const texto = (document.getElementById('rx-texto')?.value||'').trim();
-  const semData = document.getElementById('rx-sem-data')?.checked;
-  const clinica = clinicaData?.nome_cli || 'Clínica';
-  const rodapeClinica = [clinicaData?.endereco, clinicaData?.telefone && 'Tel: '+clinicaData.telefone].filter(Boolean).join(' — ');
-
-  const rose = [212,115,90], dark = [122,48,32], text = [58,32,32];
-
-  doc.setFillColor(...rose); doc.rect(0,0,210,32,'F');
-  doc.setFontSize(18); doc.setTextColor(255,255,255); doc.setFont(undefined,'bold');
-  doc.text(clinica,105,14,{align:'center'});
-  doc.setFontSize(10); doc.setFont(undefined,'normal');
-  doc.text('RECEITUÁRIO ODONTOLÓGICO',105,22,{align:'center'});
-
-  let y = 44;
-  doc.setFontSize(11); doc.setTextColor(...text);
-  doc.setFont(undefined,'bold'); doc.text('Paciente:',14,y);
-  doc.setFont(undefined,'normal');
-  if(nomePaciente) doc.text(nomePaciente,40,y);
-  else { doc.setDrawColor(...text); doc.setLineWidth(0.3); doc.line(40,y+1,180,y+1); }
-  y += 9;
-  doc.setFont(undefined,'bold'); doc.text('Data:',14,y);
-  doc.setFont(undefined,'normal');
-  if(!semData) doc.text(new Date().toLocaleDateString('pt-BR',{day:'2-digit',month:'long',year:'numeric'}),40,y);
-  else { doc.setDrawColor(...text); doc.setLineWidth(0.3); doc.line(40,y+1,110,y+1); }
-  y += 8;
-  doc.setDrawColor(...rose); doc.setLineWidth(0.5); doc.line(14,y,196,y);
-  y += 12;
-
-  doc.setFontSize(12); doc.setTextColor(...text); doc.setFont(undefined,'normal');
-  if(texto){
-    const linhas = doc.splitTextToSize(texto,182);
-    linhas.forEach(l=>{ if(y>260){ doc.addPage(); y=20; } doc.text(l,14,y); y+=7; });
-    y += 20;
-  } else {
-    y += 140; // espaço em branco reservado pra escrever a receita à mão
-  }
-
-  y = Math.max(y, 240);
-  if(y > 268){ doc.addPage(); y = 40; }
-  doc.setDrawColor(...text); doc.setLineWidth(0.3);
-  doc.line(55,y,155,y);
-  doc.setFontSize(10); doc.setTextColor(...dark);
-  doc.text(`${prof?.nome||''}${prof?.cro?' — CRO '+prof.cro:''}`,105,y+6,{align:'center'});
-  if(rodapeClinica){ doc.setFontSize(8); doc.setTextColor(150,120,110); doc.text(rodapeClinica,105,285,{align:'center'}); }
-
-  const nomeArq = (nomePaciente||'receituario').replace(/[^a-zA-Z0-9]/g,'_');
-  doc.save(`Receituario_${nomeArq}.pdf`);
-  closeModal('modal-receituario');
-  showToast('Receituário gerado!');
+ const ctx=rwDocumentoPaciente;
+ if(!ctx||clinicaId!==ctx.clinica||currentUser?.id!==ctx.operador||selectedPatientId!==ctx.id){
+   showToast('Confirme o paciente e reabra a tela de documentos.','warn');return;
+ }
+ const Pdf=window.jspdf?.jsPDF,d=window.RWDocs;
+ if(!Pdf||!d){showToast('Gerador de PDF indisponível.','warn');return;}
+ const val=id=>document.getElementById(id)?.value;
+ const prof=profissionais.find(p=>String(p.id)===val('rx-prof'));
+ try{
+   const pdf=d.buildPdf(Pdf,{kind:val('rx-kind'),mode:val('rx-mode'),patient:ctx.nome,date:val('rx-data'),body:val('rx-texto'),
+     professional:{name:prof?.nome,cro:prof?.cro},clinic:clinicaData?.nome_cli,
+     contact:[clinicaData?.endereco,clinicaData?.telefone&&'Tel: '+clinicaData.telefone].filter(Boolean).join(' · ')});
+   pdf.doc.save(pdf.name);
+   closeModal('modal-receituario');rwDocumentoPaciente=null;showToast('PDF sem assinatura gerado.');
+ }catch(error){showToast(error.message,'warn');}
 }
 
 // ── RECIBO DE VENDA ──
+function _rwFinReceiptMoney(v){
+  if((typeof v!=='number'&&typeof v!=='string')||String(v).trim()===''||!Number.isFinite(Number(v))||Number(v)<0) return null;
+  return Number(v);
+}
+function _rwFinReceiptMethod(forma,parcelas){
+  const f=String(forma||'').toLowerCase().trim();
+  if(f==='pix')return 'Pix';
+  if(f==='debito')return 'Cartão de débito';
+  if(f==='dinheiro')return 'Dinheiro';
+  if(f==='transferencia'||f==='transferência')return 'Transferência';
+  if(/^credito[0-9]*$/.test(f)){
+    const n=Number(f.slice(7)||parcelas);
+    return 'Cartão de crédito'+(Number.isInteger(n)&&n>1?' em '+n+'x':'');
+  }
+  return 'Forma não registrada';
+}
+function _rwFinReceiptView(v){
+  const money=_rwFinReceiptMoney;
+  const pay=Array.isArray(v.pagamentos)?v.pagamentos:[];
+  const valid=pay.filter(p=>p&&money(p.valor)!=null);
+  const confirmed=pay.length>0&&valid.length===pay.length;
+  const rows=(v.itens||[]).map(i=>({nome:i.nome||'',qtd:i.qtd??'—',unit:money(i.precoUnit)??money(i.preco)}));
+  return {rows,total:money(v.total),discount:money(v.desconto),
+    received:confirmed ? Math.round(valid.reduce((a,p)=>a+money(p.valor),0)*100)/100 : null,
+    entries:valid.map(p=>({valor:money(p.valor),forma:_rwFinReceiptMethod(p.forma,p.parcelas_cartao)})),
+    pending:pay.length>0&&!confirmed};
+}
 function gerarRecibo(vendaId){
-  const v = vendas.find(x=>x.id===vendaId); if(!v) return;
+  const v=vendas.find(x=>x.id===vendaId); if(!v||v.status!=='finalizada')return;
+  const receipt=_rwFinReceiptView(v), money=n=>n==null?'Não registrado':fmtBRL(n);
   const clinica = clinicaData?.nome_cli || 'Clínica';
   const data = new Date(v.data).toLocaleDateString('pt-BR',{day:'2-digit',month:'long',year:'numeric'});
   const hora = new Date(v.data).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
-  const itensHtml = (v.itens||[]).map(i=>`<tr><td style="padding:6px 10px;border-bottom:1px solid #eee;font-size:13px;">${escapeHtml(i.nome||'')}</td><td style="padding:6px 10px;border-bottom:1px solid #eee;text-align:center;font-size:13px;">${i.qtd||1}</td><td style="padding:6px 10px;border-bottom:1px solid #eee;text-align:right;font-size:13px;">R$ ${(i.preco||0).toFixed(2).replace('.',',')}</td></tr>`).join('');
+  const itensHtml=receipt.rows.map(i=>`<tr><td style="padding:6px 10px;border-bottom:1px solid #eee;font-size:13px;">${escapeHtml(i.nome)}</td><td style="padding:6px 10px;text-align:center;font-size:13px;">${escapeHtml(String(i.qtd))}</td><td style="padding:6px 10px;text-align:right;font-size:13px;">${escapeHtml(money(i.unit))}</td></tr>`).join('');
   const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Recibo - ${escapeHtml(clinica)}</title>
 <style>*{margin:0;padding:0;box-sizing:border-box;}body{font-family:'Segoe UI',Arial,sans-serif;padding:30px;color:#3a2020;max-width:400px;margin:0 auto;}
 .header{text-align:center;border-bottom:2px dashed #d4735a;padding-bottom:14px;margin-bottom:16px;}
@@ -14659,12 +14764,14 @@ table{width:100%;border-collapse:collapse;margin:12px 0;}
 .total{text-align:right;font-size:16px;font-weight:800;color:#7a3020;border-top:2px solid #d4735a;padding-top:10px;margin-top:10px;}
 .footer{text-align:center;margin-top:20px;font-size:10px;color:#b08070;border-top:1px dashed #f0cfc4;padding-top:10px;}
 @media print{body{padding:10px;}}</style></head><body>
-<div class="header"><h1>${escapeHtml(clinica)}</h1><p>RECIBO DE PAGAMENTO</p><p>${data} - ${hora}</p></div>
+<div class="header"><h1>${escapeHtml(clinica)}</h1><p>${receipt.received==null?'RESUMO DA VENDA':'PAGAMENTOS REGISTRADOS'}</p><p>${data} - ${hora}</p></div>
 ${v.pacienteNome?`<p style="font-size:13px;margin-bottom:8px;"><strong>Paciente:</strong> ${escapeHtml(v.pacienteNome)}</p>`:''}
-<table><thead><tr style="background:#fdf0eb;"><th style="padding:6px 10px;text-align:left;font-size:11px;">Item</th><th style="padding:6px 10px;text-align:center;font-size:11px;">Qtd</th><th style="padding:6px 10px;text-align:right;font-size:11px;">Valor</th></tr></thead><tbody>${itensHtml}</tbody></table>
-${v.desconto?`<p style="font-size:12px;text-align:right;color:#856404;">Desconto: -R$ ${(v.desconto||0).toFixed(2).replace('.',',')}</p>`:''}
-<div class="total">Total: R$ ${(v.total||0).toFixed(2).replace('.',',')}</div>
-<p style="font-size:12px;margin-top:8px;text-align:right;color:var(--rose-text);">Pagamento: ${escapeHtml(v.pagamento||'Não informado')}</p>
+<table><thead><tr style="background:#fdf0eb;"><th style="padding:6px 10px;text-align:left;font-size:11px;">Item</th><th style="padding:6px 10px;text-align:center;font-size:11px;">Qtd</th><th style="padding:6px 10px;text-align:right;font-size:11px;">Valor unitário</th></tr></thead><tbody>${itensHtml}</tbody></table>
+${receipt.discount>0?'<p style="font-size:12px;text-align:right;">Desconto salvo: '+escapeHtml(money(receipt.discount))+'</p>':''}
+<div class="total">Total da venda: ${escapeHtml(money(receipt.total))}</div>
+<p style="font-size:12px;margin-top:8px;text-align:right;">Recebido no extrato: ${escapeHtml(money(receipt.received))}</p>
+${receipt.entries.map(p=>'<p style="font-size:12px;text-align:right;">'+escapeHtml(p.forma)+' · '+escapeHtml(money(p.valor))+'</p>').join('')}
+${receipt.pending?'<p>O extrato tem valores incompletos; confira os registros antes de usar este resumo.</p>':''}
 <div class="footer">${escapeHtml(clinica)}<br>Obrigado pela preferência!</div>
 <`+`script>window.onload=()=>{window.print();}<`+`/script></body></html>`;
   const w = window.open('','_blank');
@@ -14839,11 +14946,11 @@ async function calSaveNewAppt(){
   _rwApptSaving=true;showLoading(true);
   let novo;
   try{
-    if((!original||moved||rwAgendaActive(original))&&!await rwAgendaCheck(cid,profId,data,horario,rwAgendaDuration(original),original?.id))return;
+    if((!original||moved)&&!await rwAgendaCheck(cid,profId,data,horario,rwAgendaDuration(original),original?.id))return;
     const attrs={paciente_id:paciente?.id??null,nome,telefone:telefone||paciente?.telefone||'',prof_id:profId,prof_nome:prof?.nome??null,prof_cor:prof?.cor??null,data,horario,procedimento,obs:agBuildObs(obs,moved?'':agGetStatus(original||{}))};
     const result=original?await _sb.from('agendamentos').update(attrs).eq('clinica_id',cid).eq('id',original.id).select().maybeSingle():
       await _sb.from('agendamentos').insert([{...attrs,clinica_id:cid}]).select().single();
-    if(result.error||!rwAgendaClinic(result.data,cid)){showToast('Não foi possível salvar o agendamento.','error');return;}
+    if(result.error||!rwAgendaClinic(result.data,cid)){rwAgendaSaveError(result.error);return;}
     if(String(cid)!==String(clinicaId))return;
     novo=result.data;
     if(original)agendamentos=agendamentos.map(a=>a.id===original.id?novo:a);else agendamentos.push(novo);

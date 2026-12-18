@@ -16,6 +16,7 @@ for name in ('app.html','index.html','admin.html','anamnese.html'):
  s=s.replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'none\'; worker-src \'none\'; form-action \'none\'">',1)
  assert 'fixture.invalid' in s and 'rw-fixture-db.js' in s
  f.write_text(s)
+(dst/'painel-tv-config.js').write_text("window.RWDENT_TV_CONFIG = Object.freeze({url:'https://fixture.invalid',anonKey:'fixture-only'});\n")
 f=dst/'rw-fixture-db.js';s=f.read_text();s=s.replace('const fixed=prices.find(p=>p.id===5);','const endo=prices.find(p=>p.id===25);endo.precoFinal=987.65;endo._precoManual=true;\n   const fixed=prices.find(p=>p.id===5);');f.write_text(s)
 if args.jspdf:
  shutil.copyfile(args.jspdf,dst/'fixture-jspdf.js');f=dst/'app.html';s=f.read_text().replace('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js','fixture-jspdf.js');f.write_text(s)

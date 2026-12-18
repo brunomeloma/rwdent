@@ -82,12 +82,12 @@ test('parcial: erro financeiro não grava plano nem atendimento; restaura venda,
  c._orcCalcTotais=()=>({subtotalSel:120,descAmt:12,total:108});set('venda-prof-1','1');set('orc-entrada-1','30');
  c.pacPlanoList=[{id:10,status:'aprovado'},{id:11,status:'aprovado'}];c.pacProcsList=[];
  c.selectedPatientId=1;c.pacRenderOrcamentos=()=>{};c.renderPatientDetail=()=>{};c.setTimeout=()=>{};
- c._sb={from:(t)=>t==='plano_tratamento'?{update:()=>({eq(){return this},select(){return this},maybeSingle:async()=>{order.push('plano');return {data:{id:10}}}})}:{insert:()=>({select(){return this},single:async()=>{order.push('atendimento');return {data:{id:20}}}})}};
- const actualSave=c.saveFinanceiro;c.saveFinanceiro=async()=>{order.push('financeiro');return actualSave()};
+ c.pacRenderPlanoResumo=()=>{};c.pacRenderPlanoLista=()=>{};
+ c._rwFinFinalizePartial=async args=>{order.push('rpc');assert.equal(args.atendimento.procedimentos,'Fixado');assert.equal(args.vendaId,1);assert.deepEqual([...args.planos],[10]);if(state.fail)return {error:'recusa fixture'};return {atendimento:{id:20}};};
  const orig=JSON.stringify(item);await Promise.all([c.pacFinalizarItensSelecionados(1,1),c.pacFinalizarItensSelecionados(1,1)]);
- assert.deepEqual(order,['financeiro']);assert.equal(state.level,10);assert.equal(JSON.stringify(item),orig);assert.equal(c.vendas.length,1);assert.equal(c._orcSel[1].has(0),true);
+ assert.deepEqual(order,['rpc']);assert.equal(state.level,10);assert.equal(JSON.stringify(item),orig);assert.equal(c.vendas.length,1);assert.equal(c._orcSel[1].has(0),true);
  state.fail=false;await Promise.all([c.pacFinalizarItensSelecionados(1,1),c.pacFinalizarItensSelecionados(1,1)]);
- assert.deepEqual(order,['financeiro','financeiro','plano','atendimento']);assert.equal(state.level,8);assert.equal(c.vendas.length,2);
+ assert.deepEqual(order,['rpc','rpc']);assert.equal(state.level,8);assert.equal(c.vendas.length,2);
  assert.deepEqual([c.vendas[1].itens[0].precoUnit,c.vendas[1].total,c.vendas[1].pagamentos[0].valor,item.itens[0].precoUnit,item.total],[120,108,30,80,72]);
  assert.deepEqual(c.pacPlanoList.map(x=>x.status),['realizado','aprovado']);
 });

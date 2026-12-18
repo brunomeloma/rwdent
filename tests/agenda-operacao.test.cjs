@@ -6,7 +6,7 @@ const slice=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexO
 function make(){
  const states=[],queries=[],notes=[];
  let res={data:[]};
- const ctx={clinicaId:'A',agendamentos:[],_sb:{from:(table)=>{const q={select:()=>q,eq:(k,v)=>{queries.push([k,v]);return q},update:v=>q,maybeSingle:async()=>res,then:(ok,bad)=>Promise.resolve(res).then(ok,bad)};queries.push(table);return q}},
+ const ctx={clinicaId:'A',agendamentos:[],_sb:{from:(table)=>{const q={select:()=>q,eq:(k,v)=>{queries.push([k,v]);return q},gte:(k,v)=>q,lte:(k,v)=>q,update:v=>q,maybeSingle:async()=>res,then:(ok,bad)=>Promise.resolve(res).then(ok,bad)};queries.push(table);return q}},
    calISO:d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'),
    clinicaData:{nome_cli:'Clínica Teste'},showToast:t=>notes.push(t),showLoading:b=>states.push(b),
    document:{getElementById:()=>({classList:{remove:()=>{}}})},renderCalendario(){},renderLista(){},renderHomeStats(){},leOfertarVaga(){}};
