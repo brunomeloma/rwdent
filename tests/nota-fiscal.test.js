@@ -28,10 +28,20 @@ test('POST: reconcilia unidade comercial sem gravar no estoque', async () => {
     }},
     '@supabase/supabase-js': {createClient: () => ({
       auth: {getUser: async () => ({data:{user:{id:'u'}}})},
-      from: table => ({select: () => ({eq: () => ({
-        limit: async () => ({ data:[{clinica_id:1}] }),
-        order: () => ({limit: async () => ({data:[{mats:JSON.stringify(mats)}]})})
-      })})})
+      from: table => {
+        const where={};
+        const q={select(){return q},eq(k,v){where[k]=v;return q},
+          async maybeSingle(){
+            if(table==='clinica_membros'&&where.user_id==='u'&&where.clinica_id==='fixture-clinic')return {data:{clinica_id:'fixture-clinic'}};
+            return {data:null};
+          },
+          async limit(){
+            assert.equal(table,'financeiro_config');
+            assert.equal(where.clinica_id,'fixture-clinic');
+            return {data:[{mats:JSON.stringify(mats)}]};
+          }};
+        return q;
+      }
     })}
   };
   runInNewContext(readFileSync('api/ler-nota-fiscal.js','utf8'), {
@@ -39,7 +49,10 @@ test('POST: reconcilia unidade comercial sem gravar no estoque', async () => {
     process:{env:{GEMINI_API_KEY:'fake',SUPABASE_URL:'fake',SUPABASE_ANON_KEY:'fake',SUPABASE_SERVICE_ROLE_KEY:'fake'}}
   });
   let res={setHeader(){},status(n){this.code=n;return this},json(x){this.out=x}};
-  await module.exports({method:'POST',body:{textoPdf:'nota fictícia'},headers:{authorization:'Bearer dummy'}},res);
+  await module.exports({method:'POST',body:{clinicaId:'fixture-clinic',textoPdf:'nota fictícia'},headers:{authorization:'Bearer dummy'}},res);
+  const wrong={setHeader(){},status(n){this.code=n;return this},json(x){this.out=x}};
+  await module.exports({method:'POST',body:{clinicaId:'outra-clinica',textoPdf:'nota fictícia'},headers:{authorization:'Bearer dummy'}},wrong);
+  assert.equal(wrong.code,403);
   const a=res.out.itens;
   assert.equal(res.code,200);
   assert.deepEqual(Array.from(a,x=>x.quantidade),[300,4,0,300,0,0,0]);
@@ -57,7 +70,7 @@ test('POST: reconcilia unidade comercial sem gravar no estoque', async () => {
     material_id:0,confianca:'alta',componentes};
   const post = async (itens, linhas) => {
     casos.splice(0,casos.length,...itens);
-    await module.exports({method:'POST',body:{textoPdf:'DADOS DOS PRODUTOS - DANFE FICTÍCIA\n'+linhas},headers:{authorization:'Bearer dummy'}},res);
+    await module.exports({method:'POST',body:{clinicaId:'fixture-clinic',textoPdf:'DADOS DOS PRODUTOS - DANFE FICTÍCIA\n'+linhas},headers:{authorization:'Bearer dummy'}},res);
     assert.equal(res.code,200);
     return res.out.itens;
   };

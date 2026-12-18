@@ -49,6 +49,10 @@ let _isRhaizaClinic = false; // Recursos exclusivos da clínica Rhaiza
 // Papéis locais: equipe tem as mesmas operações clínicas e financeiras.
 // Gestão da conta titular (usuários, assinatura, identidade e backup) e administração global são distintas.
 let _papelUsuario = 'dono';
+let _equipeProfissionaisSomenteLeitura = true;
+function _podeEditarProfissional(p){
+  return _titularDaClinica() || (_ehSecretaria() && !p?.principal && !_equipeProfissionaisSomenteLeitura);
+}
 let _siteAdminAllowed = false;
 function _ehSecretaria(){ return _papelUsuario === 'secretaria'; }
 function _titularDaClinica(){
@@ -234,6 +238,7 @@ async function checkClinicaApproval(){
   const errEl = document.getElementById('login-err');
   let cli = null;
   _papelUsuario = 'dono';
+  _equipeProfissionaisSomenteLeitura = true;
   _siteAdminAllowed = false;
 
   // 1) MEMBRO primeiro: sou secretária de alguma clínica? Isto tem PRIORIDADE
@@ -244,8 +249,11 @@ async function checkClinicaApproval(){
   let _vinc = null;
   try{
     // Mais de um vínculo exige regularização, nunca escolha automática.
-    const r = await _sb.from('clinica_membros').select('clinica_id, papel')
+    let r = await _sb.from('clinica_membros').select('clinica_id, papel, restringe_edicao_profissionais')
       .eq('user_id', currentUser.id).limit(2);
+    if (['42703', 'PGRST204'].includes(r.error?.code)) {
+      r = await _sb.from('clinica_membros').select('clinica_id, papel').eq('user_id', currentUser.id).limit(2);
+    }
     if(r.error) throw new Error('Não foi possível validar o vínculo com a clínica.');
     const vinculos = Array.isArray(r.data) ? r.data : (r.data ? [r.data] : []);
     if(vinculos.length > 1) throw new Error('Esta conta possui mais de um vínculo. Solicite a regularização dos acessos antes de entrar.');
@@ -264,14 +272,10 @@ async function checkClinicaApproval(){
       if(r.error) _msg = r.error.message;
       else cliMembro = Array.isArray(r.data) ? r.data[0] : r.data;
     }catch(e){ _msg = e?.message || 'função indisponível'; }
-    if(!cliMembro && legado){
-      const r2 = await _sb.from('clinicas').select('*').eq('id', _vinc.clinica_id).maybeSingle();
-      cliMembro = r2.data;
-      if(!cliMembro && r2.error) _msg = _msg || r2.error.message;
-    }
     if(cliMembro && String(cliMembro.id) === String(_vinc.clinica_id)){
       cli = cliMembro;
       _papelUsuario = 'secretaria'; // vínculo nunca equivale à titularidade da conta
+      _equipeProfissionaisSomenteLeitura = _vinc.restringe_edicao_profissionais !== false;
     } else {
       // Tem vínculo mas a clínica não carregou — erro CLARO (antes virava
       // "sem clínica" e a tela ficava muda). Normalmente é falta de rodar o
@@ -398,74 +402,127 @@ function limparCorMarca(){
   ['--rose','--rose-dark','--rose-text','--rose-mid','--rose-light','--rose-lighter'].forEach(v=>root.removeProperty(v));
 }
 
+function _logoHttps(value){
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
+  } catch (_) { return null; }
+}
 function aplicarBranding(){
   if(!clinicaData) return;
-  if(clinicaData.cor_marca) aplicarCorMarca(clinicaData.cor_marca);
+  if(/^#[0-9a-f]{6}$/i.test(clinicaData.cor_marca || '')) aplicarCorMarca(clinicaData.cor_marca);
   else limparCorMarca();
   const logoEl = document.getElementById('header-logo');
   const iconEl = document.getElementById('header-logo-default');
-  if(clinicaData.logo_url){
-    if(logoEl){ logoEl.src = clinicaData.logo_url; logoEl.style.display = ''; }
-    if(iconEl) iconEl.style.display = 'none';
-  } else {
-    if(logoEl) logoEl.style.display = 'none';
-    if(iconEl) iconEl.style.display = '';
+  const preview = document.getElementById('cfg-logo-preview');
+  const logo = _logoHttps(clinicaData.logo_url);
+  for(const el of [logoEl, preview]){
+    if(!el) continue;
+    el.referrerPolicy = 'no-referrer';
+    el.onerror = () => { el.style.display='none'; if(el===logoEl && iconEl) iconEl.style.display=''; };
+    if(logo){ el.src=logo; el.style.display=''; }
+    else { el.removeAttribute('src'); el.style.display='none'; }
   }
+  if(iconEl) iconEl.style.display = logo ? 'none' : '';
 }
 
+function rwBrandPreview(hex){
+  if(!_titularDaClinica() || !/^#[0-9a-f]{6}$/i.test(hex)) return;
+  document.getElementById('cfg-cor-marca').value=hex;
+  aplicarCorMarca(hex);
+  document.querySelectorAll('[data-rw-brand]').forEach(btn=>btn.setAttribute('aria-pressed', String(btn.dataset.rwBrand===hex.toLowerCase())));
+  const hint=document.getElementById('rw-brand-preview-status');
+  if(hint) hint.textContent='Prévia local. As outras pessoas da clínica só verão a cor depois de salvar.';
+}
+function rwBrandCancelPreview(){
+  aplicarBranding();
+  const input=document.getElementById('cfg-cor-marca');
+  if(input) input.value=/^#[0-9a-f]{6}$/i.test(clinicaData?.cor_marca||'')?clinicaData.cor_marca:'#555956';
+  document.querySelectorAll('[data-rw-brand]').forEach(btn=>btn.setAttribute('aria-pressed', String(btn.dataset.rwBrand===input?.value?.toLowerCase())));
+  const hint=document.getElementById('rw-brand-preview-status');
+  if(hint) hint.textContent='Aparência salva da clínica.';
+}
+async function rwBrandPersist(values){
+  if(!_titularDaClinica()) throw new Error('Gestão da marca reservada ao titular.');
+  const id=clinicaId, userId=currentUser.id;
+  const r=await _sb.from('clinicas').update(values).eq('id', id).eq('user_id', userId).select('id, nome_cli, logo_url, cor_marca').single();
+  if(r.error || String(r.data?.id)!==String(id) || clinicaId!==id || currentUser?.id!==userId || !_titularDaClinica()){
+    throw new Error('Não foi possível confirmar a alteração da marca.');
+  }
+  Object.assign(clinicaData, r.data);
+  const header=document.getElementById('header-clinica');
+  if(header) header.textContent=clinicaData.nome_cli||'Minha Clínica';
+  rwBrandCancelPreview();
+}
+
+async function rwLogoRaster(file){
+  const img = new Image(), url=URL.createObjectURL(file);
+  try{
+    const decoded=await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(new Error('A imagem demorou para carregar.')),10000);
+      img.onload=()=>{ clearTimeout(timer); resolve(img); };
+      img.onerror=()=>{ clearTimeout(timer); reject(new Error('O arquivo não abre como imagem.')); };
+      img.src=url;
+    });
+    const w=decoded.naturalWidth, h=decoded.naturalHeight;
+    if(!w||!h||w*h>25_000_000) throw Error('Dimensões de imagem inválidas ou muito grandes.');
+    const canvas=document.createElement('canvas'), ratio=Math.min(1,480/Math.max(w,h));
+    canvas.width=Math.max(1,Math.round(w*ratio));
+    canvas.height=Math.max(1,Math.round(h*ratio));
+    canvas.getContext('2d').drawImage(decoded,0,0,canvas.width,canvas.height);
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+    if(!blob) throw Error('Não foi possível preparar a logo.');
+    return blob;
+  }finally{ URL.revokeObjectURL(url); }
+}
 async function uploadLogoClinica(file){
-  if(!_titularDaClinica()){ showToast('Gestão da conta reservada ao titular da clínica.','warn'); return; }
+  if(!_titularDaClinica()){ showToast('Gestão da marca reservada ao titular.','warn'); return; }
   if(!file) return;
-  if(!file.type.startsWith('image/')){ showToast('Envie um arquivo de imagem.','error'); return; }
-  if(file.size > 3*1024*1024){ showToast('A logo deve ter até 3 MB.','error'); return; }
+  const types={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
+  if(!Object.hasOwn(types,file.type)){ showToast('Envie uma logo PNG, JPEG ou WebP.','warn'); return; }
+  if(file.size<1 || file.size>3*1024*1024){ showToast('A logo deve ter até 3 MB.','warn'); return; }
+  const id=clinicaId, owner=currentUser.id;
+  const input=document.getElementById('cfg-logo-input');
+  const bucket=_sb.storage.from(BRANDING_BUCKET);
   showLoading(true);
   try{
-    const compressed = await _galeriaCompress(file, 480);
-    const ext = (file.name.split('.').pop()||'png').toLowerCase().replace(/[^a-z0-9]/g,'') || 'png';
-    const path = `${clinicaId}/logo_${Date.now()}.${ext}`;
-    const { error: upErr } = await _sb.storage.from(BRANDING_BUCKET).upload(path, compressed, {
-      contentType: compressed.type || file.type, upsert: true
-    });
-    if(upErr){ showLoading(false); showToast('Erro no upload: '+upErr.message,'error'); return; }
-    const { data: pub } = _sb.storage.from(BRANDING_BUCKET).getPublicUrl(path);
-    const logo_url = pub?.publicUrl;
-    const { error } = await _sb.from('clinicas').update({ logo_url }).eq('id', clinicaId);
-    showLoading(false);
-    if(error){ showToast('Erro ao salvar logo: '+error.message,'error'); return; }
-    clinicaData.logo_url = logo_url;
-    aplicarBranding();
-    const preview = document.getElementById('cfg-logo-preview');
-    if(preview){ preview.src = logo_url; preview.style.display = ''; }
+    const compressed=await rwLogoRaster(file);
+    if(id!==clinicaId || owner!==currentUser?.id || !_titularDaClinica()) throw Error('Sessão da clínica mudou.');
+    const ext=Object.hasOwn(types,compressed.type)?types[compressed.type]:null;
+    if(!ext) throw Error('Formato de imagem inválido.');
+    const path=id+'/logo_'+Date.now()+'_'+crypto.randomUUID()+'.'+ext;
+    const uploaded=await bucket.upload(path,compressed,{contentType:compressed.type,upsert:false});
+    if(uploaded.error) throw Error('Não foi possível enviar a logo.');
+    const logo=_logoHttps(bucket.getPublicUrl(path)?.data?.publicUrl);
+    if(!logo || id!==clinicaId || owner!==currentUser?.id) throw Error('Não foi possível confirmar a logo.');
+    await rwBrandPersist({logo_url:logo});
     showToast('Logo atualizada!');
-  } catch(e){ showLoading(false); showToast('Erro: '+e.message,'error'); }
+  }catch(e){ showToast(e.message,'error'); }
+  finally{ showLoading(false); if(input) input.value=''; }
 }
-
 async function removerLogoClinica(){
-  if(!_titularDaClinica()){ showToast('Gestão da conta reservada ao titular da clínica.','warn'); return; }
+  if(!_titularDaClinica()){ showToast('Gestão da marca reservada ao titular.','warn'); return; }
   if(!confirm('Remover a logo da clínica?')) return;
   showLoading(true);
-  const { error } = await _sb.from('clinicas').update({ logo_url: null }).eq('id', clinicaId);
-  showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  clinicaData.logo_url = null;
-  aplicarBranding();
-  const preview = document.getElementById('cfg-logo-preview');
-  if(preview){ preview.style.display = 'none'; preview.src=''; }
-  showToast('Logo removida.');
+  try{ await rwBrandPersist({logo_url:null}); showToast('Logo removida.'); }
+  catch(e){ showToast(e.message,'error'); }
+  finally{ showLoading(false); }
 }
-
-// Salva só a cor da marca, sem precisar rolar até "Salvar alterações"
-// lá em cima e submeter o formulário inteiro de novo.
 async function salvarCorMarca(){
-  if(!_titularDaClinica()){ showToast('Gestão da conta reservada ao titular da clínica.','warn'); return; }
-  const cor_marca = document.getElementById('cfg-cor-marca')?.value || null;
+  const value=document.getElementById('cfg-cor-marca')?.value?.toLowerCase();
+  if(!/^#[0-9a-f]{6}$/.test(value||'')){ showToast('Escolha uma cor válida.','warn'); return; }
   showLoading(true);
-  let { error } = await _sb.from('clinicas').update({ cor_marca }).eq('id', clinicaId);
-  showLoading(false);
-  if(error){ showToast('Erro ao salvar cor: '+error.message,'error'); return; }
-  clinicaData.cor_marca = cor_marca;
-  aplicarBranding();
-  showToast('Cor da clínica salva!');
+  try{ await rwBrandPersist({cor_marca:value==='#555956'?null:value}); showToast('Cor da clínica salva!'); }
+  catch(e){ showToast(e.message,'error'); }
+  finally{ showLoading(false); }
+}
+async function salvarNomeMarca(){
+  const nome=document.getElementById('cfg-nome-cli')?.value.trim();
+  if(!nome || nome.length>120){ showToast('Informe o nome da clínica (até 120 caracteres).','warn'); return; }
+  showLoading(true);
+  try{ await rwBrandPersist({nome_cli:nome}); showToast('Nome da clínica salvo!'); }
+  catch(e){ showToast(e.message,'error'); }
+  finally{ showLoading(false); }
 }
 
 // ══════════════════════════════════════════════════════
@@ -1069,12 +1126,12 @@ async function secCriar(){
   if(!ok){ showToast(json.error||'Erro ao criar login.','error'); return; }
   document.getElementById('sec-email').value='';
   document.getElementById('sec-senha').value='';
-  showToast(json.reaproveitado ? 'Login reativado com a nova senha!' : 'Login da secretária criado!');
+  showToast('Login individual criado!');
   secCarregar();
 }
 async function secRemover(userId, email){
   if(!_titularDaClinica()){ showToast('Gestão da conta reservada ao titular da clínica.','warn'); return; }
-  if(!confirm(`Remover o acesso de ${email||'esta secretária'}? O login dela deixa de funcionar.`)) return;
+  if(!confirm(`Remover o acesso de ${email||'esta secretária'}? A conta perde o vínculo com esta clínica.`)) return;
   showLoading(true);
   const { ok, json } = await _secApi({ action:'remover', userId });
   showLoading(false);
@@ -1098,11 +1155,12 @@ async function secCarregar(){
   if(!el) return;
   const { ok, json } = await _secApi({ action:'listar' });
   if(!ok){ el.innerHTML = '<span style="color:#b33;">Não consegui listar agora.</span>'; return; }
-  const lista = json.secretarias || [];
+  const lista = (Array.isArray(json.secretarias)?json.secretarias:[]).filter(m=>/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(m?.userId||''));
   if(!lista.length){ el.innerHTML = '<span style="opacity:.7;">Nenhuma secretária cadastrada ainda.</span>'; return; }
   el.innerHTML = '<div style="font-weight:700;margin-bottom:6px;">Secretárias com acesso:</div>' + lista.map(s=>{
     const uid = escapeHtml(s.userId);
     const mail = escapeHtml(s.email||'');
+    const restrita=s.profissionaisSomenteLeitura===true;
     const inpId = 'sec-nova-'+s.userId;
     return `
     <div style="border:1px solid var(--rose-light);border-radius:8px;padding:8px 10px;margin-bottom:6px;">
@@ -1110,22 +1168,43 @@ async function secCarregar(){
         <span>${mail||'(sem e-mail)'}</span>
         <div style="display:flex;gap:6px;">
           <button class="btn-secondary" style="font-size:11px;padding:4px 8px;" onclick="secToggleTrocar('${uid}')"><i class="ti ti-key"></i> Trocar senha</button>
-          <button class="btn-danger" style="font-size:11px;padding:4px 8px;" onclick="secRemover('${uid}','${mail}')"><i class="ti ti-user-x"></i> Remover</button>
+          <button class="btn-danger" style="font-size:11px;padding:4px 8px;" data-rw-remover-membro="${uid}"><i class="ti ti-user-x"></i> Remover</button>
         </div>
       </div>
+      <label style="display:flex;align-items:center;gap:8px;margin:9px 0;"><input type="checkbox" data-rw-restringir-prof="${uid}" ${restrita?'checked':''}> Profissionais: somente consulta</label>
       <div id="sec-trocar-${uid}" style="display:none;margin-top:8px;padding-top:8px;border-top:1px dashed var(--rose-light);">
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
           <div style="position:relative;display:inline-block;">
             <input type="password" id="${inpId}" placeholder="Nova senha (mín. 6)" style="width:190px;padding:8px 34px 8px 12px;border:1px solid var(--rose-light);border-radius:8px;font-size:13px;box-sizing:border-box;"/>
             <button type="button" title="Mostrar/esconder senha" onclick="_toggleSenha('${inpId}', this)" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);border:none;background:none;cursor:pointer;color:var(--rose);padding:2px;line-height:1;"><i class="ti ti-eye"></i></button>
           </div>
-          <button class="btn-primary" style="font-size:12px;padding:8px 14px;" onclick="secTrocarSenha('${uid}','${mail}')"><i class="ti ti-check"></i> Salvar nova senha</button>
+          <button class="btn-primary" style="font-size:12px;padding:8px 14px;" data-rw-senha-membro="${uid}"><i class="ti ti-check"></i> Salvar nova senha</button>
           <button class="btn-secondary" style="font-size:12px;padding:8px 14px;" onclick="secToggleTrocar('${uid}')">Cancelar</button>
         </div>
         <div style="font-size:11px;color:var(--rose-text);margin-top:6px;opacity:.85;">Clique no olho pra ver a senha e anotar antes de passar pra ela.</div>
       </div>
     </div>`;
   }).join('');
+  for(const s of lista){
+    for(const button of el.querySelectorAll('[data-rw-remover-membro]')) if(button.dataset.rwRemoverMembro===s.userId) button.onclick=()=>secRemover(s.userId,s.email);
+    for(const button of el.querySelectorAll('[data-rw-senha-membro]')) if(button.dataset.rwSenhaMembro===s.userId) button.onclick=()=>secTrocarSenha(s.userId,s.email);
+    for(const choice of el.querySelectorAll('[data-rw-restringir-prof]')) if(choice.dataset.rwRestringirProf===s.userId) choice.onchange=()=>secPermissaoProfissionais(s.userId,choice);
+  }
+}
+
+async function secPermissaoProfissionais(userId, choice){
+  if(!_titularDaClinica()) return;
+  const next=choice.checked;
+  if(!confirm(next?'Impedir esta pessoa de editar profissionais?':'Restaurar a regra padrão de profissionais para esta pessoa?')){
+    choice.checked=!next; return;
+  }
+  choice.disabled=true;
+  try{
+    const {ok,json}=await _secApi({action:'permissao-profissionais',userId,somenteLeitura:next});
+    if(!ok || json.profissionaisSomenteLeitura!==next) throw new Error(json.error||'A permissão não foi confirmada.');
+    showToast('Permissão individual salva.');
+  }catch(e){ choice.checked=!next; showToast(e.message,'error'); }
+  finally{ choice.disabled=false; }
 }
 
 function secToggleTrocar(userId){
@@ -1871,7 +1950,7 @@ function renderProfissionais(){
   const c=document.getElementById('lista-profissionais');
   if(!c) return;
   // Profissionais são parte da operação da própria clínica; o dono principal não pode ser apagado.
-  const _sec = !clinicaId || !currentUser;
+  const _sec = !_podeEditarProfissional();
   document.querySelectorAll('.prof-add-only:not(#form-prof)').forEach(el=>{ el.style.display = _sec ? 'none' : ''; });
   c.innerHTML=profissionais.map(p=>`
     <div class="prof-card">
@@ -1880,7 +1959,7 @@ function renderProfissionais(){
         <div class="name">${escapeHtml(p.nome)}${p.principal?' <span class="badge-principal">Principal</span>':''}</div>
         <div class="meta">${escapeHtml(p.especialidade)}${p.cro?' · '+escapeHtml(p.cro):''}</div>
       </div>
-       ${(_sec||(_ehSecretaria()&&p.principal))?'':`<button class="btn-secondary" style="padding:6px 10px;" onclick="editarProfissional(${p.id})" title="Editar"><i class="ti ti-pencil"></i></button>`}
+       ${(!_podeEditarProfissional(p))?'':`<button class="btn-secondary" style="padding:6px 10px;" onclick="editarProfissional(${p.id})" title="Editar"><i class="ti ti-pencil"></i></button>`}
       ${(_sec||p.principal)?'':`<button class="btn-danger" style="padding:6px 10px;" onclick="removerProfissional(${p.id})"><i class="ti ti-trash"></i></button>`}
     </div>
   `).join('');
@@ -1888,6 +1967,7 @@ function renderProfissionais(){
 }
 
 async function adicionarProfissional(){
+  if(!_podeEditarProfissional()){ showToast('Seu acesso a profissionais é somente consulta.','warn'); return; }
   const nome=document.getElementById('p-nome').value.trim();
   const esp=document.getElementById('p-esp').value.trim();
   const cro=document.getElementById('p-cro').value.trim();
@@ -1907,7 +1987,7 @@ async function adicionarProfissional(){
 
 function editarProfissional(id){
   const p = profissionais.find(x=>x.id===id); if(!p) return;
-  if(_ehSecretaria()&&p.principal){ showToast('Somente o titular pode editar o profissional principal.','warn'); return; }
+  if(!_podeEditarProfissional(p)){ showToast('Você não tem permissão para editar este profissional.','warn'); return; }
   document.getElementById('p-nome').value = p.nome||'';
   document.getElementById('p-esp').value  = p.especialidade||'';
   document.getElementById('p-cro').value  = p.cro||'';
@@ -1920,14 +2000,16 @@ function editarProfissional(id){
 }
 
 async function salvarEdicaoProfissional(id){
-  if(_ehSecretaria()&&profissionais.find(p=>p.id===id)?.principal){ showToast('Somente o titular pode editar o profissional principal.','warn'); return; }
+  const alvo=profissionais.find(p=>p.id===id);
+  if(!alvo || !_podeEditarProfissional(alvo)){ showToast('Você não tem permissão para editar este profissional.','warn'); return; }
   const nome = document.getElementById('p-nome').value.trim();
   const esp  = document.getElementById('p-esp').value.trim();
   const cro  = document.getElementById('p-cro').value.trim();
   const cor  = document.getElementById('p-cor').value;
   if(!nome||!esp){ showToast('Preencha nome e especialidade.','warn'); return; }
   showLoading(true);
-  const { error } = await _sb.from('profissionais').update({nome, especialidade:esp, cro, cor}).eq('id',id);
+  const { error, data } = await _sb.from('profissionais').update({nome, especialidade:esp, cro, cor}).eq('id',id).eq('clinica_id',clinicaId).select('id').maybeSingle();
+  if(!error && !data){ showLoading(false); showToast('A atualização não foi autorizada ou o cadastro mudou.','warn'); return; }
   showLoading(false);
   if(error){ showToast('Erro: '+error.message,'error'); return; }
   profissionais = profissionais.map(p=> p.id===id ? {...p,nome,especialidade:esp,cro,cor} : p);
@@ -1942,11 +2024,14 @@ async function salvarEdicaoProfissional(id){
 }
 
 async function removerProfissional(id){
+  const alvo=profissionais.find(p=>p.id===id);
+  if(!alvo || !_podeEditarProfissional(alvo)){ showToast('Você não tem permissão para remover este profissional.','warn'); return; }
   if(profissionais.find(p=>p.id===id)?.principal){ showToast('O profissional principal não pode ser removido.','warn'); return; }
   if(agendamentos.some(a=>a.prof_id===id)){ showToast('Profissional possui agendamentos e não pode ser removido.','error'); return; }
   if(!confirm('Remover este profissional?')) return;
   showLoading(true);
-  const { error } = await _sb.from('profissionais').delete().eq('id',id);
+  const { error, data } = await _sb.from('profissionais').delete().eq('id',id).eq('clinica_id',clinicaId).select('id').maybeSingle();
+  if(!error && !data){ showLoading(false); showToast('A remoção não foi autorizada ou o cadastro mudou.','warn'); return; }
   showLoading(false);
   if(error){ showToast('Erro: '+error.message,'error'); return; }
   profissionais=profissionais.filter(p=>p.id!==id);
@@ -2173,7 +2258,7 @@ function renderPatientDetail(abaAtiva){
         <button class="pac-tab ${abaAtiva==='financeiro'?'active':''}" onclick="renderPatientDetail('financeiro')"><i class="ti ti-cash"></i> Financeiro</button>
         <button class="pac-tab ${abaAtiva==='termo'?'active':''}" onclick="renderPatientDetail('termo')"><i class="ti ti-file-signature"></i> Termo</button>
         <button class="pac-tab ${abaAtiva==='galeria'?'active':''}" onclick="renderPatientDetail('galeria')"><i class="ti ti-photo"></i> Galeria</button>
-        <button class="pac-tab ${abaAtiva==='timeline'?'active':''}" onclick="renderPatientDetail('timeline')"><i class="ti ti-timeline-event"></i> Timeline</button>
+        <button class="pac-tab ${abaAtiva==='timeline'?'active':''}" onclick="renderPatientDetail('timeline')"><i class="ti ti-timeline-event"></i> Prontuário</button>
       </div>
 
       <!-- ABA: DADOS -->
@@ -6678,7 +6763,8 @@ function calcPrecoManut(manutId, recalcInst){
 // ── PAINEL FINANCEIRO ──
 // ── HELPERS DE PERÍODO ──
 function _periodoPopularSelects(mesId, anoId, prefixo){
-  const anos = [...new Set(vendas.map(v=>(v.data||v.dataFinal||'').slice(0,4)).filter(Boolean))].sort().reverse();
+  const registros=prefixo==='fin'?[...vendas,...despesas]:vendas;
+  const anos = [...new Set(registros.map(v=>String(v.data||v.dataFinal||'').slice(0,4)).filter(a=>/^\d{4}$/.test(a)))].sort().reverse();
   const anoAtual = new Date().getFullYear().toString();
   if(!anos.includes(anoAtual)) anos.unshift(anoAtual);
   const mesAtual = (new Date().getMonth()+1).toString().padStart(2,'0');
@@ -6690,25 +6776,27 @@ function _periodoPopularSelects(mesId, anoId, prefixo){
   const selMes = document.getElementById(mesId);
   const selAno = document.getElementById(anoId);
   if(!selMes || !selAno) return;
-  const curMes = selMes.value || mesAtual;
-  const curAno = selAno.value || anoAtual;
-  selMes.innerHTML = '<option value="">Todos os meses</option>' + meses.map(([v,l])=>`<option value="${v}"${v===curMes?' selected':''}>${l}</option>`).join('');
-  selAno.innerHTML = '<option value="">Todos os anos</option>' + anos.map(a=>`<option value="${a}"${a===curAno?' selected':''}>${a}</option>`).join('');
-  if(!selMes.value) selMes.value = mesAtual;
-  if(!selAno.value) selAno.value = curAno;
+  // Vazio é uma seleção explícita de todo o histórico, não falta de seleção.
+  const curMes = selMes.options.length ? selMes.value : mesAtual;
+  const curAno = selAno.options.length ? selAno.value : anoAtual;
+  if(/^\d{4}$/.test(curAno)&&!anos.includes(curAno))anos.push(curAno);
+  selMes.innerHTML = '<option value="">Todos os meses</option>' + meses.map(([v,l])=>`<option value="${v}">${l}</option>`).join('');
+  selAno.innerHTML = '<option value="">Todos os anos</option>' + anos.map(a=>`<option value="${a}">${a}</option>`).join('');
+  selMes.value=curMes;
+  selAno.value=curAno;
 }
 function finSetPeriodo(modo){
   const sm = document.getElementById('fin-mes');
   const sa = document.getElementById('fin-ano');
   if(!sm||!sa) return;
-  if(modo==='tudo'){ sm.value=''; sa.value=''; }
+  if(modo==='tudo'){ if(!sm.options.length||!sa.options.length)_periodoPopularSelects('fin-mes','fin-ano','fin'); sm.value=''; sa.value=''; }
   renderFinanceiroDash();
 }
 function vendaSetPeriodo(modo){
   const sm = document.getElementById('venda-mes');
   const sa = document.getElementById('venda-ano');
   if(!sm||!sa) return;
-  if(modo==='tudo'){ sm.value=''; sa.value=''; }
+  if(modo==='tudo'){ if(!sm.options.length||!sa.options.length)_periodoPopularSelects('venda-mes','venda-ano','venda'); sm.value=''; sa.value=''; }
   renderVendas();
 }
 function _filtrarVendasPorPeriodo(lista, mesId, anoId){
@@ -6746,6 +6834,12 @@ function renderFinanceiroDash(){
   // Valor REALMENTE pago, não o total da venda — parcela ainda não recebida não é faturamento.
   const fat = fin.reduce((a,v)=>a+vendaValorPago(v),0);
   const despFin = _filtrarVendasPorPeriodo(despesas, 'fin-mes','fin-ano');
+  const rwFinView = document.getElementById('rw-fin-insights');
+  if(rwFinView){
+    rwFinView.hidden = !(_financeiroCarregado && currentUser && clinicaId && _finVerificado && window.RW_FIN_INSIGHTS);
+    if(rwFinView.hidden) rwFinView.textContent='';
+    else window.RW_FIN_INSIGHTS.render(rwFinView,{periodSales:fin,allSales:vendas,expenses:despFin,procedures:procs,feeConfig:taxasCfg,costFor:custoProc,paidFor:vendaValorPago,today:hoje()},_periodo);
+  }
   const totalDesp = despFin.reduce((a,d)=>a+(Number(d.valor)||0),0);
   const fatLiquido = fat - totalDesp;
   const ticket = fin.length ? fat/fin.length : 0;
@@ -7551,7 +7645,11 @@ async function _pdfLer(file, maxPaginas){
   }
   const comProduto = paginas.filter(x=>x.temProduto);
   if(comProduto.length){
-    const texto = comProduto.map(x=>`--- Página ${x.p} ---\n${x.texto}`).join('\n\n');
+    const texto = comProduto.map(x=>{
+      const inicio=x.texto.search(/DADOS DOS PRODUTOS|C[ÓO]D\.?\s*PROD/i);
+      const tabela=x.texto.slice(Math.max(0,inicio)).split(/\n\s*(?:DADOS ADICIONAIS|INFORMA[CÇ][ÕO]ES COMPLEMENTARES|RESERVADO AO FISCO)/i)[0];
+      return `--- Página ${x.p} ---\n${tabela}`;
+    }).join('\n\n');
     return { imagens: [], texto };
   }
   const imagens = [];
@@ -7567,10 +7665,13 @@ async function _pdfLer(file, maxPaginas){
 }
 
 async function nfLerArquivos(fileList){
+  const scope=clinicaId, user=currentUser?.id;
+  if(!scope||!user||!_financeiroCarregado) return;
   const brutos = [...(fileList||[])];
   const inputEl = document.getElementById('nf-input');
   if(inputEl) inputEl.value = '';
   if(!brutos.length) return;
+  if(!confirm('A leitura usa o serviço de IA para processar o PDF ou as imagens da nota. Envie só o documento necessário, sem prontuários ou dados de pacientes. Deseja continuar?')) return;
 
   showLoading(true);
   let arquivos;
@@ -7605,170 +7706,173 @@ async function nfLerArquivos(fileList){
     const resp = await fetch('/api/ler-nota-fiscal', {
       method:'POST',
       headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+(session?.access_token||'') },
-      body: JSON.stringify({ imagesBase64: base64s, textoPdf: textoPdf.slice(0, 80000) })
+      body: JSON.stringify({ clinicaId:scope, imagesBase64: base64s, textoPdf: textoPdf.slice(0, 80000) })
     });
     const json = await resp.json();
     showLoading(false);
     if(!resp.ok){ showToast(json.error||'Erro ao ler a nota.','error'); return; }
     if(json.aviso){ showToast(json.aviso,'warn'); return; }
     if(!json.itens || !json.itens.length){ showToast('Não consegui identificar produtos nessa nota — tente uma foto mais nítida, bem enquadrada.','warn'); return; }
-    nfAbrirRevisao(json.itens);
+    if(clinicaId===scope&&currentUser?.id===user) nfAbrirRevisao(json.itens);
   }catch(e){
     showLoading(false);
     showToast('Erro ao ler a nota: '+e.message,'error');
   }
 }
 
-function nfAbrirRevisao(itens){
-  const modal = document.createElement('div');
-  modal.className = 'modal-overlay';
-  modal.style.cssText = 'display:flex;align-items:flex-start;justify-content:center;padding:20px;overflow-y:auto;';
-  modal.innerHTML = `<div class="modal-box" style="max-width:640px;max-height:88vh;overflow-y:auto;padding:24px;">
-    <h3 style="font-size:15px;font-weight:800;color:var(--rose-dark);margin-bottom:6px;"><i class="ti ti-scan"></i> Revisar nota fiscal</h3>
-    <p style="font-size:12px;color:var(--rose-text);margin-bottom:16px;">Confira o material e a quantidade de cada linha antes de somar ao estoque. Linhas com ⚠️ começam desmarcadas. Confira a embalagem e digite a quantidade na unidade do estoque antes de marcar.</p>
-    <div id="nf-revisao-lista" style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px;"></div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button class="btn-secondary" id="nf-revisao-cancelar">Cancelar</button>
-      <button class="btn-primary" id="nf-revisao-confirmar"><i class="ti ti-check"></i> Adicionar ao estoque</button>
-    </div>
+async function nfAbrirRevisao(itens){
+  const cid=clinicaId, uid=currentUser?.id;
+  const current=()=>!!cid&&!!uid&&clinicaId===cid&&currentUser?.id===uid&&_financeiroCarregado;
+  if(!current()||!window.RW_INVOICE){showToast('Aguarde o estoque da clínica carregar.','warn');return;}
+  if(document.querySelector('.rw-receipt'))return;
+  const modal=document.createElement('div');
+  modal.className='modal-overlay';
+  modal.style.cssText='display:flex;align-items:flex-start;justify-content:center;padding:12px;overflow-y:auto';
+  modal.innerHTML=`<div class="modal-box rw-receipt" role="dialog" aria-modal="true" aria-labelledby="rw-receipt-title">
+    <h3 id="rw-receipt-title">Revisar entrada da nota fiscal</h3>
+    <p>Nada vem marcado. Confira cada material antes de incluir. Caixa e kit só viram unidades com a composição comprovada. Esta operação não altera preços, custos ou fórmulas.</p>
+    <div data-rows></div><div data-preview hidden class="rw-receipt-confirm" aria-live="polite"></div>
+    <div class="rw-receipt-actions"><button type="button" class="btn-secondary" data-close>Cancelar</button><button type="button" class="btn-primary" data-review>Conferir saldos</button><button type="button" class="btn-primary" data-apply hidden>Confirmar entrada</button></div>
   </div>`;
   document.body.appendChild(modal);
-
-  const lista = modal.querySelector('#nf-revisao-lista');
-  const matsAtivos = mats.filter(m=>!m.arquivado);
-  lista.innerHTML = itens.map((it,i)=>{
-    const semMatch = !it.material_id;
-    const avisoTxt = it.observacao ? it.observacao : (semMatch ? 'material não identificado — escolha manualmente' : '');
-    const opcoesMats = matsAtivos.map(m=>`<option value="${m.id}" ${m.id===it.material_id?'selected':''}>${escapeHtml(m.nome)} (${escapeHtml(m.unid||'unid')})</option>`).join('');
-    const nomeSugerido = String(it.produto_nota||'').replace(/'/g,'').slice(0,80);
-    return `<div style="border:1.5px solid ${semMatch||it.revisar_quantidade?'#f5c6cb':'var(--rose-light)'};border-radius:10px;padding:10px;">
-      <label style="display:flex;align-items:center;gap:6px;">
-        <input type="checkbox" id="nf-inc-${i}" ${it.material_id&&!it.revisar_quantidade?'checked':''}/>
-        <span style="font-size:12px;color:var(--rose-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(it.produto_nota)}">${escapeHtml(it.produto_nota)}${it.valor_unitario?` — ${fmtBRL(it.valor_unitario)}/${escapeHtml(it.material_unid||'unid')}`:''}</span>
-      </label>
-      <div style="font-size:11px;margin:4px 0 0 22px;">Na nota: ${escapeHtml(String(it.quantidade_nota ?? 'quantidade ilegível'))} ${escapeHtml(it.unidade_nota || '(unidade não lida)')}</div>
-      ${avisoTxt ? `<div style="font-size:10.5px;color:${semMatch?'#dc2626':'#856404'};font-weight:600;margin:3px 0 0 22px;">⚠️ ${escapeHtml(avisoTxt)}</div>` : ''}
-      <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;align-items:center;margin-left:22px;">
-        <select id="nf-mat-${i}" style="flex:1;min-width:160px;padding:6px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;">
-          <option value="">— escolher material —</option>
-          <option value="__novo__" style="font-weight:700;">+ Criar material novo</option>
-          ${opcoesMats}
-        </select>
-        <input type="number" id="nf-qtd-${i}" aria-label="Quantidade na unidade do estoque" placeholder="Qtd. estoque" value="${it.quantidade || ''}" min="0" step="0.01" style="width:80px;padding:6px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;text-align:right;"/>
+  const qs=s=>modal.querySelector(s), esc=escapeHtml, invoice=window.RW_INVOICE;
+  const active=mats.filter(m=>m&&!m.arquivado);
+  const fmt=n=>Number(n).toLocaleString('pt-BR',{maximumFractionDigits:3});
+  const input=(label,key,v='')=>`<label>${label}<input type="text" inputmode="decimal" data-${key} value="${esc(v)}" autocomplete="off" maxlength="18"></label>`;
+  const select=(id, label='Material do estoque')=>`<label>${label}<select data-mat><option value="">Escolha…</option>${active.map(m=>`<option value="${esc(m.id)}"${String(m.id)===String(id)?' selected':''}>${esc(m.nome)} (${esc(m.unid||'unid')})</option>`).join('')}</select></label>`;
+  const parsed=itens.slice(0,150).filter(x=>x&&x.produto_nota);
+  let busy=false, prepared=null, editRevision=0;
+  function row(it,i){
+    const unit=invoice.unit(it.unidade_nota), singleKit=!!it.kit_sem_composicao;
+    const pack=singleKit||['kit','cx','pct'].includes(unit);
+    const kitComponent=!!it.componente_kit;
+    const unavailable=singleKit||(!kitComponent&&pack&&unit==='kit');
+    const trusted=!it.revisar_quantidade&&Number(it.quantidade)>0;
+    const mode=kitComponent?'kit':pack?'box':'stock';
+    const boxCount=kitComponent?it.kits_nota:it.quantidade_nota;
+    const factor=kitComponent?it.unidades_por_kit:(it.unidades_por_embalagem??'');
+    return `<div class="rw-receipt-row" data-row="${i}" data-mode="${mode}">
+      <label><input type="checkbox" data-include${unavailable?' disabled':''}> Incluir · <strong>${esc(it.produto_nota)}</strong></label>
+      <small>Na nota: ${esc(it.quantidade_nota??'ilegível')} ${esc(it.unidade_nota||'unidade ilegível')}</small>
+      ${it.observacao?`<small class="rw-receipt-warning">${esc(it.observacao)}</small>`:''}
+      <div data-single class="rw-receipt-inputs"${unavailable?' hidden':''}>${select(it.material_id)}
+      ${mode==='stock'?input('Quantidade na unidade do estoque','qty',trusted?it.quantidade:''):input(kitComponent?'Kits na nota':'Caixas/pacotes na nota','qty',boxCount??'')+input('Unidades por embalagem','per',factor??'')}
       </div>
-      <div id="nf-novo-${i}" style="display:none;margin-top:6px;margin-left:22px;gap:6px;flex-wrap:wrap;background:var(--rose-lighter);border-radius:8px;padding:8px;">
-        <input type="text" id="nf-novo-nome-${i}" value="${escapeHtml(nomeSugerido)}" placeholder="Nome do material" style="flex:2;min-width:140px;padding:6px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;"/>
-        <input type="text" id="nf-novo-unid-${i}" list="unid-list" placeholder="Unidade (ml, unid...)" style="flex:1;min-width:100px;padding:6px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;"/>
-        <input type="text" id="nf-novo-cat-${i}" list="cats-list" placeholder="Categoria (opcional)" style="flex:1;min-width:100px;padding:6px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;"/>
-      </div>
+      ${pack&&!kitComponent?`<button type="button" class="btn-secondary" data-split>${unavailable?'Informar componentes do kit':'Desmembrar embalagem em componentes'}</button><div data-components hidden></div>`:''}
     </div>`;
-  }).join('');
-
-  // Ajusta o passo/arredondamento do campo de quantidade conforme a unidade
-  // do material selecionado em cada linha (mesma regra do resto do
-  // sistema — ver passoQtd/arredondarQtd) e auto-marca a linha quando a
-  // pessoa escolhe um material manualmente pra uma linha em dúvida. Quando
-  // escolhe "criar material novo", mostra o mini-formulário inline em vez
-  // de forçar a pessoa a cancelar, ir em Materiais cadastrar, e voltar.
-  itens.forEach((it,i)=>{
-    const sel = document.getElementById(`nf-mat-${i}`);
-    const qtdEl = document.getElementById(`nf-qtd-${i}`);
-    const incEl = document.getElementById(`nf-inc-${i}`);
-    const novoWrap = document.getElementById(`nf-novo-${i}`);
-    const novoUnidEl = document.getElementById(`nf-novo-unid-${i}`);
-    const syncPasso = ()=>{
-      const ehNovo = sel.value === '__novo__';
-      novoWrap.style.display = ehNovo ? 'flex' : 'none';
-      const unidRef = ehNovo ? novoUnidEl?.value : mats.find(x=>x.id===Number(sel.value))?.unid;
-      const passo = passoQtd(unidRef);
-      qtdEl.step = passo;
-      if(qtdEl.value!=='') qtdEl.value = arredondarQtd(qtdEl.value, unidRef);
-    };
-    sel?.addEventListener('change', ()=>{ qtdEl.value = ''; syncPasso(); incEl.checked = false; });
-    novoUnidEl?.addEventListener('input', syncPasso);
-    syncPasso();
+  }
+  qs('[data-rows]').innerHTML=parsed.map(row).join('');
+  function componentHtml(i,k){
+    return `<div class="rw-receipt-inputs" data-component>${select('', 'Material '+k)}${input('Unidades por embalagem','per')}</div>`;
+  }
+  const clear=()=>{editRevision++;prepared=null;qs('[data-preview]').hidden=true;qs('[data-apply]').hidden=true;};
+  modal.addEventListener('input',clear);
+  modal.addEventListener('change', ev=>{
+    clear();
+    const target=ev.target;
+    const wrap=target.closest('[data-row]');
+    if(!wrap||!target.matches('[data-mat]'))return;
+    wrap.querySelector('[data-include]').checked=false;
+    if(target.closest('[data-single]')&&wrap.dataset.mode==='stock')wrap.querySelector('[data-qty]').value='';
   });
-
-  const fechar = ()=>modal.remove();
-  modal.querySelector('#nf-revisao-cancelar').onclick = fechar;
-  modal.querySelector('#nf-revisao-confirmar').onclick = async ()=>{
-    // 1ª passada: só VALIDA, não cria nada ainda — se uma linha mais adiante
-    // tiver nome vazio, sair aqui evita deixar material órfão já criado de
-    // uma linha anterior (e duplicado de novo numa segunda tentativa).
-    for(let i=0;i<itens.length;i++){
-      if(!document.getElementById(`nf-inc-${i}`)?.checked) continue;
-      const sel = document.getElementById(`nf-mat-${i}`)?.value;
-      if(!sel || !(Number(document.getElementById(`nf-qtd-${i}`)?.value)>0)){
-        showToast('Confira o material e preencha a quantidade da linha '+(i+1)+'.','warn'); return;
-      }
-      if(sel === '__novo__'){
-        const nome = document.getElementById(`nf-novo-nome-${i}`)?.value.trim();
-        if(!nome){ showToast('Preencha o nome do material novo na linha "'+itens[i].produto_nota+'".','warn'); return; }
-      }
+  modal.addEventListener('click',ev=>{
+    const button=ev.target.closest('[data-split],[data-more]');
+    if(!button||busy)return;
+    clear();
+    const wrap=button.closest('[data-row]'), i=Number(wrap.dataset.row);
+    const components=wrap.querySelector('[data-components]');
+    if(button.matches('[data-split]')){
+      if(!components.hidden)return;
+      wrap.dataset.mode='split';
+      wrap.querySelector('[data-single]').hidden=true;
+      wrap.querySelector('[data-include]').disabled=false;
+      wrap.querySelector('[data-include]').checked=false;
+      components.hidden=false;
+      components.innerHTML=`<p>Digite a composição por embalagem. O saldo da embalagem original não será somado junto com os componentes.</p><div class="rw-receipt-inputs">${input('Embalagens na nota','kits',parsed[i].quantidade_nota??'')}</div><div data-parts>${componentHtml(i,1)}${componentHtml(i,2)}</div><button type="button" class="btn-secondary" data-more>Mais um componente</button>`;
+      button.hidden=true;
+    }else{
+      const parts=components.querySelector('[data-parts]');
+      if(parts.children.length<12)parts.insertAdjacentHTML('beforeend',componentHtml(i,parts.children.length+1));
+      if(parts.children.length>=12)button.disabled=true;
     }
-
-    const aplicar = [];
-    const materiaisNovos = [];
-    // Duas linhas criando material novo com o MESMO nome (ex: mesmo produto
-    // genérico em 2 páginas da nota) viram um material só, não duplicado.
-    const novosPorNome = new Map();
-    for(let i=0;i<itens.length;i++){
-      if(!document.getElementById(`nf-inc-${i}`)?.checked) continue;
-      const it = itens[i];
-      const selVal = document.getElementById(`nf-mat-${i}`)?.value||'';
-      const qtd = Number(document.getElementById(`nf-qtd-${i}`)?.value)||0;
-      if(!qtd || qtd<=0) continue;
-      let matId;
-      if(selVal === '__novo__'){
-        const nome = document.getElementById(`nf-novo-nome-${i}`)?.value.trim();
-        const chaveNome = _norm(nome);
-        if(novosPorNome.has(chaveNome)){
-          matId = novosPorNome.get(chaveNome);
-        } else {
-          const unid = document.getElementById(`nf-novo-unid-${i}`)?.value.trim() || 'unid';
-          const cat  = document.getElementById(`nf-novo-cat-${i}`)?.value.trim() || 'Geral';
-          const custoUnit = 0; // não reaproveita preço convertido para outro material/unidade
-          matId = nextMatId++;
-          const novoMat = { id:matId, nome, cat, unid, qtde:1, preco:custoUnit, custo:custoUnit };
-          mats.push(novoMat);
-          materiaisNovos.push(novoMat);
-          novosPorNome.set(chaveNome, matId);
+  });
+  function chosen(){
+    const result=[], groupCount=new Map();
+    for(const wrap of modal.querySelectorAll('[data-row]')){
+      const i=Number(wrap.dataset.row),it=parsed[i];
+      const read=(el,key)=>el.querySelector('[data-'+key+']')?.value;
+      const include=wrap.querySelector('[data-include]').checked;
+      if(it.componente_kit){
+        const key=String(it.grupo_kit);
+        const n=groupCount.get(key)||{all:0,selected:0};
+        n.all++;if(include)n.selected++;
+        groupCount.set(key,n);
+      }
+      if(!include)continue;
+      const mode=wrap.dataset.mode;
+      if(mode==='split'){
+        for(const node of wrap.querySelectorAll('[data-component]')){
+          result.push({id:read(node,'mat'),mode:'kit',qty:read(wrap,'kits'),per:read(node,'per'),group:'manual-'+i});
         }
-      } else {
-        matId = Number(selVal)||0;
+      }else{
+        result.push({id:read(wrap,'mat'),mode,qty:read(wrap,'qty'),per:read(wrap,'per'),group:it.componente_kit?'ia-'+it.grupo_kit:null});
       }
-      if(matId) aplicar.push({matId, qtd, valorUnit: Number(it.material_id) === matId ? it.valor_unitario : null});
     }
-    if(!aplicar.length){ showToast('Marque ao menos um item com material e quantidade.','warn'); return; }
-    showLoading(true);
-    const materiaisComMudancaPreco = [];
-    aplicar.forEach(({matId,qtd,valorUnit})=>{
-      const m = mats.find(x=>x.id===matId);
-      const atual = estoque[matId] || {atual:0,min:0,compra:0};
-      estoque[matId] = {...atual, atual: arredondarQtd((Number(atual.atual)||0) + qtd, m?.unid)};
-      // Guarda o preço da compra no histórico do material — é exatamente
-      // pra isso que serve ler a nota, não só pra somar quantidade. Material
-      // recém-criado já entra com esse mesmo preço como primeiro ponto do
-      // histórico (dentro de matRegistrarPreco).
-      if(m && valorUnit){
-        // Mesmo material pode aparecer em mais de uma linha da nota (achado
-        // real: luva com preço levemente diferente em 2 linhas da mesma
-        // compra) — cada linha registra seu próprio ponto no histórico,
-        // mas só entra UMA vez na lista do aviso, não duplicado.
-        const mudou = matRegistrarPreco(m, Number(valorUnit), 'nota_fiscal');
-        if(mudou && !materiaisComMudancaPreco.some(x=>x.id===m.id)) materiaisComMudancaPreco.push(m);
+    if([...groupCount.values()].some(n=>n.selected>0&&n.selected!==n.all))throw Error('Para receber um kit sugerido, confira e marque todos os seus componentes.');
+    return result;
+  }
+  function setBusy(v){busy=v;modal.querySelectorAll('button').forEach(b=>{if(!b.matches('[data-more]'))b.disabled=v;});}
+  const readJson=(value, fallback)=>value==null?fallback:typeof value==='string'?JSON.parse(value):value;
+  qs('[data-close]').onclick=()=>{if(!busy)modal.remove();};
+  qs('[data-review]').onclick=async()=>{
+    if(busy||!current())return;clear();setBusy(true);let stage='validação';const editAtReview=editRevision;
+    try {
+      const rows=chosen();
+      invoice.plan(rows,active,estoque,arredondarQtd,unidEhInteira);
+      stage='leitura';
+      const {data,error}=await _sb.from('financeiro_config').select('id,updated_at,mats,estoque').eq('clinica_id',cid).limit(2);
+      if(error||!current()||!Array.isArray(data)||data.length!==1||!data[0].updated_at)throw Error('Saldo não confirmado. Recarregue o estoque e revise a nota.');
+      const base=data[0], dbMats=readJson(base.mats,[]), dbStock=readJson(base.estoque,{});
+      if(!Array.isArray(dbMats)||!dbStock||typeof dbStock!=='object'||Array.isArray(dbStock))throw Error('Não consegui ler o estoque cadastrado.');
+      const expected=new Map(active.map(m=>[String(m.id),m]));
+      for(const r of rows){
+        const m=dbMats.find(x=>String(x.id)===String(r.id)), old=expected.get(String(r.id));
+        if(!m||m.arquivado||m.nome!==old?.nome||m.unid!==old?.unid)throw Error('O cadastro de materiais mudou. Recarregue a tela para conferir antes de continuar.');
       }
-    });
-    const err = await saveFinanceiro();
-    showLoading(false);
-    if(err){ showToast('Erro ao salvar estoque: '+err.message,'error'); return; }
-    fechar();
-    renderEstoque(); renderMats();
-    showToast(`Estoque atualizado! ${aplicar.length} ${aplicar.length>1?'itens adicionados':'item adicionado'}.`);
-    nfAvisarMudancaPreco(materiaisComMudancaPreco, ()=>{
-      if(materiaisNovos.length) nfPerguntarVincularInsumo(materiaisNovos);
-    });
+      const plan=invoice.plan(rows,dbMats,dbStock,arredondarQtd,unidEhInteira);
+      if(editAtReview!==editRevision)return;
+      prepared={id:base.id,revision:base.updated_at,...plan};
+      const box=qs('[data-preview]');
+      box.innerHTML=`<h4>Saldo atual + entrada = saldo final</h4>${plan.summary.map(r=>`<p>${esc(r.nome)} (${esc(r.unid)})<br><span class="rw-receipt-counts">${fmt(r.before)} + ${fmt(r.delta)} = ${fmt(r.after)}</span></p>`).join('')}<p>Confira os saldos antes de confirmar. Esta é uma entrada, não uma substituição do saldo.</p>`;
+      box.hidden=false;qs('[data-apply]').hidden=false;box.scrollIntoView({block:'nearest'});
+    } catch(e){showToast(stage==='validação'||/cadastro|confere|Saldo/i.test(e.message)?e.message:'Não consegui confirmar o saldo. Nenhuma entrada foi gravada.','warn');}
+    finally{setBusy(false);}
   };
+  qs('[data-apply]').onclick=async()=>{
+    if(busy||!prepared||!current())return;
+    // Once attempted, freeze this review: a network error may be ambiguous.
+    const p=prepared;setBusy(true);
+    modal.querySelectorAll('input,select').forEach(el=>el.disabled=true);
+    let unlock;
+    try{
+      while(_saveLock)await _saveLock;
+      if(!current())throw Error('Sessão mudou.');
+      _saveLock=new Promise(r=>{unlock=r;});
+      const {data,error}=await _sb.from('financeiro_config')
+        .update({estoque:JSON.stringify(p.stock),updated_at:new Date(Math.max(Date.now(),Date.parse(p.revision)+1)).toISOString()})
+        .eq('clinica_id',cid).eq('id',p.id).eq('updated_at',p.revision).select('id,estoque');
+      if(error||!current()||!Array.isArray(data)||data.length!==1)throw Error('Entrada não confirmada.');
+      const stock=readJson(data[0].estoque,{});
+      if(!p.summary.every(r=>Number(stock[r.id]?.atual)===r.after))throw Error('Saldo não confirmado.');
+      estoque=stock;
+      modal.remove();renderEstoque();
+      showToast('Entrada confirmada. Preços e custos não foram alterados.');
+    }catch(e){
+      modal.remove();
+      showToast('Não consegui confirmar a entrada. Confira o estoque atualizado antes de tentar de novo.','warn');
+    }finally{if(unlock){unlock();_saveLock=null;}}
+  };
+  qs('[data-close]').focus();
 }
 
 // ── AVISO DE MUDANÇA DE PREÇO EM INSUMO DE PROCEDIMENTO ────────────────────
@@ -13500,13 +13604,7 @@ async function renderConfiguracoes(){
   document.getElementById('cfg-telefone').value  = clinicaData.telefone  || '';
   document.getElementById('cfg-endereco').value  = clinicaData.endereco  || cfg.endereco  || '';
   document.getElementById('cfg-maps-link').value = clinicaData.maps_link || cfg.maps_link || '';
-  const corEl = document.getElementById('cfg-cor-marca');
-  if(corEl) corEl.value = clinicaData.cor_marca || '#555956';
-  const logoPrev = document.getElementById('cfg-logo-preview');
-  if(logoPrev){
-    if(clinicaData.logo_url){ logoPrev.src = clinicaData.logo_url; logoPrev.style.display=''; }
-    else { logoPrev.style.display='none'; logoPrev.src=''; }
-  }
+  rwBrandCancelPreview();
   const lembreteEl = document.getElementById('cfg-lembrete-min');
   if(lembreteEl) lembreteEl.value = String(clinicaData.lembrete_minutos || cfg.lembrete_minutos || 15);
   const recallEl = document.getElementById('cfg-recall-meses');
@@ -13653,13 +13751,12 @@ async function salvarConfiguracoes(){
   const telefone  = document.getElementById('cfg-telefone').value.trim();
   const endereco  = document.getElementById('cfg-endereco').value.trim();
   const maps_link = document.getElementById('cfg-maps-link').value.trim();
-  const cor_marca = document.getElementById('cfg-cor-marca')?.value || null;
   const lembreteEl = document.getElementById('cfg-lembrete-min');
   const lembrete_minutos = lembreteEl ? parseInt(lembreteEl.value)||15 : 15;
   if(!nome_cli){ showToast('Preencha o nome da clínica.','warn'); return; }
   showLoading(true);
   const updateData = { nome_cli, nome_resp, telefone };
-  let { error } = await _sb.from('clinicas').update({ ...updateData, endereco, maps_link, cor_marca, lembrete_minutos }).eq('id', clinicaId);
+  let { error } = await _sb.from('clinicas').update({ ...updateData, endereco, maps_link, lembrete_minutos }).eq('id', clinicaId);
   if(error && error.message && (error.message.includes('endereco') || error.message.includes('maps_link') || error.message.includes('cor_marca') || error.message.includes('lembrete_minutos'))){
     ({ error } = await _sb.from('clinicas').update(updateData).eq('id', clinicaId));
   }
@@ -13669,7 +13766,6 @@ async function salvarConfiguracoes(){
   clinicaData.telefone  = telefone;
   clinicaData.endereco  = endereco;
   clinicaData.maps_link = maps_link;
-  clinicaData.cor_marca = cor_marca;
   clinicaData.lembrete_minutos = lembrete_minutos;
   const el = document.getElementById('header-clinica');
   if(el) el.textContent = nome_cli;
@@ -14739,67 +14835,70 @@ const GALERIA_BUCKET = 'galeria';
 async function _galeriaEnsureBucket(){ return true; }
 
 // ── TIMELINE DO PACIENTE ──
-function renderTimeline(pacId){
-  const container = document.getElementById('pac-timeline-body');
-  if(!container) return;
-  const p = pacientes.find(pt=>pt.id===pacId);
-  if(!p){ container.innerHTML=''; return; }
-  const events = [];
-  events.push({date:p.created_at||'',type:'cadastro',icon:'ti-user-plus',color:'#7b1fa2',title:'Cadastro do paciente',detail:''});
-  if(p.anamnese && Object.keys(p.anamnese).length>0){
-    events.push({date:p.updated_at||p.created_at||'',type:'anamnese',icon:'ti-clipboard-heart',color:'#2e7d32',title:'Anamnese preenchida',detail:p.anamnese.queixa?'Queixa: '+p.anamnese.queixa.slice(0,80):''});
-  }
-  if(p._anamneseLink){
-    events.push({date:p._anamneseLink.created_at||'',type:'link',icon:'ti-send',color:'#1e40af',title:'Link de anamnese enviado',detail:p._anamneseLink.used_at?'Preenchido pelo paciente':'Aguardando preenchimento'});
-  }
-  agendamentos.filter(a=>a.paciente_id===pacId).forEach(a=>{
-    const st = (agGetStatus(a)||'').toLowerCase();
-    const stLabel = st==='compareceu'?'Compareceu':st==='faltou'?'Faltou':st==='confirmado'?'Confirmado':st==='cancelado'?'Cancelado':st==='remarcado'?'Remarcado':'Agendado';
-    const stColor = st==='compareceu'?'#2e7d32':st==='faltou'?'#dc2626':st==='confirmado'?'#1e40af':'#e08a20';
-    events.push({date:a.data+'T'+(a.horario||'00:00'),type:'agendamento',icon:'ti-calendar',color:stColor,title:`Consulta: ${a.procedimento||'Geral'}`,detail:`${a.prof_nome||''} — ${stLabel}`});
+// ── PRONTUÁRIO INTEGRADO DO PACIENTE ──
+async function renderTimeline(pacId){
+  const container=document.getElementById('pac-timeline-body');
+  const p=pacientes.find(pt=>pt.id===pacId);
+  const cid=clinicaId,uid=currentUser?.id,pr=window.RWProntuario;
+  if(!container||!p||!cid||!uid||selectedPatientId!==pacId||!pr) return;
+  const active=()=>container.isConnected&&document.getElementById('pac-timeline-body')===container
+    &&selectedPatientId===pacId&&clinicaId===cid&&currentUser?.id===uid;
+  container.innerHTML='<section class="rw-prontuario" aria-label="Prontuário integrado">'
+    +'<div class="rw-prontuario-head"><h2>Prontuário integrado</h2><p>Reúna os registros clínicos, imagens e etapas do atendimento deste paciente.</p>'
+    +'<nav class="rw-prontuario-actions" aria-label="Atalhos do prontuário">'
+    +'<button class="btn-secondary" type="button" data-rw-prontuario-tab="odonto">Odontograma</button>'
+    +'<button class="btn-secondary" type="button" data-rw-prontuario-tab="galeria">Fotos e radiografias</button>'
+    +'<button class="btn-secondary" type="button" data-rw-prontuario-tab="historico">Anotações clínicas</button>'
+    +'<button class="btn-secondary" type="button" data-rw-prontuario-tab="plano">Plano de tratamento</button>'
+    +'</nav></div><div class="rw-prontuario-content" aria-busy="true">'
+    +'<p class="rw-prontuario-status" role="status">Carregando linha do tempo…</p></div></section>';
+  const allowedTabs=new Set(['odonto','galeria','historico','plano','info','anamnese','procs','orcamentos','financeiro']);
+  let events=[],group='todos',limit=40;
+  const content=container.querySelector('.rw-prontuario-content');
+  const draw=()=>{
+    if(!active())return;
+    const list=pr.renderEvents(events,group,limit);
+    const results=content.querySelector('.rw-prontuario-results');
+    results.innerHTML=list.html||'<p class="rw-prontuario-status">Nenhum registro nesta categoria.</p>';
+    if(list.total>limit)results.insertAdjacentHTML('beforeend','<button type="button" data-rw-prontuario-more class="btn-secondary rw-prontuario-more">Mostrar mais registros</button>');
+    content.querySelector('.rw-prontuario-count').textContent=list.total+' registro(s) nesta seleção';
+    content.querySelectorAll('[data-rw-prontuario-group]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.rwProntuarioGroup===group)));
+  };
+  container.onclick=e=>{
+    if(!active())return;
+    const b=e.target.closest('button');
+    if(!b||!container.contains(b))return;
+    const tab=b.dataset.rwProntuarioTab,key=b.dataset.rwProntuarioGroup;
+    if(allowedTabs.has(tab))renderPatientDetail(tab);
+    else if(b.hasAttribute('data-rw-prontuario-retry'))renderTimeline(pacId);
+    else if(key==='todos'||Object.hasOwn(pr.groupNames,key)){group=key;limit=40;draw();}
+    else if(b.hasAttribute('data-rw-prontuario-more')){limit+=40;draw();}
+  };
+  // Nenhuma leitura do storage público/URL assinada; apenas metadados do
+  // prefixo já usado na Galeria. Escopo de clínica e paciente também nas tabelas.
+  const requests=[
+    ['Evolução',()=>_sb.from('atendimentos_odonto').select('paciente_id,data,procedimentos,obs,profissional_nome,dentes_tratados')
+      .eq('clinica_id',cid).eq('paciente_id',pacId).order('data',{ascending:false}).limit(150)],
+    ['Odontograma',()=>_sb.from('procedimentos_dentes').select('paciente_id,dente,data,condicao,procedimento,obs')
+      .eq('clinica_id',cid).eq('paciente_id',pacId).order('data',{ascending:false}).limit(100)],
+    ['Imagens',()=>_sb.storage.from(GALERIA_BUCKET).list(cid+'/'+pacId,{limit:200,sortBy:{column:'created_at',order:'desc'}})]
+  ];
+  const outcomes=await Promise.allSettled(requests.map(([,query])=>Promise.resolve().then(query)));
+  if(!active())return;
+  const errors=[];
+  const [attendances,teeth,files]=outcomes.map((result,i)=>{
+    if(result.status!=='fulfilled'||result.value?.error||!Array.isArray(result.value?.data)){errors.push(requests[i][0]);return [];}
+    return result.value.data;
   });
-  vendas.filter(v=>v.pacienteId===pacId).forEach(v=>{
-    const desc = (v.itens||[]).map(i=>i.nome).filter(Boolean).join(', ')||'Venda';
-    if(v.status==='orcamento'){
-      const stResp = v.statusResposta==='aprovado_pac'?'Aprovado':v.statusResposta==='recusado'?'Recusado':v.statusResposta==='pensando'?'Pensando':'Aguardando';
-      events.push({date:v.data||'',type:'orcamento',icon:'ti-receipt',color:'#e08a20',title:'Orçamento: '+desc.slice(0,60),detail:`${fmtBRL(v.total||0)} — ${stResp}`});
-    } else if(v.status==='finalizada'){
-      events.push({date:v.dataFinal||v.data||'',type:'venda',icon:'ti-cash',color:'#2e7d32',title:'Venda: '+desc.slice(0,60),detail:fmtBRL(v.total||0)});
-      (v.pagamentos||[]).forEach(pg=>{
-        events.push({date:pg.data||v.dataFinal||v.data||'',type:'pagamento',icon:'ti-coin',color:'#1565c0',title:'Pagamento recebido',detail:`${fmtBRL(pg.valor)} — ${pg.forma==='pix'?'PIX':pg.forma==='credito'?'Cartão':pg.forma==='debito'?'Débito':'Dinheiro'}`});
-      });
-    }
-  });
-  (p.prontuarios||[]).forEach(pr=>{
-    events.push({date:pr.data||pr.created_at||'',type:'prontuario',icon:'ti-stethoscope',color:'#d4735a',title:pr.procedimento||'Procedimento',detail:`${pr.prof_nome||''} ${pr.dente?'Dente '+pr.dente:''}`});
-  });
-  events.sort((a,b)=>new Date(b.date||0)-new Date(a.date||0));
-  if(!events.length){
-    container.innerHTML='<div style="text-align:center;color:var(--rose-text);padding:30px;font-size:13px;">Nenhum evento registrado.</div>';
-    return;
-  }
-  let lastMonth='';
-  let html='<div style="position:relative;padding-left:28px;">';
-  html+='<div style="position:absolute;left:10px;top:0;bottom:0;width:2px;background:var(--rose-light);"></div>';
-  events.forEach(ev=>{
-    const dt = ev.date ? new Date(ev.date) : null;
-    const month = dt ? dt.toLocaleDateString('pt-BR',{month:'long',year:'numeric'}) : '';
-    if(month && month!==lastMonth){
-      lastMonth=month;
-      html+=`<div style="font-size:11px;font-weight:700;color:var(--rose);text-transform:uppercase;letter-spacing:.5px;margin:16px 0 8px -28px;padding-left:28px;">${month}</div>`;
-    }
-    const dtFmt = dt ? dt.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+(dt.getHours()?` ${dt.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}`:'') : '—';
-    html+=`<div style="position:relative;margin-bottom:12px;padding:10px 14px;background:#fff;border:1px solid var(--rose-light);border-radius:10px;">
-      <div style="position:absolute;left:-23px;top:12px;width:12px;height:12px;border-radius:50%;background:${ev.color};border:2px solid #fff;box-shadow:0 0 0 1px var(--rose-light);"></div>
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:2px;">
-        <span style="font-size:13px;font-weight:700;color:${ev.color};display:flex;align-items:center;gap:6px;"><i class="ti ${ev.icon}" style="font-size:14px;"></i> ${escapeHtml(ev.title)}</span>
-        <span style="font-size:11px;color:var(--rose-text);white-space:nowrap;margin-left:8px;">${dtFmt}</span>
-      </div>
-      ${ev.detail?`<div style="font-size:12px;color:var(--rose-text);margin-top:2px;">${escapeHtml(ev.detail)}</div>`:''}
-    </div>`;
-  });
-  html+='</div>';
-  container.innerHTML=html;
+  events=pr.eventsOf({patient:p,appointments:agendamentos,sales:vendas,attendances,teeth,files,statusOf:agGetStatus,formatMoney:fmtBRL});
+  content.setAttribute('aria-busy','false');
+  content.innerHTML='<div class="rw-prontuario-filters" aria-label="Filtrar linha do tempo">'
+    +Object.entries({todos:'Tudo',...pr.groupNames}).map(([key,label])=>'<button type="button" class="btn-secondary" data-rw-prontuario-group="'+key+'" aria-pressed="false">'+label+'</button>').join('')
+    +'</div><p class="rw-prontuario-count rw-prontuario-status" role="status"></p>'
+    +(errors.length?'<div class="rw-prontuario-warning" role="status">Não foi possível carregar: '+errors.join(', ')+'. Os outros registros continuam disponíveis. <button type="button" data-rw-prontuario-retry class="btn-secondary">Tentar novamente</button></div>':'')
+    +(attendances.length>=150||teeth.length>=100||files.length>=200?'<p class="rw-prontuario-status">Mostrando os registros mais recentes. Consulte as abas de origem para o histórico completo disponível.</p>':'')
+    +'<div class="rw-prontuario-results"></div>';
+  draw();
 }
 
 // ── FINANCEIRO PACIENTE ──

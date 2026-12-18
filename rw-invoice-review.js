@@ -1,0 +1,73 @@
+/* Invoice receipt planning. Pure, no network/storage. Also usable from Node tests. */
+(function(root,factory){
+  const api=factory();
+  if(typeof module==='object'&&module.exports) module.exports=api;
+  else root.RW_INVOICE=api;
+})(typeof window==='undefined'?globalThis:window, function(){
+  'use strict';
+  const norm = s => String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+  const unit = s => {
+    const n=norm(s).replace(/[^a-z]/g,'');
+    if(['un','uni','und','unid','unidade','unidades','pc','pcs','peca','pecas'].includes(n))return 'un';
+    if(['cx','caixa','caixas'].includes(n))return 'cx';
+    if(['pct','pacote','pacotes'].includes(n))return 'pct';
+    if(['kit','kits','combo','combos'].includes(n))return 'kit';
+    return n;
+  };
+  const num=s=>typeof s==='number'?s:(/^\d+(?:[.,]\d+)?$/.test(String(s).trim())?Number(String(s).trim().replace(',','.')):NaN);
+  const valid=n=>Number.isFinite(n)&&n>0&&n<=1000000;
+  function amount(q, mode, per, materialUnit){
+    q=num(q);per=num(per);
+    if(!valid(q))throw Error('Informe a quantidade da nota.');
+    if(mode==='unit'){
+      if(unit(materialUnit)!=='un'||!Number.isSafeInteger(q))throw Error('Quantidade em unidades exige material contado por unidade e número inteiro.');
+      return q;
+    }
+    if(!['box','kit'].includes(mode)||unit(materialUnit)!=='un'||!Number.isSafeInteger(q)||!Number.isSafeInteger(per)||!valid(per)||!valid(q*per))
+      throw Error('Confira o número inteiro de embalagens e unidades por embalagem e selecione material em unidades.');
+    return q*per;
+  }
+  function plan(rows, mats, stock, round, integer) {
+    if(!Array.isArray(rows)||!rows.length)throw Error('Marque ao menos uma linha e confira suas quantidades.');
+    const byId=new Map((mats||[]).filter(m=>m&&!m.arquivado).map(m=>[String(m.id),m]));
+    const deltas=new Map();
+    const groups=new Map();
+    for(const r of rows){
+      const m=byId.get(String(r.id));if(!m)throw Error('Selecione um material existente e ativo em cada linha.');
+      const q=r.mode==='stock'?num(r.qty):amount(r.qty,r.mode,r.per,m.unid);
+      if(!valid(q)||((integer(m.unid)||unit(m.unid)==='un')&&!Number.isSafeInteger(q))||Math.abs(round(q,m.unid)-q)>1e-8)
+        throw Error('Quantidade incompatível com a unidade do estoque de '+m.nome+'.');
+      if(r.group){
+        const set=groups.get(r.group)||new Set();
+        if(set.has(String(m.id)))throw Error('Use materiais diferentes para cada componente do kit.');
+        set.add(String(m.id));groups.set(r.group,set);
+      }
+      deltas.set(String(m.id),(deltas.get(String(m.id))||0)+q);
+    }
+    const next={...stock};
+    const summary=[];
+    for(const [id,delta] of deltas){
+      const m=byId.get(id);const entry=stock[id]??{atual:0,min:0,compra:0};
+      if(!entry||typeof entry!=='object'||Array.isArray(entry))throw Error('Saldo inválido para '+m.nome+'.');
+      const before=Number(entry.atual??0);if(!Number.isFinite(before)||before<0)throw Error('Confira o saldo cadastrado de '+m.nome+'.');
+      const after=round(before+delta,m.unid);
+      if(!Number.isFinite(after)||after<=before||!valid(delta))throw Error('Confira a quantidade total de '+m.nome+'.');
+      next[id]={...entry,atual:after};
+      summary.push({id,nome:m.nome,unid:m.unid||'unid',before,delta:round(delta,m.unid),after});
+    }
+    return {stock:next,summary};
+  }
+
+  function pendencias({agenda, vendas, mats, estoque, hoje, status, financeiro}){
+    const list=Array.isArray(agenda)?agenda:null;
+    const manageable=(list||[]).filter(a=>a?.data===hoje&&!['cancelado','faltou','remarcado','compareceu'].includes(status(a)));
+    const rows=[{title:'Consultas hoje',count:list?manageable.length:null,target:'agendar'},
+      {title:'A confirmar hoje',count:list?manageable.filter(a=>status(a)!=='confirmado').length:null,target:'agendar'}];
+    if(financeiro){
+      rows.push({title:'Orçamentos em aberto',count:Array.isArray(vendas)?vendas.filter(v=>v?.status==='orcamento').length:null,target:'vendas_fin'},
+        {title:'Materiais no mínimo ou abaixo',count:Array.isArray(mats)&&estoque?mats.filter(m=>!m?.arquivado&&Number(estoque[m.id]?.min)>0&&Number(estoque[m.id]?.atual)<=Number(estoque[m.id].min)).length:null,target:'estoque_fin'});
+    }
+    return rows;
+  }
+  return {unit,amount,plan,pendencias};
+});

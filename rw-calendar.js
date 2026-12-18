@@ -71,6 +71,127 @@
     }container.append(grid);
     const hint=node('p','rw-cal-small rw-cal-month-hint','Toque em um dia para ver seus atendimentos ou agendar uma consulta.');container.append(hint);
   }
+
+  // A agenda comercial lê o estado já carregado. Nunca envia mensagens,
+  // altera registros ou inclui informações de tratamento no rascunho.
+  const queueState={scope:'',open:''};
+  const scopeKey=()=>clinicaId && currentUser?.id ? String(clinicaId)+'|'+String(currentUser.id) : '';
+  function sameClinic(row){
+    return !!clinicaId && row?.clinica_id!=null && String(row.clinica_id)===String(clinicaId);
+  }
+  function phoneForDraft(value){
+    const raw=String(value||'').trim();
+    if(!/^\+?[0-9() .-]+$/.test(raw))return '';
+    const digits=raw.replace(/\D/g,'');
+    // Um número local com DDD 55 ainda precisa do código do país.
+    const mobile=/^[1-9]\d(?:[2-5]\d{7}|9\d{8})$/;
+    if(!raw.startsWith('+')&&mobile.test(digits))return '55'+digits;
+    if(digits.startsWith('55')&&mobile.test(digits.slice(2)))return digits;
+    return '';
+  }
+  function shortDate(iso){
+    return /^\d{4}-\d{2}-\d{2}$/.test(String(iso||''))?String(iso).split('-').reverse().join('/'):'';
+  }
+  function queueAppointments(){
+    const today=hoje(),tomorrow=calISO(offset(dateAt(today),1)),prof=chosenProf();
+    return agendamentos.filter(a=>sameClinic(a)&&[today,tomorrow].includes(a.data)&&['agendado','confirmado'].includes(state(a))&&(prof===null||String(a.prof_id)===String(prof)))
+      .slice().sort((a,b)=>a.data.localeCompare(b.data)||time(a).localeCompare(time(b)));
+  }
+  function quoteAccess(){
+    return typeof _titularDaClinica==='function'&&_titularDaClinica()&&typeof _financeiroCarregado!=='undefined'&&_financeiroCarregado;
+  }
+  function quoteGroups(){
+    if(!quoteAccess())return [];
+    const patients=new Map(pacientes.filter(p=>sameClinic(p)&&!p.arquivado&&p.id!=null).map(p=>[String(p.id),p]));
+    const groups=new Map();
+    for(const sale of vendas){
+      if(sale?.status!=='orcamento'||sale.pacienteId==null||!Array.isArray(sale.itens)||!sale.itens.length)continue;
+      const id=String(sale.pacienteId),patient=patients.get(id);if(!patient)continue;
+      // As vendas vêm do registro financeiro já carregado para a clínica.
+      // Caso uma linha também carregue um escopo próprio, ele deve conferir.
+      const rowClinic=sale.clinica_id??sale.clinicaId;if(rowClinic!=null&&String(rowClinic)!==String(clinicaId))continue;
+      if(!groups.has(id))groups.set(id,{patient,count:0,valid:0,oldest:'9999-99-99'});
+      const group=groups.get(id);group.count++;
+      const date=String(sale.data||'').slice(0,10),validade=String(sale.validade||'').slice(0,10);
+      if(shortDate(date)&&date<group.oldest)group.oldest=date;
+      if(!sale.validade||(shortDate(validade)&&validade>=hoje()))group.valid++;
+    }
+    return [...groups.values()].sort((a,b)=>Number(!!b.valid)-Number(!!a.valid)||a.oldest.localeCompare(b.oldest)||String(a.patient.nome||'').localeCompare(String(b.patient.nome||''),'pt-BR'));
+  }
+  function draft(container,phone,message,stillAllowed){
+    if(!stillAllowed()||!phone)return;
+    const old=container.querySelector('.rw-cal-draft');if(old){old.remove();return;}
+    const box=node('div','rw-cal-draft'),area=node('textarea','rw-cal-draft-text');area.value=message;area.readOnly=true;area.rows=3;area.setAttribute('aria-label','Prévia da mensagem');
+    const link=node('a','rw-cal-secondary','Abrir WhatsApp para revisar');link.target='_blank';link.rel='noopener noreferrer';
+    // No outbound navigation on opening preview. Prepare the link only for
+    // the explicit user action; the messaging app still requires Send.
+    link.href='https://wa.me/'+phone+'?text='+encodeURIComponent(message);
+    link.addEventListener('click',e=>{if(!stillAllowed())e.preventDefault()});
+    const close=button('rw-cal-secondary','Fechar prévia',()=>box.remove());
+    box.append(node('strong','','Rascunho · não enviado'),area,node('p','rw-cal-small','Confira o destinatário e envie somente pelo WhatsApp.'),link,close);container.append(box);area.focus({preventScroll:true});
+  }
+  function queueRow(label,sub){
+    const article=node('article','rw-cal-follow-row'),content=node('div','rw-cal-follow-copy'),action=node('div','rw-cal-follow-actions');
+    content.append(node('strong','',label),node('span','',sub));article.append(content,action);return {article,action};
+  }
+  function queueApptRow(a,scope){
+    const pending=state(a)==='agendado',when=shortDate(a.data),hour=time(a),today=a.data===hoje();
+    const {article,action}=queueRow(a.nome||'Atendimento',(today?'Hoje':'Amanhã')+' · '+hour+' · '+(pending?'A confirmar':'Confirmado'));
+    const live=()=>scopeKey()===scope&&queueAppointments().includes(a);
+    action.append(button('rw-cal-secondary','Abrir atendimento',ev=>{if(live())calOpenEvent(ev,a.id)}));
+    const p=pacientes.find(row=>sameClinic(row)&&!row.arquivado&&a.paciente_id!=null&&String(row.id)===String(a.paciente_id));
+    const phoneNow=()=>phoneForDraft(p?.telefone||a.telefone),phone=phoneNow();
+    const now=new Date(),minute=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+    const future=!today||hour>=minute;
+    if(phone&&when&&/^([01]\d|2[0-3]):[0-5]\d$/.test(hour)&&future){
+      const msg=pending?'Olá! Você confirma seu horário em '+when+', às '+hour+'? Se precisar remarcar, pode nos avisar por aqui.':'Olá! Passando para lembrar do seu horário em '+when+', às '+hour+'. Se precisar remarcar, pode nos avisar por aqui.';
+      action.append(button('rw-cal-secondary',pending?'Preparar confirmação':'Preparar lembrete',()=>draft(article,phone,msg,()=>live()&&phoneNow()===phone)));
+    }else if(!phone)action.append(node('span','rw-cal-small','Sem telefone válido'));
+    return article;
+  }
+  function queueQuoteRow(item,scope){
+    const p=item.patient,{article,action}=queueRow(p.nome||'Paciente',item.count+' orçamento(s) em aberto'+(item.valid===0?' · validade vencida ou não verificável':''));
+    const live=()=>scopeKey()===scope&&quoteGroups().some(g=>g.patient===p);
+    action.append(button('rw-cal-secondary','Ver orçamentos',()=>{
+      if(!live())return;
+      switchTab('pacientes');selectPatient(p.id);renderPatientDetail('orcamentos');
+    }));
+    const phone=phoneForDraft(p.telefone);
+    if(phone&&item.valid)action.append(button('rw-cal-secondary','Preparar retorno',()=>draft(article,phone,'Olá! Ficou alguma dúvida sobre a proposta que conversamos? Se quiser, podemos falar por aqui.',()=>live()&&phoneForDraft(p.telefone)===phone&&quoteGroups().some(g=>g.patient===p&&g.valid))));
+    else if(!phone)action.append(node('span','rw-cal-small','Sem telefone válido'));
+    return article;
+  }
+  function agendaFollowups(root){
+    const scope=scopeKey();if(!scope)return;
+    if(queueState.scope!==scope){queueState.scope=scope;queueState.open='';}
+    const appts=queueAppointments(),pending=appts.filter(a=>state(a)==='agendado').length,quotes=quoteGroups(),access=quoteAccess();
+    const panel=node('section','rw-cal-followup');panel.setAttribute('aria-label','Acompanhamento da clínica');
+    const heading=node('div','rw-cal-follow-head');heading.append(node('h3','','Acompanhamento da clínica'),node('p','rw-cal-small','Organize confirmações, lembretes e retornos em um só lugar.'));panel.append(heading);
+    const actions=node('div','rw-cal-follow-tabs'),content=node('div','rw-cal-follow-content');content.id='rw-cal-follow-content';
+    const tabs=[];
+    function showQueue(id,focus=false){
+      queueState.open=id;content.replaceChildren();content.hidden=!id;
+      tabs.forEach(bt=>bt.setAttribute('aria-expanded',String(bt.dataset.queue===id)));
+      if(!id)return;
+      if(id==='agenda'){
+        content.append(node('p','rw-cal-small','Consultas de hoje e amanhã'+(chosenProf()===null?'.':' para o profissional selecionado.')+' Abra o atendimento para registrar a confirmação.'));
+        if(!appts.length)content.append(node('p','rw-cal-small','Nenhum atendimento para confirmar ou lembrar neste período.'));
+        appts.forEach(a=>content.append(queueApptRow(a,scope)));
+      }else if(access){
+        content.append(node('p','rw-cal-small','Pacientes com propostas ainda em aberto. Não inclui vendas concluídas ou canceladas.'));
+        if(!quotes.length)content.append(node('p','rw-cal-small','Nenhum paciente com proposta em aberto.'));
+        quotes.forEach(g=>content.append(queueQuoteRow(g,scope)));
+      }
+      if(focus){content.tabIndex=-1;content.focus({preventScroll:true});}
+    }
+    const addTab=(id,label,n)=>{const b=button('rw-cal-secondary rw-cal-follow-tab','',()=>showQueue(queueState.open===id?'':id,true));
+      b.dataset.queue=id;b.setAttribute('aria-controls',content.id);b.append(node('span','',label),node('strong','rw-cal-follow-count',n));tabs.push(b);actions.append(b);};
+    addTab('agenda','Hoje e amanhã · a confirmar',pending);
+    if(access)addTab('orc','Pacientes com orçamento em aberto',quotes.length);
+    panel.append(actions,content);root.append(panel);
+    showQueue(queueState.open==='orc'&&!access?'':queueState.open);
+  }
+
   window.calSetView=function(v,render=true){
     if(!['dia','semana','mes'].includes(v))return;
     if(!render&&v==='semana'&&window.matchMedia('(max-width:768px)').matches)v='dia';
@@ -90,7 +211,7 @@
     else if(calView==='mes'){const prefix=iso.slice(0,7);filtered=list.filter(a=>String(a.data||'').startsWith(prefix+'-'));period='do mês';if(range)range.textContent=capitalize(dateText(calRef,{month:'long',year:'numeric'}));}
     else if(range)range.textContent=capitalize(dateText(calRef,{weekday:'long',day:'numeric',month:'long',year:'numeric'}));
     const picker=$('rw-cal-date');if(picker)picker.value=iso;
-    summary(slot,filtered,period);body.replaceChildren();
+    summary(slot,filtered,period);agendaFollowups(slot);body.replaceChildren();
     const status=$('rw-cal-status');const search=$('rw-cal-search');if(status?.value||search?.value?.trim()){const notice=node('div','rw-cal-filter-active',filtered.length+' atendimento(s) no filtro');const clear=button('rw-cal-clear','Limpar filtros',()=>{if(status)status.value='';if(search)search.value='';window.renderCalendario()});notice.append(clear);body.append(notice)}
     if(calView==='dia'){strip(body,list);dayList(body,filtered,iso)}
     else if(calView==='semana')weekly(body,list);else monthly(body,list);

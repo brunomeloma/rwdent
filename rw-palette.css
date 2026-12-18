@@ -127,3 +127,4 @@ html:not(.dark-mode) #app .rw-home-quick>button:nth-child(2){background:var(--ro
 #ai-box .ai-msgs::-webkit-scrollbar-thumb,#ai-box .ai-dots span{background:var(--rose-mid)!important}
 /* Ao abrir o chat, o botão fechar interno permanece acessível; o lançador não cobre Enviar. */
 body:has(#ai-box.ai-open) #ai-btn.ai-visible{visibility:hidden!important;pointer-events:none!important}
+#app .rw-brand-presets button[aria-pressed="true"]{border-color:var(--rose-dark);outline:1px solid var(--rose-dark);background:var(--rose-lighter);font-weight:750}

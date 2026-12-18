@@ -84,7 +84,7 @@ async function aiCreate(clients, params){
     } catch (err) {
       ultimoErr = err;
       falhas.push(`${prov}/${model}:${err?.status||'?'}`);
-      console.log(`[AI] ${prov}/${model} falhou (${err?.status||''} ${String(err?.message||'').slice(0,140)})`);
+      console.log(`[AI] ${prov}/${model} falhou (${err?.status||'?'})`);
       // 429 não avança o cache permanente (cota renova); os demais avançam
       if (err?.status !== 429) _candIdx = Math.min(i + 1, candidatos.length - 1);
     }
@@ -1309,9 +1309,9 @@ module.exports = async function handler(req, res) {
   if (!process.env.GROQ_API_KEY && !process.env.CEREBRAS_API_KEY && !process.env.OPENROUTER_API_KEY && !process.env.GEMINI_API_KEY)
     return res.status(500).json({ error: 'Serviço de IA não configurado.' });
 
-  const { messages, context } = req.body || {};
+  const { messages } = req.body || {};
 
-  if (!Array.isArray(messages) || messages.length === 0)
+  if (!Array.isArray(messages) || messages.length !== 1 || messages[0]?.role !== 'user')
     return res.status(400).json({ error: 'Requisição inválida.' });
 
   // ── Autenticação via Authorization: Bearer <token> ──
@@ -1328,52 +1328,31 @@ module.exports = async function handler(req, res) {
   const supabaseAnon = cleanStr(process.env.SUPABASE_ANON_KEY);
   const cleanToken   = cleanStr(accessToken);
 
-  if (!cleanToken) {
-    console.log('[AI] auth: sem token');
-  } else if (!supabaseUrl || !supabaseAnon) {
-    console.log('[AI] auth: variáveis Supabase ausentes');
-  } else {
-    try {
-      // Valida o JWT e obtém o user_id real
-      const sbAnon = createClient(supabaseUrl, supabaseAnon);
-      const { data: { user }, error: authErr } = await sbAnon.auth.getUser(cleanToken);
-      if (authErr) {
-        console.log(`[AI] auth error: ${authErr.message}`);
-      } else if (!user) {
-        console.log('[AI] auth: nenhum usuário para o token');
-      } else {
-        console.log(`[AI] auth ok: user=${user.id}`);
-        userId = user.id;
-        // Cria cliente com o token do usuário para respeitar RLS
-        authedSb = createClient(supabaseUrl, supabaseAnon, {
-          global: { headers: { Authorization: `Bearer ${cleanToken}` } }
-        });
-        // Filtra explicitamente por user_id para garantir isolamento entre clínicas
-        const { data: cli, error: cliErr } = await authedSb
-          .from('clinicas')
-          .select('id')
-          .eq('user_id', user.id)
-          .eq('status', 'aprovado')
-          .single();
-        if (cliErr) {
-          console.log(`[AI] clinica error: ${cliErr.message}`);
-        } else if (cli) {
-          clinicId = cli.id;
-          console.log(`[AI] clinicId=${clinicId}`);
-        } else {
-          console.log('[AI] clinica: não encontrada');
-        }
-      }
-    } catch (e) {
-      console.log(`[AI] auth exception: ${e.message}`);
-    }
-  }
-
-  // Endpoint exige login: sem isso, qualquer script externo poderia bater
-  // aqui direto (sem passar pela UI) e consumir a cota gratuita da IA que é
-  // compartilhada por todas as clínicas.
-  if (!userId) {
+  if (!cleanToken || !supabaseUrl || !supabaseAnon)
     return res.status(401).json({ error: 'Faça login para usar o assistente.' });
+  try {
+    const sbAnon = createClient(supabaseUrl, supabaseAnon);
+    const {data:{user},error:authErr}=await sbAnon.auth.getUser(cleanToken);
+    if(authErr||!user) return res.status(401).json({error:'Sessão inválida.'});
+    userId=user.id;
+    authedSb=createClient(supabaseUrl,supabaseAnon,{global:{headers:{Authorization:`Bearer ${cleanToken}`}}});
+    const m=await authedSb.from('clinica_membros').select('clinica_id').eq('user_id',userId).limit(2);
+    if(m.error||!Array.isArray(m.data)||m.data.length>1) return res.status(403).json({error:'Não consegui validar o vínculo da clínica.'});
+    let cli;
+    if(m.data.length===1){
+      let c=await authedSb.rpc('rwdent_minha_clinica_v2');
+      if(c.error&&['PGRST202','42883'].includes(c.error.code))c=await authedSb.rpc('rwdent_minha_clinica');
+      cli=Array.isArray(c.data)&&c.data.length===1?c.data[0]:!Array.isArray(c.data)?c.data:null;
+      if(c.error||cli?.id!==m.data[0].clinica_id)cli=null;
+    }else{
+      const c=await authedSb.from('clinicas').select('id,status,expira_em').eq('user_id',userId).maybeSingle();
+      if(!c.error)cli=c.data;
+    }
+    if(!cli||cli.status!=='aprovado'||(cli.expira_em&&!(Date.parse(cli.expira_em)>Date.now())))
+      return res.status(403).json({error:'Acesso da clínica indisponível.'});
+    clinicId=cli.id;
+  }catch{
+    return res.status(503).json({error:'Não consegui validar o acesso à clínica.'});
   }
 
   // Rate limit best-effort por usuário (janela deslizante em memória do
@@ -1392,7 +1371,7 @@ module.exports = async function handler(req, res) {
   if (!history.length || history[history.length - 1].role !== 'user')
     return res.status(400).json({ error: 'Requisição inválida.' });
 
-  const withTools = !!(clinicId && authedSb);
+  const withTools = false; // cliente legado: somente ajuda geral
 
   const _limpa = s => String(s || '').replace(/[^\x20-\x7E]/g, '').trim();
   const groqKey = _limpa(process.env.GROQ_API_KEY);
@@ -1410,73 +1389,26 @@ module.exports = async function handler(req, res) {
   if (gemKey)  clients.gemini     = new OpenAI({ apiKey: gemKey,  baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai/', timeout: PROVIDER_TIMEOUT_MS, maxRetries: 0 });
 
   let oaiMessages = [
-    { role: 'system', content: buildSystemPrompt(context) },
+    { role: 'system', content: 'Você é a ajuda geral de uso do RWDent. Não tem acesso ao banco, aos pacientes, à agenda nem ao catálogo. Nunca afirme que criou, alterou ou consultou registros. Para tarefas da clínica, indique a tela correspondente para o profissional revisar.' },
     ...history
   ];
 
-  console.log(`[AI] provedores=${Object.keys(clients).join('+')} tools=${withTools} clinic=${clinicId}`);
+  console.log(`[AI] provedores=${Object.keys(clients).join('+')} tools=${withTools}`);
 
   let modeloUsado = '?';
   try {
-    let rounds = 0;
-    let response;
-    const toolOutputs = [];
-
-    while (rounds++ < MAX_TOOL_ROUNDS) {
-      const r = await aiCreate(clients, {
-        messages:    oaiMessages,
-        tools:       withTools ? TOOLS : undefined,
-        tool_choice: withTools ? 'auto' : undefined,
-        max_tokens:  800,
-        temperature: 0.3
-      });
-      response = r.resp;
-      modeloUsado = r.model;
-
-      const choice = response.choices[0];
-      if (choice.finish_reason !== 'tool_calls') break;
-
-      oaiMessages.push(choice.message);
-
-      for (const tc of (choice.message.tool_calls || [])) {
-        let result;
-        let falhouExecucao = false;
-        try {
-          if (!clinicId || !authedSb) {
-            result = 'Sessão expirada. Peça ao usuário para recarregar a página.';
-          } else {
-            const args = JSON.parse(tc.function.arguments || '{}');
-            result = await runTool(tc.function.name, args, authedSb, clinicId);
-          }
-        } catch (e) {
-          falhouExecucao = true;
-          result = JSON.stringify({ tool: tc.function.name, ok: false, message: `Erro: ${e.message}` });
-        }
-        // Log real: só marca "ok" quando a execução realmente não lançou
-        // exceção. Resultado negativo esperado (paciente não encontrado,
-        // horário em conflito) não é falha de execução — continua "ok".
-        if (falhouExecucao) console.error(`[AI] tool=${tc.function.name} FALHOU: ${result}`);
-        else console.log(`[AI] tool=${tc.function.name} ok`);
-        toolOutputs.push({ name: tc.function.name, data: parseToolResult(result) });
-        oaiMessages.push({ role: 'tool', tool_call_id: tc.id, content: result });
-      }
-    }
-
-    const ultimaSaida = toolOutputs[toolOutputs.length - 1];
-    const modeloRespondeu = response.choices[0].message.content?.trim();
-    const usarFormatoFixo = ultimaSaida && (_resultadoTemDadosReais(ultimaSaida.data) || !modeloRespondeu);
-
-    if (usarFormatoFixo) {
-      const toolReply = formatToolReply(toolOutputs);
-      if (toolReply) return res.status(200).json({ reply: toolReply, refresh: shouldRefreshApp(toolOutputs) });
-    }
-
-    const reply = modeloRespondeu || 'Ação executada.';
-    return res.status(200).json({ reply });
-
+    // A ajuda geral nunca oferece ferramentas. Mesmo um provedor que
+    // devolva um pedido de tool_call não pode executar uma operação.
+    const r=await aiCreate(clients,{messages:oaiMessages,max_tokens:800,temperature:0.3});
+    modeloUsado=r.model;
+    const choice=r.resp?.choices?.[0];
+    const reply=choice?.finish_reason==='tool_calls'
+      ? 'Não executei nenhuma ação. Use a tela do sistema para revisar e confirmar.'
+      : choice?.message?.content?.trim()||'Não consegui formular uma resposta. Tente novamente.';
+    return res.status(200).json({reply});
   } catch (err) {
     const detail = err?.message || String(err);
-    console.error(`[AI] provider=groq model=${modeloUsado} status=${err?.status||'?'} falhas=${err?.falhas||'-'} erro: ${detail}`);
+    console.error(`[AI] model=${modeloUsado} status=${err?.status||'?'}`);
     if (err?.status === 429) {
       // 429 vai como 429 mesmo: o app NÃO retenta (retentar só queima mais cota)
       return res.status(429).json({ error: 'Limite de uso da IA atingido. Aguarde 1 minuto e tente de novo.' });

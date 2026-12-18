@@ -49,8 +49,11 @@
 <link rel="stylesheet" href="rw-clinic-layout.css?v=3"/>
 <link rel="stylesheet" href="odontogram-layout.css?v=1"/>
 <link rel="stylesheet" href="odontogram-anatomy.css?v=3"/>
-<link rel="stylesheet" href="rw-calendar.css?v=2"/>
-<link rel="stylesheet" href="rw-palette.css?v=2">
+<link rel="stylesheet" href="rw-prontuario.css?v=1"/>
+<link rel="stylesheet" href="rw-invoice-review.css?v=1"/>
+<link rel="stylesheet" href="rw-calendar.css?v=3"/>
+<link rel="stylesheet" href="rw-fin-insights.css?v=1"/>
+<link rel="stylesheet" href="rw-palette.css?v=3">
 </head>
 <body>
 <div id="toast" class="toast"></div>
@@ -767,6 +770,7 @@
           <button class="btn-secondary" style="font-size:12px;padding:5px 12px;" onclick="finSetPeriodo('tudo')">Todo o histórico</button>
         </div>
         <div id="fin-metrics" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:20px;"></div>
+        <section id="rw-fin-insights" class="rw-fin-read" aria-label="Resultado e recebimentos" hidden></section>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-bottom:20px;">
           <div>
             <h2 style="font-size:13px;margin-bottom:10px;"><i class="ti ti-chart-area-line"></i> Faturamento mensal</h2>
@@ -1990,7 +1994,7 @@
         <div id="config-content">
           <div class="dono-only">
           <div class="form-grid">
-            <div class="form-group"><label>Nome da clínica</label><input type="text" id="cfg-nome-cli" /></div>
+            <div class="form-group"><label for="cfg-nome-cli">Nome da clínica</label><input type="text" id="cfg-nome-cli" maxlength="120" /><button class="btn-secondary" type="button" onclick="salvarNomeMarca()" style="margin-top:7px;align-self:start;">Salvar nome da clínica</button></div>
             <div class="form-group"><label>Responsável</label><input type="text" id="cfg-nome-resp" /></div>
             <div class="form-group"><label>E-mail</label><input type="email" id="cfg-email" disabled style="opacity:.6;" /></div>
             <div class="form-group"><label>Telefone / WhatsApp</label><input type="tel" id="cfg-telefone" /></div>
@@ -2011,16 +2015,20 @@
                 <button class="btn-secondary" style="padding:8px 14px;font-size:12px;" onclick="document.getElementById('cfg-logo-input').click()"><i class="ti ti-upload"></i> Enviar logo</button>
                 <button class="btn-secondary" style="padding:8px 14px;font-size:12px;color:#c0392b;" onclick="removerLogoClinica()"><i class="ti ti-trash"></i> Remover</button>
               </div>
-              <input type="file" id="cfg-logo-input" accept="image/*" style="display:none;" onchange="uploadLogoClinica(this.files[0])"/>
+              <input type="file" id="cfg-logo-input" accept="image/png,image/jpeg,image/webp" style="display:none;" onchange="uploadLogoClinica(this.files[0])"/>
             </div>
             <div class="form-group">
               <label>Cor principal</label>
               <div style="display:flex;align-items:center;gap:8px;">
-                <input type="color" id="cfg-cor-marca" value="#555956" aria-label="Cor principal da marca" oninput="aplicarCorMarca(this.value)" style="width:64px;height:40px;padding:2px;cursor:pointer;"/>
+                <input type="color" id="cfg-cor-marca" value="#555956" aria-label="Cor principal da marca" oninput="rwBrandPreview(this.value)" style="width:64px;height:40px;padding:2px;cursor:pointer;"/>
                 <button class="btn-primary" style="padding:9px 14px;font-size:12px;" onclick="salvarCorMarca()"><i class="ti ti-check"></i> Salvar cor</button>
               </div>
               <div style="font-size:10px;color:var(--rose-text);margin-top:3px;max-width:260px;">Marfim e grafite são o padrão do RWDent. Escolha uma cor ou use um dos temas abaixo. A pré-visualização muda na hora; clique em "Salvar cor" para aplicar à clínica.</div>
-              <div class="rw-brand-presets" aria-label="Temas de marca sugeridos"><button type="button" style="--swatch:#555956" onclick="document.getElementById('cfg-cor-marca').value='#555956';aplicarCorMarca('#555956')"><i aria-hidden="true"></i>Grafite</button><button type="button" style="--swatch:#c87860" onclick="document.getElementById('cfg-cor-marca').value='#c87860';aplicarCorMarca('#c87860')"><i aria-hidden="true"></i>Terracota</button><button type="button" style="--swatch:#b18b45" onclick="document.getElementById('cfg-cor-marca').value='#b18b45';aplicarCorMarca('#b18b45')"><i aria-hidden="true"></i>Dourado</button><button type="button" style="--swatch:#365c68" onclick="document.getElementById('cfg-cor-marca').value='#365c68';aplicarCorMarca('#365c68')"><i aria-hidden="true"></i>Azul-petróleo</button><button type="button" style="--swatch:#242424" onclick="document.getElementById('cfg-cor-marca').value='#242424';aplicarCorMarca('#242424')"><i aria-hidden="true"></i>Preto</button></div>
+              <div class="rw-brand-presets" aria-label="Temas de marca sugeridos"><button type="button" style="--swatch:#555956" data-rw-brand="#555956" aria-pressed="false" onclick="rwBrandPreview('#555956')"><i aria-hidden="true"></i>Marfim e grafite</button><button type="button" style="--swatch:#c87860" data-rw-brand="#c87860" aria-pressed="false" onclick="rwBrandPreview('#c87860')"><i aria-hidden="true"></i>Terracota</button><button type="button" style="--swatch:#b18b45" data-rw-brand="#b18b45" aria-pressed="false" onclick="rwBrandPreview('#b18b45')"><i aria-hidden="true"></i>Dourado</button><button type="button" style="--swatch:#365c68" data-rw-brand="#365c68" aria-pressed="false" onclick="rwBrandPreview('#365c68')"><i aria-hidden="true"></i>Azul-petróleo</button><button type="button" style="--swatch:#242424" data-rw-brand="#242424" aria-pressed="false" onclick="rwBrandPreview('#242424')"><i aria-hidden="true"></i>Preto</button></div>
+              <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px;">
+                <button type="button" class="btn-secondary" onclick="rwBrandCancelPreview()">Cancelar prévia</button>
+                <small id="rw-brand-preview-status" role="status" style="color:var(--rose-text);">Aparência salva da clínica.</small>
+              </div>
             </div>
           </div>
           <hr style="border-color:var(--rose-light);margin:24px 0;"/>
@@ -2136,8 +2144,8 @@
 
           <div class="dono-only">
           <hr style="border-color:var(--rose-light);margin:24px 0;"/>
-          <h2 style="font-size:13px;font-weight:700;color:var(--rose-dark);margin-bottom:14px;display:flex;align-items:center;gap:8px;text-transform:uppercase;letter-spacing:.5px;"><i class="ti ti-user-plus"></i> Login da secretária</h2>
-          <p style="font-size:12px;color:var(--rose-text);margin-bottom:12px;">Crie um login próprio pra sua secretária. Com ele, ela usa o sistema normal (agenda, pacientes, vendas do dia), mas <strong>não vê o financeiro</strong> — nem faturamento do mês, nem relatórios, nem comissões. No lugar do faturamento, ela vê só as <strong>vendas do dia</strong> (zera todo dia). Melhor que o PIN: cada uma entra com a conta dela, sem senha compartilhada.</p>
+          <h2 style="font-size:13px;font-weight:700;color:var(--rose-dark);margin-bottom:14px;display:flex;align-items:center;gap:8px;text-transform:uppercase;letter-spacing:.5px;"><i class="ti ti-user-plus"></i> Acessos da equipe</h2>
+          <p style="font-size:12px;color:var(--rose-text);margin-bottom:12px;">Cada pessoa usa um login próprio. A equipe tem o acesso operacional já configurado, incluindo agenda, pacientes e financeiro. Nesta lista, o titular pode restringir a edição de profissionais por pessoa. Marca, assinatura, backup e gestão de logins continuam reservados ao titular.</p>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
             <input type="email" id="sec-email" placeholder="E-mail da secretária" style="width:230px;padding:8px 12px;border:1px solid var(--rose-light);border-radius:8px;font-size:13px;"/>
             <div style="position:relative;display:inline-block;">
@@ -2266,8 +2274,11 @@
 </div>
 
 <script src="rw-odontogram-anatomy.js?v=2"></script>
-<script src="app.js?v=108"></script>
-<script src="rw-calendar.js?v=2"></script>
+<script src="rw-prontuario.js?v=1"></script>
+<script src="rw-fin-insights.js?v=1"></script>
+<script src="rw-invoice-review.js?v=1"></script>
+<script src="app.js?v=109"></script>
+<script src="rw-calendar.js?v=3"></script>
 <script src="rw-shell.js?v=3" defer></script>
 
 <!-- ══ MODAL RELATÓRIO MENSAL ══ -->
@@ -2850,20 +2861,20 @@ Pode deixar em branco e imprimir só com o cabeçalho, pra escrever à mão depo
     <div class="ai-hd-ico"><i class="ti ti-robot"></i></div>
     <div class="ai-hd-info">
       <p class="ai-hd-title">Ajuda RWDent</p>
-      <div class="ai-hd-sub">Online</div>
+      <div class="ai-hd-sub">Consulta local · sem gravações</div>
     </div>
     <button class="ai-hd-close" onclick="aiToggle()" aria-label="Fechar"><i class="ti ti-x"></i></button>
   </div>
   <div class="ai-msgs" id="ai-msgs"></div>
   <div class="ai-chips" id="ai-chips">
-    <button class="ai-chip" onclick="aiChip('O que tenho na agenda hoje?')">📋 Agenda hoje</button>
-    <button class="ai-chip" onclick="aiChip('Quais horários estão livres amanhã?')">🕐 Horários livres</button>
-    <button class="ai-chip" onclick="aiChip('Quem são os aniversariantes do mês?')">🎂 Aniversários</button>
-    <button class="ai-chip" onclick="aiChip('Quais pacientes estão sem retorno há 6 meses?')">📞 Retornos</button>
-    <button class="ai-chip" onclick="aiChip('Qual o preço da profilaxia?')">💵 Preços</button>
+    <button class="ai-chip" onclick="aiChip('Pendências de hoje')">Pendências</button>
+    <button class="ai-chip" onclick="aiChip('Como agendar?')">Agenda</button>
+    <button class="ai-chip" onclick="aiChip('Como ler uma nota fiscal?')">Nota fiscal</button>
+    <button class="ai-chip" onclick="aiChip('Revisar orçamentos')">Orçamentos</button>
+    <button type="button" class="ai-chip" onclick="rwAiGeneralHelp()">Perguntar à IA (ajuda geral)</button>
   </div>
   <div class="ai-foot">
-    <input id="ai-input" type="text" placeholder="Pergunte algo…" maxlength="300"
+    <input id="ai-input" type="text" placeholder="Ex.: pendências ou nota fiscal" maxlength="300"
       onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();aiSend();}"/>
     <button id="ai-send" onclick="aiSend()" aria-label="Enviar"><i class="ti ti-send"></i></button>
   </div>
@@ -2874,7 +2885,6 @@ Pode deixar em branco e imprimir só com o cabeçalho, pra escrever à mão depo
   'use strict';
   let _open = false, _firstOpen = true, _busy = false;
   let _dragMoved = false;
-  const _hist = [];
 
   /* ── Bolinha arrastável (mouse e toque) ── */
   const AI_POS_KEY = 'rw-ai-btn-pos';
@@ -2957,7 +2967,6 @@ Pode deixar em branco e imprimir só com o cabeçalho, pra escrever à mão depo
     box.classList.remove('ai-visible','ai-open');
     document.getElementById('ai-btn-icon').className = 'ti ti-sparkles';
     _open = false; _firstOpen = true; _busy = false;
-    _hist.length = 0;
     document.getElementById('ai-msgs').innerHTML = '';
     const chips = document.getElementById('ai-chips');
     if(chips) chips.style.display = '';
@@ -2984,214 +2993,107 @@ Pode deixar em branco e imprimir só com o cabeçalho, pra escrever à mão depo
   };
 
   function _sendWelcome(){
-    const nome = (clinicaData?.nome_resp||'').split(' ')[0] || 'Doutor(a)';
-    _addMsg('bot', `Olá, ${_esc(nome)}! 👋 Sou sua assistente no RWDent.<br><br>Posso ver sua <b>agenda</b> ("o que tenho hoje?"), achar <b>horários livres</b>, listar <b>aniversariantes</b> e <b>retornos atrasados</b>, buscar pacientes, consultar preços e <b>agendar consultas</b> com sua confirmação. Também tiro dúvidas de uso do sistema.`);
+    _addMsg('bot','Veja pendências ou encontre a tela certa. A consulta local não cria cobranças nem envia dados. Para dúvidas de uso, escolha Perguntar à IA (ajuda geral).');
   }
 
-  /* ── Chips de sugestão ── */
+  const financeOk=()=>_financeiroCarregado && _finVerificado;
+  const goto={
+    lista:'Abrir agenda',agendar:'Abrir novo agendamento',estoque_fin:'Abrir estoque',
+    vendas_fin:'Abrir vendas e orçamentos',procedimentos_fin:'Abrir tabela de procedimentos',
+    pacientes:'Abrir pacientes',resgate:'Abrir retornos'
+  };
+  const locked=new Set(['estoque_fin','vendas_fin','procedimentos_fin']);
+  function nav(id){
+    if(!goto[id]||(locked.has(id)&&!financeOk()))return '';
+    return `<button type="button" class="btn-secondary" data-ai-go="${id}">${goto[id]}</button>`;
+  }
+  document.getElementById('ai-msgs').addEventListener('click', ev=>{
+    const id=ev.target.closest('[data-ai-go]')?.dataset.aiGo;
+    if(!id||!goto[id]||!currentUser||!clinicaId||(locked.has(id)&&!financeOk()))return;
+    if(_open)aiToggle();
+    switchTab(id);
+  });
+  function _answer(prompt){
+    const q=prompt.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+    if(/nota fiscal|\bnf\b|leitura|embalagem|\bkit\b/.test(q))
+      return 'Em Estoque, escolha Ler nota fiscal. Confira materiais e quantidades. Para kit, revise as partes ou use Informar componentes do kit. Confira os saldos e só depois confirme.'+nav('estoque_fin');
+    if(/agendar|marcar|desmarcar|remarcar/.test(q))
+      return 'Faça o agendamento na tela nativa. Você poderá revisar paciente, profissional e horário antes de salvar. Eu não altero compromissos.'+nav('agendar');
+    if(/preco|valor|custo/.test(q))
+      return 'Consulte o valor salvo no catálogo, sem mudar o preço pela conversa.'+nav('procedimentos_fin');
+    if(/retorno|resgate|anivers/.test(q))
+      return 'Veja os retornos na tela de resgate. Só entre em contato depois de revisar a lista.'+nav('resgate');
+    if(/paciente|prontuario/.test(q))
+      return 'Procure o paciente na tela Pacientes. O assistente não exibe nomes, telefones ou prontuários.'+nav('pacientes');
+    const status = a=>(agGetStatus(a)||'').toLowerCase();
+    const items=window.RW_INVOICE?.pendencias({agenda:agendamentos,vendas,mats,estoque,hoje:hoje(),status,financeiro:financeOk()})||[];
+    // Nunca replique pagamento, nome de paciente ou campos de prontuário no chat.
+    const filter=/orcamento|venda/.test(q)?['vendas_fin']:/estoque|insu[mn]|materia/.test(q)?['estoque_fin']:/agenda|horario/.test(q)?['agendar']:null;
+    const visible=items.filter(r=>!filter||filter.includes(r.target));
+    if(visible.length) return '<div class="rw-assist-overview">'+visible.map(r=>{
+      const target=r.target==='agendar'?'lista':r.target;
+      return `<span>${_esc(r.title)}: <strong>${r.count===null?'indisponível':r.count}</strong></span>${nav(target)}`;
+    }).join('')+'</div>';
+    return 'Esta área ainda não está disponível para consulta nesta sessão. Confira a aba correspondente.';
+  }
+  window.rwAiGeneralHelp=async function(){
+    if(_busy||!currentUser||!clinicaId)return;
+    const inp=document.getElementById('ai-input'), q=inp.value.trim();
+    if(!q){
+      _addMsg('bot','Digite uma pergunta geral de uso, sem nomes, telefone, CPF ou informações de pacientes. Depois toque novamente em Perguntar à IA.');
+      inp.focus();
+      return;
+    }
+    if(!confirm('Apenas esta pergunta será enviada ao serviço externo de IA. Não inclua nomes, telefone, CPF, prontuários ou documentos. Quer enviar?'))return;
+    const uid=currentUser.id, cid=clinicaId;
+    const same=()=>currentUser?.id===uid&&clinicaId===cid;
+    _busy=true;
+    inp.disabled=true;
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),30000);
+    try{
+      const {data:{session}}=await _sb.auth.getSession();
+      if(!same()||!session?.access_token)throw Error('Sessão indisponível.');
+      inp.value='';
+      _addMsg('usr',_esc(q));
+      const resp=await fetch('/api/chat',{
+        method:'POST', headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},
+        body:JSON.stringify({messages:[{role:'user',content:q}]}),signal:controller.signal
+      });
+      if(!resp.ok)throw Error('Ajuda geral indisponível.');
+      const data=await resp.json();
+      if(same())_addMsg('bot',_esc(data.reply||'A IA não respondeu.').replace(/\n/g,'<br>'));
+    }catch(e){
+      if(same()){
+        if(!inp.value)inp.value=q;
+        _addMsg('bot','Não consegui consultar a ajuda geral. As pendências locais continuam disponíveis.');
+      }
+    }finally{
+      clearTimeout(timer);_busy=false;inp.disabled=false;
+    }
+  };
   window.aiChip = function(text){
-    if(_busy) return;
-    document.getElementById('ai-input').value = text;
+    if(_busy)return;
+    document.getElementById('ai-input').value=text;
     aiSend();
   };
-
-  /* ── Enviar mensagem ── */
   window.aiSend = function(){
-    if(_busy) return;
-    const inp  = document.getElementById('ai-input');
-    const text = inp.value.trim();
-    if(!text) return;
-    inp.value = '';
-    const chips = document.getElementById('ai-chips');
-    if(chips) chips.style.display = 'none';
-    _addMsg('usr', _esc(text));
-    _hist.push({ role:'user', content: text });
-    _call();
+    if(_busy||!currentUser||!clinicaId)return;
+    const inp=document.getElementById('ai-input'), q=inp.value.trim();
+    if(!q)return;
+    inp.value='';
+    _addMsg('usr',_esc(q));
+    _addMsg('bot',_answer(q));
   };
-
-  /* ── Adicionar mensagem na UI ── */
   function _addMsg(type, html){
-    const box = document.getElementById('ai-msgs');
-    const d   = document.createElement('div');
-    d.className = 'ai-msg ' + type;
-    d.innerHTML = type === 'bot'
+    const box=document.getElementById('ai-msgs'), d=document.createElement('div');
+    d.className='ai-msg '+type;
+    d.innerHTML=type==='bot'
       ? `<div class="ai-av"><i class="ti ti-robot"></i></div><div class="ai-bub">${html}</div>`
       : `<div class="ai-bub">${html}</div>`;
     box.appendChild(d);
-    box.scrollTop = box.scrollHeight;
-  }
-
-  function _showTyping(){
-    const box = document.getElementById('ai-msgs');
-    const d   = document.createElement('div');
-    d.className = 'ai-msg bot'; d.id = 'ai-typing';
-    d.innerHTML = `<div class="ai-av"><i class="ti ti-robot"></i></div><div class="ai-bub"><div class="ai-dots"><span></span><span></span><span></span></div></div>`;
-    box.appendChild(d); box.scrollTop = box.scrollHeight;
-  }
-  function _hideTyping(){ const t=document.getElementById('ai-typing'); if(t)t.remove(); }
-
-  function _setEnabled(on){
-    document.getElementById('ai-input').disabled = !on;
-    document.getElementById('ai-send').disabled  = !on;
-  }
-
-  /* ── Chamada ao backend ── */
-  async function _call(){
-    _busy = true; _setEnabled(false); _showTyping();
-    try {
-      const { data:{ session } } = await _sb.auth.getSession();
-      if(!session){ throw new Error('LOGIN_EXPIRED'); }
-      let _pacAberto = '';
-      try {
-        if (typeof selectedPatientId !== 'undefined' && selectedPatientId && typeof pacientes !== 'undefined') {
-          _pacAberto = (pacientes.find(p=>p.id===selectedPatientId)?.nome || '');
-        }
-      } catch(e){}
-      const ctx = {
-        clinicName:  (clinicaData?.nome_cli  || '').trim() || 'Clínica',
-        dentistName: (clinicaData?.nome_resp || '').trim() || 'Profissional',
-        currentPatient: _pacAberto,
-        procedures:  _safeProceduresContext()
-      };
-      const res = await _fetchComRetry('/api/chat', {
-        method: 'POST',
-        headers: {
-          'Content-Type':  'application/json',
-          'Authorization': `Bearer ${session.access_token}`
-        },
-        body: JSON.stringify({ messages: _hist, context: ctx })
-      });
-      _hideTyping();
-      if(!res.ok){
-        const body = await res.json().catch(()=>({}));
-        throw new Error(body.error || `Erro ${res.status}`);
-      }
-      const { reply, refresh } = await res.json();
-      const text = reply || 'Não consegui responder agora. Tente novamente.';
-      _hist.push({ role:'assistant', content: text });
-      _addMsg('bot', _formatBotText(text));
-      if(refresh) _refreshAppData();
-    } catch(e){
-      _hideTyping();
-      const msg = _friendlyError(e?.message || '');
-      _addMsg('bot', `⚠️ ${msg}`);
-      // Devolve a pergunta ao campo para reenviar com um toque
-      const last = _hist[_hist.length - 1];
-      if(last && last.role === 'user'){
-        _hist.pop();
-        const inp = document.getElementById('ai-input');
-        if(inp && !inp.value) inp.value = last.content;
-      }
-    } finally {
-      _busy = false; _setEnabled(true);
-      document.getElementById('ai-input').focus();
-    }
-  }
-
-  /* ── Fetch com timeout e retry para rede móvel instável ── */
-  async function _fetchComRetry(url, opts, tentativas){
-    const max = tentativas || 3;
-    let ultimoErro;
-    for(let i = 1; i <= max; i++){
-      const ctl = new AbortController();
-      // Um pouco acima do limite do servidor (60s) para não abortar antes dele
-      const timer = setTimeout(()=>ctl.abort(), 65000);
-      try {
-        const res = await fetch(url, { ...opts, signal: ctl.signal });
-        clearTimeout(timer);
-        // 5xx transitório (cold start/gateway): UMA nova tentativa apenas —
-        // mais que isso multiplica chamadas e queima a cota do provedor de IA
-        if(res.status >= 500 && i < 2){
-          ultimoErro = new Error('Erro '+res.status);
-          await new Promise(r=>setTimeout(r, 1200));
-          continue;
-        }
-        return res;
-      } catch(e){
-        clearTimeout(timer);
-        ultimoErro = e;
-        // Erro de rede (Load failed / Failed to fetch / abort) → retry com backoff
-        if(i < max){ await new Promise(r=>setTimeout(r, 900*i)); continue; }
-      }
-    }
-    throw ultimoErro || new Error('Falha de conexão');
-  }
-
-  /* ── Mensagens amigáveis (sem JSON técnico) ── */
-  function _friendlyError(raw){
-    if(!raw) return 'Erro inesperado. Tente novamente.';
-    if(raw === 'LOGIN_EXPIRED' || /sessão|expirou|login/i.test(raw))
-      return 'Sua sessão expirou. Por favor, faça login novamente.';
-    if(/chave.*inválida|api_key|key.*invalid|gemini.*inválid/i.test(raw))
-      return 'A IA está temporariamente indisponível. Tente novamente mais tarde.';
-    if(/Failed to fetch|NetworkError|network|Load failed|aborted|timeout/i.test(raw))
-      return 'Falha de conexão. Tentei de novo e não consegui — verifique sua internet e envie novamente.';
-    if(/Erro 5[0-9]{2}|HTTP 5[0-9]{2}/i.test(raw))
-      return 'O servidor encontrou um problema. Tente novamente em instantes.';
-    // Só troca por mensagem genérica se parecer erro técnico (JSON/stack),
-    // não quando for uma frase legível vinda do servidor
-    if(raw.startsWith('{') || raw.startsWith('[') || /error|exception|stack|undefined/i.test(raw) && raw.length > 200)
-      return 'Não consegui processar a resposta. Tente novamente.';
-    return raw.slice(0, 300);
-  }
-
-  async function _refreshAppData(){
-    // Recarrega só o que as ferramentas de escrita da IA tocam (pacientes,
-    // agendamentos e vendas/faturamento) — sem chamar loadAll(), que reinicia
-    // a visão do calendário, o campo de data e mostra o spinner global.
-    try {
-      if(typeof _sb !== 'undefined' && typeof clinicaId !== 'undefined'){
-        const [{ data: ag }, { data: pa }, { data: fc }] = await Promise.all([
-          _sb.from('agendamentos').select('*').eq('clinica_id', clinicaId).order('data').order('horario'),
-          _sb.from('pacientes').select('*, prontuarios(*)').eq('clinica_id', clinicaId),
-          _sb.from('financeiro_config').select('vendas, despesas').eq('clinica_id', clinicaId).single()
-        ]);
-        // "agendamentos"/"pacientes"/"vendas"/"despesas" são `let` no topo de
-        // app.js — atribuir via window.agendamentos=... criaria uma
-        // propriedade solta em vez de atualizar essa variável. Precisa ser
-        // atribuição direta ao identificador para o resto do app
-        // (renderLista, renderPatients etc.) enxergar os dados novos.
-        if(ag) agendamentos = ag;
-        if(pa) pacientes = pa.map(p=>({ ...p, prontuarios: p.prontuarios||[] }));
-        if(fc?.vendas){ try{ vendas = JSON.parse(fc.vendas); }catch(e){} }
-        if(fc?.despesas){ try{ despesas = JSON.parse(fc.despesas); }catch(e){} }
-      }
-      if(typeof renderLista === 'function') renderLista();
-      if(typeof renderHomeStats === 'function') renderHomeStats();
-      if(typeof renderCalendario === 'function') renderCalendario();
-      if(typeof renderPatients === 'function') renderPatients();
-      if(typeof renderScheduleOptions === 'function') renderScheduleOptions();
-      if(typeof renderFinanceiroDash === 'function' && document.getElementById('tab-financeiro')?.style.display!=='none') renderFinanceiroDash();
-    } catch(e){
-      console.warn('Falha ao atualizar dados após ação da IA:', e);
-    }
-  }
-
-  function _formatBotText(text){
-    let safe = _esc(text).replace(/\n/g,'<br>');
-    // *negrito* e **negrito**
-    safe = safe.replace(/\*\*([^*<]+)\*\*/g,'<b>$1</b>').replace(/\*([^*<]+)\*/g,'<b>$1</b>');
-    return safe.replace(/(https:\/\/calendar\.google\.com\/calendar\/render\?[^<\s]+)/g, url => {
-      return `<a href="${url}" target="_blank" rel="noopener" style="color:#a04030;font-weight:700;text-decoration:underline;">Abrir Google Agenda</a>`;
-    });
-  }
-
-  function _safeProceduresContext(){
-    try {
-      const list = (typeof procs !== 'undefined' && Array.isArray(procs)) ? procs : (Array.isArray(window.procs) ? window.procs : []);
-      if(!list.length) return [];
-      return list
-        .filter(p => p && p.nome)
-        .slice(0, 180)
-        .map(p => ({
-          nome: String(p.nome || '').slice(0, 120),
-          grupo: String(p.grupo || 'Procedimentos').slice(0, 80),
-          precoFinal: Number(p.precoFinal || 0),
-          tipo_cobranca: String(p.tipo_cobranca || '').slice(0, 30)
-        }));
-    } catch(e){
-      return [];
-    }
+    while(box.children.length>22)box.firstElementChild.remove();
+    box.scrollTop=box.scrollHeight;
   }
 
   function _esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }

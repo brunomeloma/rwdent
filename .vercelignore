@@ -24,3 +24,6 @@ LAYOUT_FIXES_DOCUMENTATION.md
 PREMIUM_DESIGN_GUIDE.md
 QUICK_START.txt
 REFACTORING_SUMMARY.md
+
+# Fixtures e testes (somente desenvolvimento; nunca servir artefatos de teste).
+tests/
