@@ -145,10 +145,13 @@ document.addEventListener('wheel', ()=>{
   const el = document.activeElement;
   if(el && el.tagName==='INPUT' && el.type==='number') el.blur();
 }, { passive:true });
+let rwToastTimer=null;
 function showToast(msg, type='success'){
   const t = document.getElementById('toast');
+  if(!t)return;
+  clearTimeout(rwToastTimer);
   t.textContent = msg; t.className = `toast show ${type}`;
-  setTimeout(()=>{ t.className='toast'; }, 3800);
+  rwToastTimer=setTimeout(()=>{ t.className='toast'; }, (type==='error'||type==='warn')?6500:3800);
 }
 function escapeHtml(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
 // Pra texto livre inserido dentro de onclick="funcao('...')" (nome de
@@ -1231,6 +1234,24 @@ async function atualizarFinPinFaturamentoStatus(){
   }
 }
 
+const rwFinDisplayTabs=new Set(['financeiro','vendas_fin','venda_rapida','estoque_fin','materiais_fin','procedimentos_fin']);
+function rwFinDisplayState(tab,state){
+  const panel=document.getElementById('tab-'+tab);
+  if(!panel)return;
+  panel.dataset.rwFinDisplay=state;
+  let card=panel.querySelector(':scope > .rw-fin-retry');
+  if(state==='ready'){card?.remove();return;}
+  if(!card){
+    card=document.createElement('div');card.className='rw-fin-retry card';
+    card.innerHTML='<h2></h2><p></p><button type="button" class="btn-primary"><i class="ti ti-refresh"></i> Tentar novamente</button>';
+    card.querySelector('button').addEventListener('click',()=>switchTab(tab));
+    panel.prepend(card);
+  }
+  const pending=state==='loading';
+  card.querySelector('h2').textContent=pending?'Carregando dados…':'Não foi possível confirmar os dados';
+  card.querySelector('p').textContent=pending?'Aguarde a consulta à clínica.':'Confira sua conexão e tente novamente. Nenhum saldo ou preço será exibido sem uma leitura confirmada.';
+  card.querySelector('button').disabled=pending;
+}
 function switchTab(tab){
   if(tab==='odontograma')tab='pacientes'; // tela antiga não é uma rota editável
   const legacyOdonto=document.getElementById('tab-odontograma');if(legacyOdonto)legacyOdonto.style.display='none';
@@ -1299,38 +1320,33 @@ function switchTab(tab){
     if(!_financeiroCarregado){ loadFinanceiro().then(()=>atualizarPrecosAlinhador()); }
     else atualizarPrecosAlinhador();
   }
-  if(tab==='venda_rapida'){
-    // Sempre abre na Venda Rápida — Aparelhos/Alinhador/Clareamento ficam a
-    // um clique, mas não são mais a aba padrão (nem pra Rhaiza).
-    vendasSubTab('vr');
-    // O teclado só abre quando a pessoa toca no campo de busca.
-  }
   if(tab==='captacao'){
     if(!_financeiroCarregado){ loadFinanceiro().then(()=>capRender()); }
     else capRender();
   }
-  if(tab==='venda_rapida'||tab==='financeiro'||tab==='procedimentos_fin'||tab==='materiais_fin'||tab==='estoque_fin'||tab==='vendas_fin'){
-    if(!_financeiroCarregado){
-      showLoading(true);
-      loadFinanceiro().then(()=>{
-        showLoading(false);
-        if(tab==='financeiro') renderFinanceiroDash();
-        if(tab==='procedimentos_fin'){ renderProcs(); }
-        if(tab==='materiais_fin') renderMats();
-        if(tab==='estoque_fin') renderEstoque();
-        if(tab==='vendas_fin') renderVendas();
-        if(tab==='venda_rapida') vrInit();
-      });
-      return;
-    }
-    requestAnimationFrame(()=>{
+  if(rwFinDisplayTabs.has(tab)){
+    const cid=clinicaId,uid=currentUser?.id;
+    const active=()=>_rwFinScopeIs(cid,uid)&&document.getElementById('tab-'+tab)?.style.display!=='none';
+    const render=()=>{
+      if(!active())return;
+      if(!_financeiroCarregado){rwFinDisplayState(tab,'error');return;}
+      rwFinDisplayState(tab,'ready');
       if(tab==='financeiro') renderFinanceiroDash();
-      if(tab==='procedimentos_fin'){ renderProcs(); }
+      if(tab==='procedimentos_fin') renderProcs();
       if(tab==='materiais_fin') renderMats();
       if(tab==='estoque_fin') renderEstoque();
       if(tab==='vendas_fin') renderVendas();
       if(tab==='venda_rapida') vrInit();
-    });
+    };
+    if(!_financeiroCarregado){
+      rwFinDisplayState(tab,'loading');
+      loadFinanceiro().then(()=>{if(active()&&_financeiroCarregado&&tab==='venda_rapida')vendasSubTab('vr');render()},()=>{if(active())rwFinDisplayState(tab,'error')});
+      window.scrollTo(0,0);
+      return;
+    }
+    rwFinDisplayState(tab,'ready');
+    if(tab==='venda_rapida')vendasSubTab('vr');
+    requestAnimationFrame(render);
   }
   window.scrollTo(0,0);
 }
@@ -1942,7 +1958,7 @@ function renderLista(){
       ? '<span class="fin-badge danger" style="font-size:9px;margin-left:6px;">CANCELADO</span>'
       : '';
     return `
-    <div class="appt-item">
+    <div class="appt-item" data-rw-search-id="${escapeHtml(String(a.id))}">
       <div class="appt-time">${(a.horario||'--:--').slice(0,5)}<small>${formatDate(a.data)}</small></div>
       <div class="appt-info" ${a.paciente_id?'onclick="verPacienteHome('+a.paciente_id+')" style="cursor:pointer;"':''}>
         <div class="name">${escapeHtml(a.nome)} ${statusBadge}${a.paciente_id?'<i class="ti ti-chevron-right" style="font-size:10px;opacity:.4;margin-left:3px;"></i>':''}</div>
@@ -7320,7 +7336,7 @@ function renderProcs(){
       ? `<span style="position:absolute;top:-5px;right:-5px;background:#2e7d32;color:#fff;border-radius:50%;width:14px;height:14px;font-size:9px;display:flex;align-items:center;justify-content:center;font-weight:700;line-height:1;">${_insCount}</span>`
       : '';
     const _inativo = p.ativo===false;
-    return `<tr style="border-bottom:1px solid var(--rose-light);${_inativo?'opacity:.5;':''}">
+    return `<tr data-rw-search-id="${escapeHtml(String(p.id))}" style="border-bottom:1px solid var(--rose-light);${_inativo?'opacity:.5;':''}">
       <td data-label="Procedimento" style="padding:10px 8px;"><div style="font-weight:500;">${escapeHtml(p.nome)}${_inativo?' <span style="font-size:9px;background:#eee;color:#999;border-radius:4px;padding:1px 6px;font-weight:600;">INATIVO</span>':''}</div><div style="margin-top:3px;display:flex;gap:4px;flex-wrap:wrap;">${_recolagBadge}${_tipoBadge}${_manutBadge}</div></td>
       <td data-label="Grupo" style="padding:10px 8px;"><span style="background:var(--rose-lighter);color:var(--rose-dark);border-radius:6px;padding:2px 8px;font-size:11px;">${escapeHtml(p.grupo||'—')}</span></td>
       <td data-label="Tempo" style="padding:10px 8px;text-align:right;">${p.tempo||0} min</td>
@@ -8297,7 +8313,7 @@ function renderEstoque(){
     const pct = e.compra>0?Math.min(100,Math.round((e.atual/e.compra)*100)):null;
     const barCls = st==='danger'?'prog-danger':st==='warn'?'prog-warn':'prog-ok';
     const passo = passoQtd(m.unid);
-    return `<tr style="border-bottom:1px solid var(--rose-light);">
+    return `<tr data-rw-search-id="${escapeHtml(String(m.id))}" style="border-bottom:1px solid var(--rose-light);">
       <td data-label="Selecionar" style="padding:10px;"><input type="checkbox" ${estSelected.has(m.id)?'checked':''} onchange="toggleEstSel(${m.id},this.checked)"/></td>
       <td data-label="Material" style="padding:10px;font-weight:500;">${escapeHtml(m.nome)}</td>
       <td data-label="Categoria" style="padding:10px;"><span style="background:var(--rose-lighter);color:var(--rose-dark);border-radius:6px;padding:2px 8px;font-size:11px;">${escapeHtml(m.cat||'—')}</span></td>
@@ -8687,7 +8703,7 @@ function renderVendas(){
     // Detalhe materiais (linha oculta)
     const ci = v.status==='finalizada'?{dir:'saiu',consumo:v.consumo||[]}:v.status==='cancelada'?{dir:'voltou',consumo:v.consumoRevertido||[]}:{dir:'previsto',consumo:computeConsumo(v.itens||[])};
     const matLi = ci.consumo.length?ci.consumo.map(c=>{const m=mats.find(x=>x.id===c.matId);return `<li style="display:flex;justify-content:space-between;font-size:12px;padding:2px 0;"><span>${m?escapeHtml(m.nome):'Material #'+c.matId}</span><span>${fmtN2(c.qtd)}</span></li>`;}).join(''):'<li style="color:var(--rose-text);font-size:12px;">Nenhum insumo vinculado.</li>';
-    return `<tr style="border-bottom:1px solid var(--rose-light);">
+    return `<tr data-rw-search-id="${escapeHtml(String(v.id))}" style="border-bottom:1px solid var(--rose-light);">
       <td data-label="Data" style="padding:10px;font-size:12px;white-space:nowrap;">${data}</td>
       <td data-label="Paciente" style="padding:10px;">${escapeHtml(v.pacienteNome||'—')}</td>
       <td data-label="Itens" style="padding:10px;font-size:12px;color:var(--rose-text);max-width:280px;">${itensRes||'—'}</td>
@@ -14784,65 +14800,100 @@ async function _sincronizarPush(){
 }
 
 // ── BUSCA GLOBAL (Ctrl+K) ──
-let _buscaGlobalIdx = -1;
+let _buscaGlobalIdx = -1, rwSearchItems=[], rwSearchScope=null;
 document.addEventListener('keydown', e=>{
   if((e.ctrlKey||e.metaKey) && e.key==='k'){
-    e.preventDefault();
-    abrirBuscaGlobal();
+    e.preventDefault();abrirBuscaGlobal();
   }
-  if(e.key==='Escape'){
-    fecharBuscaGlobal();
-  }
+  if(e.key==='Escape')fecharBuscaGlobal();
 });
 function abrirBuscaGlobal(){
-  const ol = document.getElementById('search-overlay');
-  ol.classList.add('show');
-  const inp = document.getElementById('search-global-input');
-  inp.value=''; inp.focus();
-  document.getElementById('search-global-results').innerHTML='<div style="padding:16px;text-align:center;color:var(--rose-text);font-size:13px;">Digite para buscar pacientes, procedimentos, materiais, agendamentos ou vendas</div>';
+  if(!clinicaId||!currentUser?.id||_ehAdminGeral())return;
+  const ol=document.getElementById('search-overlay'),inp=document.getElementById('search-global-input');
+  ol.classList.add('show');inp.value='';inp.focus();
+  rwSearchItems=[];rwSearchScope={cid:clinicaId,uid:currentUser.id};
+  document.getElementById('search-global-results').innerHTML='<div class="rw-search-note">Digite para buscar pacientes, procedimentos, materiais, agendamentos ou vendas.</div>';
   _buscaGlobalIdx=-1;
 }
 function fecharBuscaGlobal(){
   document.getElementById('search-overlay').classList.remove('show');
+  rwSearchItems=[];rwSearchScope=null;_buscaGlobalIdx=-1;
 }
 function buscaGlobalFiltrar(){
-  const q = _norm(document.getElementById('search-global-input').value);
-  const res = document.getElementById('search-global-results');
-  if(!q){ res.innerHTML='<div style="padding:16px;text-align:center;color:var(--rose-text);font-size:13px;">Digite para buscar pacientes, procedimentos, materiais, agendamentos ou vendas</div>'; return; }
-  const items = [];
-  const qDigits = q.replace(/\D/g,'');
+  const q=_norm(document.getElementById('search-global-input').value).trim(),res=document.getElementById('search-global-results');
+  rwSearchItems=[];_buscaGlobalIdx=-1;
+  if(!rwSearchScope||!_rwFinScopeIs(rwSearchScope.cid,rwSearchScope.uid))return;
+  if(!q){res.innerHTML='<div class="rw-search-note">Digite para buscar.</div>';return;}
+  const items=rwSearchItems,qDigits=q.replace(/\D/g,'');
   pacientes.filter(p=>!p.arquivado&&(_norm(p.nome).includes(q)||(qDigits.length>=2&&((p.cpf||'').replace(/\D/g,'').includes(qDigits)||(p.telefone||'').replace(/\D/g,'').includes(qDigits))))).slice(0,10).forEach(p=>{
-    items.push({cat:'Pacientes',icon:'ti-user',label:escapeHtml(p.nome),sub:escapeHtml(p.telefone||p.cpf||''),action:`fecharBuscaGlobal();switchTab('pacientes');setTimeout(()=>selectPatient(${p.id}),150)`});
+    items.push({cat:'Pacientes',icon:'ti-user',label:escapeHtml(p.nome),sub:escapeHtml(p.telefone||p.cpf||''),kind:'patient',id:p.id});
   });
-  procs.filter(p=>p.ativo!==false&&_norm(p.nome).includes(q)).slice(0,15).forEach(p=>{
-    items.push({cat:'Procedimentos',icon:'ti-medical-cross',label:escapeHtml(p.nome),sub:fmtBRL(p.precoFinal||0),action:`fecharBuscaGlobal();switchTab('procedimentos_fin')`});
+  if(_financeiroCarregado){
+    procs.filter(p=>p.ativo!==false&&_norm(p.nome).includes(q)).slice(0,15).forEach(p=>items.push({cat:'Procedimentos',icon:'ti-medical-cross',label:escapeHtml(p.nome),sub:fmtBRL(p.precoFinal||0),kind:'proc',id:p.id}));
+    mats.filter(m=>!m.arquivado&&_norm(m.nome).includes(q)).slice(0,10).forEach(m=>items.push({cat:'Materiais',icon:'ti-package',label:escapeHtml(m.nome),sub:escapeHtml(m.unid||m.unidade||'Material'),kind:'mat',id:m.id}));
+  }
+  agendamentos.filter(a=>rwAgendaClinic(a)&&a.data>=hoje()&&(_norm(a.nome||'').includes(q)||_norm(a.procedimento||'').includes(q))).slice(0,10).forEach(a=>{
+    items.push({cat:'Agenda',icon:'ti-calendar',label:escapeHtml(a.nome||''),sub:`${formatDate(a.data)} ${(a.horario||'').slice(0,5)} — ${escapeHtml(a.procedimento||'')}`,kind:'agenda',id:a.id});
   });
-  mats.filter(m=>!m.arquivado&&_norm(m.nome).includes(q)).slice(0,10).forEach(m=>{
-    items.push({cat:'Materiais',icon:'ti-package',label:escapeHtml(m.nome),sub:m.unidade?escapeHtml(m.unidade):'Material',action:`fecharBuscaGlobal();switchTab('estoque_fin')`});
+  if(_financeiroCarregado)vendas.filter(v=>_norm(v.pacienteNome||'').includes(q)||_norm((v.itens||[]).map(i=>i.nome||'').join(' ')).includes(q)).slice(0,10).forEach(v=>{
+    const st=v.status==='finalizada'?'Finalizada':v.status==='orcamento'?'Orçamento':'Venda';
+    items.push({cat:'Vendas',icon:'ti-receipt',label:escapeHtml(v.pacienteNome||'Venda'),sub:`${st} — ${fmtBRL(v.total||0)}`,kind:'sale',id:v.id});
   });
-  const hoje = new Date().toISOString().slice(0,10);
-  agendamentos.filter(a=>a.data>=hoje&&(_norm(a.nome||'').includes(q)||_norm(a.procedimento||'').includes(q))).slice(0,10).forEach(a=>{
-    items.push({cat:'Agenda',icon:'ti-calendar',label:escapeHtml(a.nome||''),sub:`${formatDate(a.data)} ${(a.horario||'').slice(0,5)} — ${escapeHtml(a.procedimento||'')}`,action:`fecharBuscaGlobal();switchTab('lista')`});
-  });
-  vendas.filter(v=>_norm(v.pacienteNome||'').includes(q)||(_norm((v.itens||[]).map(i=>i.nome||'').join(' '))).includes(q)).slice(0,10).forEach(v=>{
-    const st = v.status==='finalizada'?'Finalizada':v.status==='orcamento'?'Orçamento':'Venda';
-    items.push({cat:'Vendas',icon:'ti-receipt',label:escapeHtml(v.pacienteNome||'Venda'),sub:`${st} — ${fmtBRL(v.total||0)}`,action:`fecharBuscaGlobal();switchTab('vendas_fin')`});
-  });
-  if(!items.length){ res.innerHTML='<div style="padding:16px;text-align:center;color:var(--rose-text);font-size:13px;">Nenhum resultado encontrado</div>'; return; }
-  _buscaGlobalIdx=-1;
   let lastCat='';
-  res.innerHTML=items.map((it,i)=>{
-    let hdr='';
-    if(it.cat!==lastCat){ lastCat=it.cat; hdr=`<div style="padding:6px 14px 2px;font-size:10px;font-weight:700;text-transform:uppercase;color:var(--rose);letter-spacing:.5px;">${it.cat}</div>`; }
-    return hdr+`<div class="search-result-item" data-idx="${i}" onclick="${it.action}"><i class="ti ${it.icon}" style="font-size:18px;color:var(--rose);"></i><div style="flex:1;min-width:0;"><div style="font-weight:600;font-size:13px;">${it.label}</div><div style="font-size:11px;color:var(--rose-text);">${it.sub}</div></div><i class="ti ti-chevron-right" style="font-size:14px;color:var(--rose-light);"></i></div>`;
-  }).join('');
+  const note=_financeiroCarregado?'':'<div class="rw-search-note">Preços, materiais e vendas indisponíveis até confirmar os dados da clínica.</div>';
+  res.innerHTML=(items.length?items.map((it,i)=>{
+    let hdr='';if(it.cat!==lastCat){lastCat=it.cat;hdr=`<div class="rw-search-category">${it.cat}</div>`;}
+    return hdr+`<button type="button" class="search-result-item" data-idx="${i}" onclick="rwSearchOpen(this.dataset.idx)"><i class="ti ${it.icon}" aria-hidden="true"></i><span><strong>${it.label}</strong><small>${it.sub}</small></span><i class="ti ti-chevron-right" aria-hidden="true"></i></button>`;
+  }).join(''):'<div class="rw-search-note">Nenhum resultado encontrado.</div>')+note;
+}
+function rwSearchOpen(index){
+  const item=rwSearchItems[Number(index)],scope=rwSearchScope;
+  if(!item||!scope||!_rwFinScopeIs(scope.cid,scope.uid))return;
+  const find=(list)=>list.find(x=>String(x.id)===String(item.id));
+  const set=(id,value)=>{const node=document.getElementById(id);if(node)node.value=value;};
+  fecharBuscaGlobal();
+  if(item.kind==='patient'){
+    const p=find(pacientes);if(!p||p.arquivado)return;
+    switchTab('pacientes');selectPatient(p.id);return;
+  }
+  let tab,idx,render;
+  if(item.kind==='agenda'){
+    const a=find(agendamentos);if(!a||!rwAgendaClinic(a))return;
+    tab='lista';idx=a.id;set('filtro-data',a.data);set('filtro-prof','');render=renderLista;
+  }else{
+    if(!_financeiroCarregado){showToast('Confirme os dados antes de consultar.','warn');return;}
+    if(item.kind==='proc'){
+      const p=find(procs);if(!p||p.ativo===false)return;
+      tab='procedimentos_fin';idx=p.id;set('proc-search',p.nome);set('proc-grupo','');
+      document.getElementById('proc-so-recolagem').checked=false;render=renderProcs;
+    }else if(item.kind==='mat'){
+      const m=find(mats);if(!m||m.arquivado)return;
+      tab='estoque_fin';idx=m.id;set('est-search',m.nome);set('est-status-filter','');render=renderEstoque;
+    }else if(item.kind==='sale'){
+      const v=find(vendas);if(!v)return;
+      tab='vendas_fin';idx=v.id;set('venda-search',v.pacienteNome||'');set('venda-status','');
+      _periodoPopularSelects('venda-mes','venda-ano','venda');set('venda-mes','');set('venda-ano','');render=renderVendas;
+    }
+  }
+  if(!tab)return;
+  switchTab(tab);
+  // The normal render is queued by switchTab; wait for it before highlighting.
+  requestAnimationFrame(()=>{
+    if(!_rwFinScopeIs(scope.cid,scope.uid))return;
+    const panel=document.getElementById('tab-'+tab);
+    if(!panel||panel.style.display==='none'||(tab!=='lista'&&!_financeiroCarregado))return;
+    render();
+    const row=[...panel.querySelectorAll('[data-rw-search-id]')].find(e=>e.dataset.rwSearchId===String(idx));
+    if(row){row.classList.add('rw-search-highlight');row.tabIndex=-1;row.focus({preventScroll:true});row.scrollIntoView({block:'center',inline:'nearest'});}
+    else showToast('O registro não está mais na lista. Confira os filtros.','warn');
+  });
 }
 function buscaGlobalNav(e){
-  const items = document.querySelectorAll('.search-result-item');
-  if(!items.length) return;
-  if(e.key==='ArrowDown'){ e.preventDefault(); _buscaGlobalIdx=Math.min(_buscaGlobalIdx+1,items.length-1); }
-  else if(e.key==='ArrowUp'){ e.preventDefault(); _buscaGlobalIdx=Math.max(_buscaGlobalIdx-1,0); }
-  else if(e.key==='Enter' && _buscaGlobalIdx>=0){ e.preventDefault(); items[_buscaGlobalIdx]?.click(); return; }
+  const items=document.querySelectorAll('#search-global-results .search-result-item');
+  if(!items.length)return;
+  if(e.key==='ArrowDown'){e.preventDefault();_buscaGlobalIdx=Math.min(_buscaGlobalIdx+1,items.length-1);}
+  else if(e.key==='ArrowUp'){e.preventDefault();_buscaGlobalIdx=Math.max(_buscaGlobalIdx-1,0);}
+  else if(e.key==='Enter'){e.preventDefault();items[Math.max(0,_buscaGlobalIdx)]?.click();return;}
   else return;
   items.forEach((it,i)=>it.classList.toggle('active',i===_buscaGlobalIdx));
   items[_buscaGlobalIdx]?.scrollIntoView({block:'nearest'});

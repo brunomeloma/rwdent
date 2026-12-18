@@ -41,3 +41,25 @@
 #app .rw-more-close{position:absolute;right:0;top:0;width:44px;height:44px;border-radius:12px;border:1px solid var(--rose-light);background:var(--rw-paper,var(--rose-lighter));color:var(--rose-dark);font-size:20px;display:grid;place-items:center;cursor:pointer}
 @media(min-width:769px){#app .mobile-more-overlay{display:none!important}}
 @media(max-width:360px){#app .mobile-more-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+/* No stale financial screen if the clinic read has not been confirmed. */
+#app [data-rw-fin-display="loading"]>:not(.rw-fin-retry),#app [data-rw-fin-display="error"]>:not(.rw-fin-retry){display:none!important}
+#app .rw-fin-retry{margin:16px;padding:24px;max-width:680px}
+#app .rw-fin-retry h2{font-size:19px;margin-bottom:8px}
+#app .rw-fin-retry p{line-height:1.5;margin-bottom:16px;color:var(--rose-text)}
+#app .rw-connection-status:not([hidden]){margin:10px 16px;padding:12px 15px;border:1px solid #e5ba79;background:#fff4da;color:#704307;border-radius:12px;font-size:13px;line-height:1.4}
+#app .rw-connection-status[hidden]{display:none!important}
+
+.rw-search-bar{display:flex;align-items:center;gap:4px;padding-right:10px}
+.rw-search-bar input{min-width:0;flex:1}
+.rw-search-close{width:44px;height:44px;flex:0 0 44px;border:1px solid var(--rose-light);background:var(--rose-lighter);color:var(--rose-dark);border-radius:12px;font-size:20px;cursor:pointer}
+.rw-search-note,.rw-search-category{padding:12px 15px;color:var(--rose-text);font-size:13px}
+.rw-search-category{font-size:11px;font-weight:750;text-transform:uppercase;letter-spacing:.04em;padding-bottom:5px}
+.search-result-item{width:100%;border:0;border-top:1px solid var(--rose-light);background:transparent;text-align:left;color:inherit;min-height:48px;font-family:inherit}
+.search-result-item span{flex:1;min-width:0;overflow-wrap:anywhere}
+.search-result-item strong,.search-result-item small{display:block}
+.search-result-item small{font-size:11px;color:var(--rose-text);margin-top:3px}
+.search-result-item i{color:var(--rose-dark);font-size:17px}
+.search-result-item:focus-visible,.rw-search-close:focus-visible{outline:2px solid var(--rose-dark);outline-offset:-3px}
+#app .rw-search-highlight{outline:2px solid var(--rose-dark)!important;outline-offset:-2px;scroll-margin-block:90px}
+@media(max-width:768px){.search-overlay{padding-top:calc(env(safe-area-inset-top) + 16px)}.search-results{max-height:calc(100dvh - 120px);overscroll-behavior:contain}}

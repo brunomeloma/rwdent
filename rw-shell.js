@@ -42,6 +42,13 @@
  }
  function init(){
   enrich(document);syncNav();
+  const connection=document.getElementById('rw-connection-status');
+  if(connection){
+    const syncConnection=()=>{connection.hidden=navigator.onLine!==false};
+    window.addEventListener('online',syncConnection);
+    window.addEventListener('offline',syncConnection);
+    syncConnection();
+  }
   const avatar=document.getElementById('logout-avatar');
   if(avatar&&!avatar.matches('button')){avatar.setAttribute('role','button');avatar.setAttribute('aria-label','Sair da conta');avatar.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();avatar.click();}});}
   const more=document.getElementById('mobile-mais-btn');

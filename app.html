@@ -44,7 +44,7 @@
 </script>
 
 <link rel="stylesheet" href="app.css?v=14"/>
-<link rel="stylesheet" href="rw-mobile-quick.css?v=2"/>
+<link rel="stylesheet" href="rw-mobile-quick.css?v=3"/>
 <link rel="stylesheet" href="premium-design.css"/>
 <link rel="stylesheet" href="sections-premium.css"/>
 <link rel="stylesheet" href="layout-fixes.css"/>
@@ -58,7 +58,7 @@
 <link rel="stylesheet" href="rw-palette.css?v=4">
 </head>
 <body>
-<div id="toast" class="toast"></div>
+<div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <!-- ══════ MENU FLUTUANTE DE AÇÕES DE LINHA (tabela de Procedimentos) ══════
      Fica fora do wrapper com scroll horizontal da tabela pra não ser
@@ -109,8 +109,8 @@
 
 <!-- ══════ BUSCA GLOBAL (Ctrl+K) ══════ -->
 <div class="search-overlay" id="search-overlay" onclick="if(event.target===this)fecharBuscaGlobal()">
-  <div class="search-box">
-    <input type="text" id="search-global-input" placeholder="Buscar pacientes, procedimentos, agendamentos..." oninput="buscaGlobalFiltrar()" onkeydown="buscaGlobalNav(event)" autocomplete="off"/>
+  <div class="search-box" role="dialog" aria-label="Busca geral">
+    <div class="rw-search-bar"><input type="text" id="search-global-input" aria-label="Buscar no sistema" placeholder="Buscar pacientes, procedimentos, agendamentos..." oninput="buscaGlobalFiltrar()" onkeydown="buscaGlobalNav(event)" autocomplete="off"/><button type="button" class="rw-search-close" aria-label="Fechar busca" onclick="fecharBuscaGlobal()"><i class="ti ti-x" aria-hidden="true"></i></button></div>
     <div class="search-results" id="search-global-results"></div>
   </div>
 </div>
@@ -279,6 +279,7 @@
 
   <!-- Page Content -->
   <div class="page-content" id="page-content">
+    <div class="rw-connection-status" id="rw-connection-status" role="status" hidden>Sem conexão. Aguarde a reconexão e confirme se alterações foram salvas antes de tentar novamente.</div>
 
     <!-- HOME -->
     <div id="tab-home" class="content">
@@ -2287,9 +2288,9 @@
 <script src="rw-fin-insights.js?v=1"></script>
 <script src="rw-invoice-review.js?v=3"></script>
 <script src="painel-tv-controle.js?v=2"></script>
-<script src="app.js?v=113"></script>
+<script src="app.js?v=114"></script>
 <script src="rw-calendar.js?v=4"></script>
-<script src="rw-shell.js?v=4" defer></script>
+<script src="rw-shell.js?v=5" defer></script>
 <script src="rw-mobile-quick.js?v=1" defer></script>
 
 <!-- ══ MODAL RELATÓRIO MENSAL ══ -->
