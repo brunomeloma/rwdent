@@ -2126,9 +2126,19 @@
           <h2 style="font-size:13px;font-weight:700;color:var(--rose-dark);margin-bottom:14px;display:flex;align-items:center;gap:8px;text-transform:uppercase;letter-spacing:.5px;"><i class="ti ti-database-export"></i> Backup</h2>
           <div id="ultimo-backup-info" style="font-size:12px;color:var(--rose-text);margin-bottom:10px;display:flex;align-items:center;gap:6px;"></div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;">
-            <button class="btn-secondary" onclick="exportarBackup()" style="padding:8px 16px;font-size:13px;"><i class="ti ti-download"></i> Exportar todos os dados (JSON)</button>
+            <button class="btn-primary" id="backup-completo-preparar" onclick="prepararBackupCompleto()" style="padding:12px 16px;font-size:14px;min-height:44px;"><i class="ti ti-download"></i> Backup com fotos e anexos (JSON)</button>
+            <button class="btn-secondary" onclick="exportarBackup()" style="padding:12px 16px;font-size:13px;min-height:44px;"><i class="ti ti-file-export"></i> Exportar somente dados (JSON)</button>
             <button class="btn-secondary" onclick="document.getElementById('backup-import-input').click()" style="padding:8px 16px;font-size:13px;"><i class="ti ti-database-import"></i> Restaurar backup</button>
             <input type="file" id="backup-import-input" accept=".json" style="display:none;" onchange="importarBackup(this.files[0])"/>
+          </div>
+          <div id="backup-completo-stage" style="margin-top:12px;display:grid;gap:10px;max-width:100%;">
+            <p id="backup-completo-status" role="status" aria-live="polite" style="margin:0;font-size:13px;color:var(--rose-text);overflow-wrap:anywhere;"></p>
+            <div id="backup-completo-acoes" hidden style="display:none;flex-wrap:wrap;gap:8px;">
+              <button class="btn-primary" type="button" onclick="salvarBackupCompleto(false)" style="min-height:44px;padding:12px 16px;"><i class="ti ti-download"></i> Salvar arquivo JSON</button>
+              <button class="btn-secondary" type="button" id="backup-completo-share" hidden style="min-height:44px;padding:12px 16px;" onclick="salvarBackupCompleto(true)"><i class="ti ti-share"></i> Salvar em Arquivos</button>
+              <button class="btn-secondary" type="button" onclick="limparBackupCompleto()" style="min-height:44px;padding:12px 16px;">Cancelar</button>
+            </div>
+            <p style="margin:0;font-size:12px;color:var(--rose-text);">O backup com fotos inclui arquivos privados, prontuários, anamneses e dados financeiros. Salve em local protegido. Não envie por mensagens. A recuperação desse arquivo precisa de procedimento assistido, sem sobrescrever registros atuais. Senhas e configurações internas não são incluídas.</p>
           </div>
           <p style="font-size:11px;color:var(--rose-text);margin-top:8px;">Só restaura o que estiver <strong>vazio</strong> hoje (ex: se você já tem pacientes cadastrados, a restauração não mexe neles) — pensado pra recuperar uma conta nova ou vazia, nunca sobrescreve dado que já existe.</p>
           </div><!-- /dono-only backup -->
@@ -2264,7 +2274,8 @@
   <div style="color:var(--rose-text);font-size:14px;">Carregando...</div>
 </div>
 
-<script src="app.js?v=105"></script>
+<script src="rw-backup-completo.js?v=1"></script>
+<script src="app.js?v=106"></script>
 <script src="rw-calendar.js?v=2"></script>
 <script src="rw-shell.js?v=3" defer></script>
 
