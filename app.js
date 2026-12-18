@@ -13875,6 +13875,7 @@ function capRenderTabela(){
 // ══════════════════════════════════════════════════════
 async function renderConfiguracoes(){
   if(!clinicaData) return;
+  rwPushPrepararNoPainel();
   if(!_financeiroCarregado) await loadFinanceiro();
   document.getElementById('cfg-nome-cli').value  = clinicaData.nome_cli  || '';
   document.getElementById('cfg-nome-resp').value = clinicaData.nome_resp || '';
@@ -14510,15 +14511,16 @@ async function _pushSalvarConta(reg,sub,scope,epoch){
 }
 async function _desvincularPushAoSair(){
   _cliStorageRemove('push-on');
-  if(!('serviceWorker' in navigator)) return;
+  if(!('serviceWorker' in navigator)) return true;
   try {
     const reg = await navigator.serviceWorker.getRegistration('/');
     const sub = reg && await reg.pushManager.getSubscription();
-    if(!sub){_pushForgetOwner();return;}
+    if(!sub){_pushForgetOwner();return true;}
     // O endpoint no aparelho deixa de receber mesmo se a rede falhar.
     await Promise.race([_pushApi({action:'remover', endpoint:sub.endpoint}).catch(()=>{}),new Promise(r=>setTimeout(r,2500))]);
     await _pushCancelarInscricao(reg,sub);
-  }catch(e){}
+    return true;
+  }catch(e){return false;}
 }
 function _pushSuportado(){
   return ('Notification' in window) && ('serviceWorker' in navigator) && ('PushManager' in window);
@@ -14534,10 +14536,144 @@ function _pushDiagnostico(){
   if(!('PushManager' in window)) faltando.push('PushManager');
   return faltando;
 }
+function _rwPushIos(){
+  return /iP(hone|ad|od)/.test(navigator.userAgent||'') ||
+    (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+}
+function _rwPushStandalone(){
+  return navigator.standalone===true || Boolean(window.matchMedia?.('(display-mode: standalone)').matches);
+}
+function _rwPushAtivo(){
+  return _pushSuportado() && Notification.permission==='granted' && _cliStorageGet('push-on')==='1' &&
+    !!_pushScope() && _pushOwner()===_pushScope();
+}
+function _rwPushComPrazo(p,ms=8000){
+  let timer;
+  const limite=new Promise((_,fail)=>{timer=setTimeout(()=>fail(Error('A preparação levou mais tempo que o esperado.')),ms);});
+  return Promise.race([p,limite]).finally(()=>clearTimeout(timer));
+}
+let _rwPushApple=null, _rwPushOcupado=false;
+function _rwPushStatus(texto){
+  const el=document.getElementById('rw-push-status');
+  if(el)el.textContent=texto||'';
+}
+async function rwPushPrepararNoPainel(){
+  if(!_rwPushIos()||!_rwPushStandalone()||!_pushSuportado()||!_pushScope())return false;
+  const scope=_pushScope(),epoch=_pushEpoch;
+  if(_rwPushApple?.scope===scope&&_rwPushApple.epoch===epoch)return _rwPushApple.promise;
+  const state={scope,epoch,promise:null,reg:null,sub:null,key:null};
+  _rwPushApple=state;
+  _rwPushStatus('Preparando notificações deste aparelho…');
+  state.promise=(async()=>{
+    try{
+      const [config,registered]=await _rwPushComPrazo(Promise.all([_pushApi({action:'preparar'}),_registrarServiceWorker()]));
+      if(!registered||!config.ok||String(config.json?.clinicaId)!==String(clinicaId)||
+         !/^[A-Za-z0-9_-]{87}$/.test(config.json?.chavePublica||'')||!_pushStillCurrent(scope,epoch))throw Error('Configuração indisponível.');
+      const reg=await _rwPushComPrazo(navigator.serviceWorker.ready);
+      if(!reg.active||!_pushStillCurrent(scope,epoch))throw Error('App não preparado.');
+      const key=_urlBase64ToUint8Array(config.json.chavePublica);
+      let sub=await reg.pushManager.getSubscription();
+      const dono=_pushOwner(), chaveAnterior=sub?.options?.applicationServerKey;
+      const mudarChave=chaveAnterior&&new Uint8Array(chaveAnterior).some((b,i)=>b!==key[i]);
+      if(sub&&((dono&&dono!==scope)||mudarChave)){
+        await _pushCancelarInscricao(reg,sub);sub=null;
+      }
+      if(!_pushStillCurrent(scope,epoch)||_rwPushApple!==state)throw Error('Sessão alterada.');
+      state.reg=reg;state.sub=sub;state.key=key;
+      atualizarBotaoNotif();
+      _rwPushStatus(_rwPushAtivo()?'Ativado neste aparelho. Use “Enviar notificação de teste” para conferir.':'Pronto. Toque em Ativar para autorizar no iPhone.');
+      return true;
+    }catch(_){
+      if(_rwPushApple===state){
+        _rwPushApple=null;
+        _rwPushStatus('Não consegui preparar agora. Confira a conexão e toque em Ativar novamente.');
+      }
+      return false;
+    }
+  })();
+  return state.promise;
+}
+async function _rwPushAtivarApple(){
+  if(!_rwPushStandalone()){
+    showToast('No iPhone: Compartilhar → Adicionar à Tela de Início. Depois abra pelo ícone do RWDent.','warn');
+    return;
+  }
+  if(!_pushSuportado()){
+    showToast('Notificações precisam de iOS 16.4 ou posterior. Abra o RWDent pelo ícone da Tela de Início.','warn');
+    return;
+  }
+  if(_rwPushOcupado||_rwPushAtivo())return;
+  if(Notification.permission==='denied'){
+    showToast('Notificações bloqueadas. Confira Ajustes → Notificações → RWDent.','warn');
+    return;
+  }
+  const state=_rwPushApple;
+  if(!state?.reg||!_pushStillCurrent(state.scope,state.epoch)){
+    if(await rwPushPrepararNoPainel())showToast('Pronto. Toque mais uma vez em Ativar para permitir o aviso.','warn');
+    return;
+  }
+  _rwPushOcupado=true;
+  try{
+    // A chamada a subscribe ocorre no toque, antes do primeiro await, como
+    // exige o WebKit. Preparação ou recriação nunca simula gesto do usuário.
+    const pedido=state.sub||state.reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:state.key});
+    const sub=await _rwPushComPrazo(Promise.resolve(pedido),15000);
+    if(!_pushStillCurrent(state.scope,state.epoch)||_rwPushApple!==state)throw Error('Sessão alterada.');
+    const r=await _rwPushComPrazo(_pushApi({action:'salvar',subscription:sub.toJSON()}));
+    if(!_pushStillCurrent(state.scope,state.epoch)||_rwPushApple!==state)throw Error('Sessão alterada.');
+    if(!r.ok&&r.json?.code==='PUSH_REATIVAR'){
+      await _pushCancelarInscricao(state.reg,sub);
+      state.sub=null;
+      _rwPushStatus('Inscrição antiga removida. Toque em Ativar novamente.');
+      return;
+    }
+    if(!r.ok||String(r.json?.clinicaId)!==String(clinicaId))throw Error('Registro não confirmado.');
+    state.sub=sub;_pushRememberOwner(state.scope);_cliStorageSet('push-on','1');
+    atualizarBotaoNotif();
+    _rwPushStatus('Ativado neste aparelho. Use “Enviar notificação de teste” para conferir.');
+  }catch(_){
+    if(_rwPushApple===state){state.sub=null;_rwPushApple=null;}
+    _rwPushStatus('A ativação não foi confirmada. Confira a permissão do iPhone e tente novamente.');
+  }finally{_rwPushOcupado=false;}
+}
+async function rwPushTestarAparelho(){
+  if(!_rwPushAtivo()||_rwPushOcupado)return;
+  const scope=_pushScope(),epoch=_pushEpoch;
+  const btn=document.getElementById('rw-push-testar');
+  _rwPushOcupado=true;if(btn)btn.disabled=true;
+  try{
+    const reg=await _rwPushComPrazo(navigator.serviceWorker.getRegistration('/'));
+    const sub=reg&&await reg.pushManager.getSubscription();
+    if(!sub||!_pushStillCurrent(scope,epoch))throw Error('Confira se os lembretes estão ativos neste aparelho.');
+    const r=await _rwPushComPrazo(_pushApi({action:'teste',subscription:sub.toJSON()}));
+    if(!_pushStillCurrent(scope,epoch))return;
+    if(!r.ok||r.json?.aceito!==true)throw Error(r.json?.error||'O envio não foi confirmado.');
+    _rwPushStatus('O serviço aceitou o teste. Confira se o alerta chegou neste aparelho.');
+  }catch(e){if(_pushStillCurrent(scope,epoch))_rwPushStatus(e.message||'O envio não foi confirmado.');}
+  finally{if(btn)btn.disabled=false;_rwPushOcupado=false;}
+}
+async function rwPushDesativarAparelho(){
+  if(_rwPushOcupado)return;
+  const scope=_pushScope();
+  _rwPushOcupado=true;
+  try{
+    _pushEpoch++;
+    _rwPushApple=null;
+    const ok=await _rwPushComPrazo(_desvincularPushAoSair());
+    atualizarBotaoNotif();
+    if(scope===_pushScope())_rwPushStatus(ok?'Lembretes desligados neste aparelho.':'Preferência desligada, mas não consegui confirmar o aparelho. Confira também Ajustes → Notificações.');
+    if(!ok&&scope===_pushScope())await rwPushPrepararNoPainel();
+  }catch(_){if(scope===_pushScope())_rwPushStatus('Não consegui confirmar. Confira também Ajustes → Notificações.');}
+  finally{_rwPushOcupado=false;}
+}
 function atualizarBotaoNotif(){
   const btn = document.getElementById('btn-notif');
   if(btn){
-    const on = _pushSuportado() && Notification.permission==='granted' && _cliStorageGet('push-on')==='1' && !!_pushScope() && _pushOwner()===_pushScope();
+    const on = _rwPushAtivo();
+    const teste=document.getElementById('rw-push-testar'), desativar=document.getElementById('rw-push-desativar');
+    if(teste)teste.hidden=!on;
+    if(desativar)desativar.hidden=!on;
+    btn.disabled=on;
     btn.innerHTML = on
       ? '<i class="ti ti-bell-check"></i> Ativado neste aparelho'
       : '<i class="ti ti-bell-ringing"></i> Ativar';
@@ -14556,6 +14692,7 @@ function atualizarBotaoNotif(){
 // 30 ou 60min) mesmo com o app FECHADO (no iPhone, precisa estar adicionado
 // à Tela de Início — iOS 16.4+).
 async function ativarNotificacoes(){
+  if(_rwPushIos())return _rwPushAtivarApple();
   if(!_pushSuportado()){
     const _iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
     const _standalone = window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
@@ -14580,7 +14717,7 @@ async function ativarNotificacoes(){
     if(perm!=='granted'){ showLoading(false); showToast('Permissão de notificação negada.','warn'); return; }
     const reg = await _registrarServiceWorker();
     if(!reg){ showLoading(false); showToast('Não consegui preparar as notificações neste navegador.','error'); return; }
-    await navigator.serviceWorker.ready;
+    await _rwPushComPrazo(navigator.serviceWorker.ready);
     const sub=await _pushPrepararConta(reg,scope,epoch,true);
     const {ok,json}=await _pushSalvarConta(reg,sub,scope,epoch);
     if(!_pushStillCurrent(scope,epoch))throw Error('Sessão alterada.');
@@ -14610,7 +14747,16 @@ async function _sincronizarPush(){
     if(!reg)return;
     const sub=await _pushPrepararConta(reg,scope,epoch,autorizado);
     if(!autorizado)return;
-    await navigator.serviceWorker.ready;
+    await _rwPushComPrazo(navigator.serviceWorker.ready);
+    if(_rwPushIos()){
+      // Sem gesto no login: só sincroniza uma inscrição existente e válida.
+      if(!sub){_pushForgetOwner();atualizarBotaoNotif();return;}
+      const r=await _rwPushComPrazo(_pushApi({action:'salvar',subscription:sub.toJSON()}));
+      if(!_pushStillCurrent(scope,epoch))return;
+      if(r.ok&&String(r.json?.clinicaId)===String(clinicaId))_pushRememberOwner(scope);
+      else if(r.json?.code==='PUSH_REATIVAR')await _pushCancelarInscricao(reg,sub);
+      atualizarBotaoNotif();return;
+    }
     const result=await _pushSalvarConta(reg,sub,scope,epoch);
     if(!result.ok)console.warn('[push] assinatura não confirmada.');
     if(_pushStillCurrent(scope,epoch))atualizarBotaoNotif();

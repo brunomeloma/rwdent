@@ -17,12 +17,14 @@ self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); })
 self.addEventListener('push', (event) => {
   // Não mostrar texto recebido remotamente: versões antigas do cron podem
   // enviar detalhes que não devem aparecer numa tela bloqueada.
+  let teste=false;
+  try{teste=event.data?.json()?.type==='rwdent-teste';}catch(_){}
   const title = 'RWDent';
   const options = {
-    body: 'Você tem um lembrete na agenda.',
+    body: teste?'Teste de notificação deste aparelho.':'Você tem um lembrete na agenda.',
     icon: '/img/icon-192.png',
     badge: '/img/icon-192.png',
-    tag: 'rwdent-lembrete-agenda'
+    tag: teste?'rwdent-teste-notificacao':'rwdent-lembrete-agenda'
   };
   event.waitUntil(
     self.registration.showNotification(title, options).catch(() => {
