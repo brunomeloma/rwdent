@@ -1,0 +1,86 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>Painel da recepção · RWDent</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;--off:#fff5e9;--warm:#f5c8b3;--line:#eab29c80}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:radial-gradient(ellipse at 20% 0%,#852f20,#4e2219 61%,#301b18);color:var(--off);min-height:100dvh;display:grid;grid-template-rows:auto 1fr auto}
+header,footer{padding:clamp(15px,3vw,48px);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+strong{letter-spacing:.02em;font-size:clamp(20px,2.4vw,44px)}small{color:var(--warm)}
+main{display:grid;place-items:center;text-align:center;padding:12px 20px}
+button,input{font:inherit}button{border:1px solid var(--line);border-radius:12px;min-height:44px;padding:9px 14px;background:#fff3e910;color:inherit;cursor:pointer}button:hover{background:#fff3e92a}
+button:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:3px}
+#pair{width:min(100%,540px);padding:24px;border:1px solid var(--line);border-radius:20px;background:#ffffff0b;text-align:left}#pair label{display:block;font-weight:650}
+#pair input{background:#301913;border:1px solid var(--line);border-radius:9px;padding:12px;margin:8px 0;width:100%;color:#fff}
+#pair p{color:var(--warm);line-height:1.5}#pair form{display:grid;gap:7px}
+#display{width:100%;min-width:0;padding:clamp(8px,3vw,40px);overflow-wrap:anywhere}
+#eyebrow{font-size:clamp(13px,2.2vw,36px);text-transform:uppercase;letter-spacing:.18em;color:var(--warm)}
+#numero{font-size:clamp(62px,min(25vw,40vh),355px);line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.04em;margin:.09em 0;font-weight:850}
+#nome{font-size:clamp(30px,min(9vw,14vh),140px);margin:0;font-weight:700;line-height:1.12}
+#idle{font-size:clamp(27px,6vw,100px);font-weight:750;margin:0}
+footer{border-top:1px solid #fff3}
+@media(prefers-reduced-motion:no-preference){.novo{animation:appear .48s ease-out}@keyframes appear{from{opacity:.4;transform:scale(.97)}to{opacity:1;transform:scale(1)}}}
+</style></head><body>
+<header><div><strong>RWDent</strong><br><small>Painel da recepção</small></div><nav aria-label="Controles da tela"><button type="button" id="fullscreen">Tela cheia</button> <button type="button" id="sound" hidden>Ativar som</button> <button type="button" id="unpair" hidden>Desconectar</button></nav></header>
+<main><section id="pair"><h1>Parear esta TV</h1><p>Na clínica, abra o Painel de chamadas e gere uma chave. Digite ou cole aqui. A TV não usa sua senha do RWDent.</p><form id="form"><label for="token">Chave de exibição</label><input id="token" type="password" autocomplete="off" spellcheck="false" maxlength="64" required><button type="submit">Conectar TV</button></form><p id="pair-status" role="status"></p><button id="demo" type="button">Ver demonstração fictícia</button></section>
+<section id="display" aria-live="polite" hidden><div id="active" hidden><p id="eyebrow">Senha chamada</p><p id="numero"></p><p id="nome"></p></div><p id="idle">Aguarde a chamada</p></section></main>
+<footer><small id="state">Sala de espera</small><button type="button" id="demo-next" hidden>Simular nova chamada</button></footer>
+<script src="painel-tv-config.js"></script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),stKey='rwdent-tv-pair-v1';
+const cfg=window.RWDENT_TV_CONFIG||{};
+let key='',poller=null,version=0,last=null,demo=false,demoNum=1,ac=null,isPolling=false;
+try { key=sessionStorage.getItem(stKey)||''; } catch{}
+function clearKey(){key='';try{sessionStorage.removeItem(stKey)}catch{}}
+function showPair(msg=''){stop();clearKey();last=null;$('pair').hidden=false;$('display').hidden=true;$('sound').hidden=true;$('unpair').hidden=true;$('demo-next').hidden=true;$('token').value='';$('pair-status').textContent=msg;$('state').textContent='Sala de espera';}
+function stop(){version++;clearInterval(poller);poller=null;demo=false;}
+function display(status){
+  $('pair').hidden=true;$('display').hidden=false;$('sound').hidden=false;$('unpair').hidden=false;$('state').textContent=status;
+}
+function beep(){
+  if(!ac||ac.state!=='running')return;
+  const t=ac.currentTime;
+  [523.25,659.25].forEach((freq,i)=>{const osc=ac.createOscillator(),g=ac.createGain(),when=t+i*.18;
+    osc.frequency.value=freq;g.gain.setValueAtTime(.001,when);g.gain.exponentialRampToValueAtTime(.06,when+.02);g.gain.exponentialRampToValueAtTime(.001,when+.24);osc.connect(g).connect(ac.destination);osc.start(when);osc.stop(when+.25);});
+}
+function render(call, status, animate=false){
+  const n=call?.numero; const good=Number.isSafeInteger(n)&&n>0;
+  $('active').hidden=!good;$('idle').hidden=good;
+  $('idle').textContent=status==='Sem conexão'?'Conexão interrompida':'Aguarde a chamada';
+  $('numero').textContent=good?String(n).padStart(3,'0'):'';
+  $('nome').textContent=good&&typeof call.primeiro_nome==='string'?call.primeiro_nome:'';
+  $('state').textContent=status;
+  if(good&&call.chamado_em!==last){if(animate&&last!==null) beep();last=call.chamado_em;
+    $('active').classList.remove('novo');requestAnimationFrame(()=>$('active').classList.add('novo'));
+  }else if(!good) last='';
+}
+async function refresh(initial=false){
+  if(isPolling||demo||!key) return;
+  if(!cfg.url||!cfg.anonKey){showPair('A sincronização ainda não foi configurada neste ambiente. A demonstração fictícia está disponível.');return;}
+  const id=version;isPolling=true;
+  const ab=new AbortController(),timer=setTimeout(()=>ab.abort(),5000);
+  try{
+    const res=await fetch(new URL('/rest/v1/rpc/rw_painel_tv_exibir',cfg.url),{
+      method:'POST',headers:{'Content-Type':'application/json','apikey':cfg.anonKey,'Authorization':'Bearer '+cfg.anonKey},
+      body:JSON.stringify({p_token:key}),cache:'no-store',referrerPolicy:'no-referrer',signal:ab.signal
+    });
+    if(id!==version) return;
+    if(!res.ok) throw Error('conexão');
+    const data=await res.json();if(id!==version)return;
+    if(!data){showPair('Chave inválida, revogada ou expirada. Gere outra no painel da recepção.');return;}
+    try{sessionStorage.setItem(stKey,key)}catch{}
+    display('Recepção · TV conectada');render(data,'Recepção · TV conectada',!initial);
+  }catch{if(id===version){if(initial){showPair('Não foi possível conectar. Confira a internet e tente novamente.');}else render(null,'Sem conexão');}}
+  finally{clearTimeout(timer);isPolling=false;}
+}
+function start(){const id=version;refresh(true).then(()=>{if(id===version&&key)poller=setInterval(()=>refresh(),3000);});}
+$('form').onsubmit=e=>{e.preventDefault();const token=$('token').value.trim().toLowerCase();
+  if(!/^[a-f0-9]{64}$/.test(token)){$('pair-status').textContent='Digite a chave de 64 caracteres exibida no painel.';return;}
+  stop();key=token;$('pair-status').textContent='Conectando…';start();
+};
+$('unpair').onclick=()=>showPair();
+$('fullscreen').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if(document.documentElement.requestFullscreen)await document.documentElement.requestFullscreen();else $('state').textContent='Use a opção de tela cheia do navegador.';}catch{$('state').textContent='Use a opção de tela cheia do navegador.';}};
+$('sound').onclick=async()=>{const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio){$('state').textContent='Som indisponível neste aparelho.';return;}try{ac=ac||new Audio();await ac.resume();beep();$('sound').textContent='Som ativado';}catch{$('state').textContent='Não foi possível ativar o som.';}};
+$('demo').onclick=()=>{stop();clearKey();demo=true;last='';demoNum=1;display('Demonstração fictícia');$('demo-next').hidden=false;render({numero:demoNum,primeiro_nome:null,chamado_em:demoNum},'Demonstração fictícia');};
+$('demo-next').onclick=()=>{demoNum++;render({numero:demoNum,primeiro_nome:demoNum%2===0?'Marina':null,chamado_em:demoNum},'Demonstração fictícia',true);};
+if(/^[a-f0-9]{64}$/.test(key))start();
+</script></body></html>
