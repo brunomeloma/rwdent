@@ -1794,7 +1794,7 @@ function renderProfissionais(){
         <div class="name">${escapeHtml(p.nome)}${p.principal?' <span class="badge-principal">Principal</span>':''}</div>
         <div class="meta">${escapeHtml(p.especialidade)}${p.cro?' · '+escapeHtml(p.cro):''}</div>
       </div>
-      ${_sec?'':`<button class="btn-secondary" style="padding:6px 10px;" onclick="editarProfissional(${p.id})" title="Editar"><i class="ti ti-pencil"></i></button>`}
+       ${(_sec||(_ehSecretaria()&&p.principal))?'':`<button class="btn-secondary" style="padding:6px 10px;" onclick="editarProfissional(${p.id})" title="Editar"><i class="ti ti-pencil"></i></button>`}
       ${(_sec||p.principal)?'':`<button class="btn-danger" style="padding:6px 10px;" onclick="removerProfissional(${p.id})"><i class="ti ti-trash"></i></button>`}
     </div>
   `).join('');
@@ -1821,6 +1821,7 @@ async function adicionarProfissional(){
 
 function editarProfissional(id){
   const p = profissionais.find(x=>x.id===id); if(!p) return;
+  if(_ehSecretaria()&&p.principal){ showToast('Somente o titular pode editar o profissional principal.','warn'); return; }
   document.getElementById('p-nome').value = p.nome||'';
   document.getElementById('p-esp').value  = p.especialidade||'';
   document.getElementById('p-cro').value  = p.cro||'';
@@ -1833,6 +1834,7 @@ function editarProfissional(id){
 }
 
 async function salvarEdicaoProfissional(id){
+  if(_ehSecretaria()&&profissionais.find(p=>p.id===id)?.principal){ showToast('Somente o titular pode editar o profissional principal.','warn'); return; }
   const nome = document.getElementById('p-nome').value.trim();
   const esp  = document.getElementById('p-esp').value.trim();
   const cro  = document.getElementById('p-cro').value.trim();
