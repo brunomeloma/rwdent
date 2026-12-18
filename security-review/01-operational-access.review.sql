@@ -79,7 +79,7 @@ ALTER POLICY clinicas_update ON public.clinicas
   WITH CHECK (user_id = (SELECT auth.uid()) OR (SELECT public.is_admin()));
 ALTER POLICY clinicas_insert ON public.clinicas
   WITH CHECK (user_id = (SELECT auth.uid()) AND status = 'pendente'
-    AND expira_em IS NULL AND mp_subscription_id IS NULL);
+    AND expira_em IS NULL AND mp_subscription_id IS NULL AND mp_trial_dias IS NULL);
 
 -- Service role is intentionally separate from verified human admin. No client key
 -- or clinic-owner role is accepted as an admin credential.
@@ -94,6 +94,7 @@ BEGIN
     NEW.expira_em := OLD.expira_em;
     NEW.user_id := OLD.user_id;
     NEW.mp_subscription_id := OLD.mp_subscription_id;
+    NEW.mp_trial_dias := OLD.mp_trial_dias;
   END IF;
   RETURN NEW;
 END
