@@ -13,7 +13,7 @@
  const now=new Date(), date=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
  const copy=x=>JSON.parse(JSON.stringify(x));
  const ci=clinic.id;
- const pts=['Paciente Ana (teste)','Paciente Bruno (teste)','Paciente Camila (teste)','Paciente Daniel (teste)'].map((nome,i)=>({id:i+1,clinica_id:ci,nome,telefone:'',email:'',cpf:'',nascimento:'1990-01-01',plano:'Particular',notas:'Registro de teste',prontuarios:[],arquivado:false}));
+ const pts=['Paciente Ana (teste)','Paciente Bruno (teste)','Paciente Camila (teste)','Paciente Daniel (teste)'].map((nome,i)=>({id:i+1,clinica_id:ci,nome,telefone:'',email:'',cpf:'',nascimento:i<2?'1990-'+String(now.getMonth()+1).padStart(2,'0')+'-'+(i===0?'15':'23'):'1990-01-01',plano:'Particular',notas:'Registro de teste',prontuarios:[],arquivado:false}));
  const profs=[{id:1,clinica_id:ci,nome:'Dentista demonstração',especialidade:'Clínica geral',cro:'',cor:'#d4735a',principal:true}];
  const appts=pts.map((p,i)=>({id:i+1,clinica_id:ci,paciente_id:p.id,nome:p.nome,data:date,horario:['08:30','10:00','14:00','15:30'][i],duracao:30,procedimento:['Avaliação inicial','Limpeza','Manutenção ortodôntica','Retorno'][i],telefone:'',prof_id:1,prof_nome:profs[0].nome,obs:i<2?'<!--AGSTATUS:'+['compareceu','confirmado'][i]+':AGSTATUS-->':''}));
  const tables={clinicas:[clinic],clinica_membros:[{id:1,user_id:member.id,clinica_id:ci,papel:'secretaria'}],agendamentos:appts,profissionais:profs,pacientes:pts,anamneses:[],anamnese_links:[],lista_espera:[],procedimentos_dentes:[],atendimentos_odonto:[],plano_tratamento:[],log_atividades:[],
@@ -88,7 +88,105 @@
  storage:{from:()=>({list:async()=>({data:[],error:null}),upload:async()=>({error:err}),remove:async()=>({error:err}),createSignedUrl:async()=>({data:null,error:err}),getPublicUrl:()=>({data:{publicUrl:''}})})}};
  window.supabase={createClient:()=>api};
  // Second safety barrier in addition to connect-src 'none' in both HTML documents.
- window.fetch=async()=>new Response(JSON.stringify({error:err.message}),{status:403,headers:{'Content-Type':'application/json'}});
+
+ /* AI demonstration only: never reaches an external provider or modifies fixture records. */
+ const demoAiProposals=new Map();
+ function demoAiNormalize(s){return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();}
+ const demoAiMoney=v=>Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+ function demoAiProposal(action,label,target){
+   const id='fixture-review-'+Math.random().toString(36).slice(2);
+   const proposal={id,action,label,target,args:{}};
+   demoAiProposals.set(id,{...proposal,expires:Date.now()+5*60*1000});
+   return proposal;
+ }
+ function demoAiAgenda(data){
+   const wanted=typeof data==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(data)?data:date;
+   const ap=tables.agendamentos.filter(a=>a.data===wanted);
+   const counts={};ap.forEach(a=>{const h=String(a.horario||'').slice(0,5);counts[h]=(counts[h]||0)+1;});
+   return {ok:true,tipo:'agenda',data:wanted,total:ap.length,parcial:false,horarios:Object.entries(counts).sort().map(([hora,quantidade])=>({hora,quantidade})),mensagem:'Horários registrados no cenário fictício; confirme a disponibilidade na agenda.'};
+ }
+ function demoAiLookup(name,args){
+   if(name==='ver_agenda')return demoAiAgenda(args?.data);
+   if(name==='buscar_paciente'){
+     const q=demoAiNormalize(args?.nome);if(q.length<3)return {ok:false,codigo:'entrada_invalida',mensagem:'Informe ao menos três letras do nome.'};
+     const found=tables.pacientes.filter(p=>!p.arquivado&&demoAiNormalize(p.nome).includes(q));
+     return {ok:true,tipo:'pacientes',total:found.length,parcial:found.length>20,pacientes:found.slice(0,20).map(p=>({nome:p.nome}))};
+   }
+   if(name==='aniversariantes_mes'){
+     const mes=Number(args?.mes||now.getMonth()+1);if(!Number.isInteger(mes)||mes<1||mes>12)return {ok:false,codigo:'entrada_invalida',mensagem:'Escolha um mês de 1 a 12.'};
+     const found=tables.pacientes.filter(p=>!p.arquivado&&Number(String(p.nascimento).slice(5,7))===mes);
+     return {ok:true,tipo:'aniversariantes',mes,total:found.length,parcial:found.length>20,aniversariantes:found.slice(0,20).map(p=>({nome:p.nome,dia:Number(String(p.nascimento).slice(8,10))}))};
+   }
+   if(name==='retornos_atrasados')return {ok:false,codigo:'revisao_nativa',tela:'resgate',mensagem:'Confira os retornos na tela do sistema. Uma consulta agendada nem sempre significa atendimento realizado.'};
+   seedFinancialFixture();
+   const config=tables.financeiro_config[0];
+   if(!window.rwDemoClinicTools?.executeClinicTool)return {ok:false,codigo:'indisponivel',mensagem:'Consulta de demonstração indisponível.'};
+   return window.rwDemoClinicTools.executeClinicTool(name,args,config);
+ }
+ function demoAiResponse(body){
+   if(!session()||fixtureState!=='ativa')return {status:401,body:{error:'Entre em uma conta fictícia ativa para continuar.'}};
+   if(body.action==='review_proposal'){
+     const p=body.proposal||{},saved=demoAiProposals.get(p.id);
+     if(!saved||saved.expires<Date.now()||p.action!==saved.action||p.label!==saved.label||p.target!==saved.target||JSON.stringify(p.args||{})!==JSON.stringify(saved.args))return {status:409,body:{error:'Revisão expirada ou inválida. Peça novamente.'}};
+     demoAiProposals.delete(p.id);
+     return {status:200,body:{ok:true,navigation:{action:saved.action,target:saved.target,args:{}},refreshApp:false,simulated:true}};
+   }
+   if(body.action==='clinic_lookup'){
+     const tool=body.tool||{},result=demoAiLookup(tool.name,tool.args||{});
+     return {status:200,body:{result,refreshApp:false,simulated:true}};
+   }
+   const msg=String(body.messages?.filter(m=>m.role==='user').at(-1)?.content||body.message||body.query||'');
+   const q=demoAiNormalize(msg);
+   if(!q)return {status:400,body:{error:'Digite uma mensagem.'}};
+   let reply='',result,proposals=[];
+   if(/\b(agendar|marcar|remarcar|reagendar|cancelar)\b/.test(q)){
+     reply='Abra a agenda para revisar os dados e confirmar no formulário original. Nenhuma consulta foi alterada.';
+     proposals=[demoAiProposal('abrir_agenda','Revisar na agenda','calendario')];
+   } else if(/(estoque|material|insumo|nota|kit)/.test(q)&&/(adicion|repor|entrada|nota|kit|lancar|venda)/.test(q)){
+     reply='A entrada de insumos precisa de conferência. Para o kit promocional fictício: 3 clareamentos de consultório e 3 caseiros. Abra o estoque e revise antes de confirmar; nenhum saldo ou valor foi alterado.';
+     proposals=[demoAiProposal('abrir_estoque','Revisar entrada','estoque_fin')];
+   } else if(/(orcamento|dente|dentes|proposta)/.test(q)){
+     reply='Use o formulário de prévia do orçamento para indicar procedimento, dentes e forma de pagamento. Os valores vêm do catálogo fictício e não serão salvos nem recalculados.';
+     proposals=[demoAiProposal('abrir_orcamentos','Revisar orçamento do paciente','pacientes')];
+   } else if(/(preco|valor|quanto custa|profilaxia|limpeza)/.test(q)){
+     const query=q.replace(/^(?:quanto custa|qual (?:e )?o (?:preco|valor)|quanto e|preco|valor|consulte|mostre)\s*(?:da |do |de )?/,'').replace(/[?.!]$/,'').trim();
+     if(query.length>2){result=demoAiLookup('buscar_preco_procedimento',{nome:query});reply=result.ok?'Preço consultado no catálogo fictício.':result.mensagem;}
+     else {reply='Informe o nome do procedimento para consultar o preço cadastrado.';}
+     proposals=[demoAiProposal('abrir_procedimentos','Revisar tabela de preços','procedimentos_fin')];
+   } else if(/(estoque|insumo|material|acabando|baixo)/.test(q)){
+     result=demoAiLookup('consultar_estoque',{somente_baixo:true});
+     reply=result.ok?'Materiais fictícios abaixo do mínimo, sem alteração de saldo.':result.mensagem;
+     proposals=[demoAiProposal('abrir_estoque','Ver estoque','estoque_fin')];
+   } else if(/horario.*livre|vaga|livre/.test(q)){
+     result=demoAiAgenda();reply='Veja os horários registrados na agenda fictícia. Para saber quais vagas estão livres, confira o profissional e a duração na agenda antes de marcar.';
+     proposals=[demoAiProposal('abrir_agenda','Conferir agenda','calendario')];
+   } else if(/agenda|consulta.*hoje|atendimento.*hoje/.test(q)){
+     result=demoAiAgenda();reply='Há '+result.total+' agendamentos de demonstração hoje. Confira os detalhes na agenda.';
+     proposals=[demoAiProposal('abrir_agenda','Abrir agenda','calendario')];
+   } else if(/retorno|resgate/.test(q)){
+     reply='Confira os retornos atrasados na tela do sistema, com o histórico de atendimento. Não alterei registros.';
+     proposals=[demoAiProposal('abrir_retornos','Revisar retornos','resgate')];
+   } else if(/aniversari/.test(q)){
+     result=demoAiLookup('aniversariantes_mes',{});reply='Aniversariantes fictícios do mês.';
+   } else if(/paciente/.test(q)){
+     reply='Os pacientes desta prévia são fictícios. Para localizar alguém ou revisar retornos, abra a lista de pacientes.';
+     proposals=[demoAiProposal('abrir_pacientes','Abrir pacientes','pacientes')];
+   } else if(/venda|recebi|despesa|paguei|pix|maquininha/.test(q)){
+     reply='Abra a tela de vendas para conferir forma de pagamento, taxa e valor. Nenhum lançamento foi realizado.';
+     proposals=[demoAiProposal('abrir_vendas','Revisar venda','vendas_fin')];
+   } else {
+     reply='Estou na demonstração isolada. Posso mostrar agenda, horários, estoque, preços e prévia de orçamento. Para ações de escrita, abro somente a tela de revisão.';
+   }
+   return {status:200,body:{reply,result,proposals,refreshApp:false,simulated:true}};
+ }
+ function demoFetch(input,opts={}){
+   let url;try{url=new URL(typeof input==='string'?input:input.url,location.href)}catch{}
+   if(url?.origin===location.origin&&url.pathname==='/api/chat'&&String(opts.method||'GET').toUpperCase()==='POST'){
+     try{const r=demoAiResponse(JSON.parse(opts.body||'{}'));return Promise.resolve(new Response(JSON.stringify(r.body),{status:r.status,headers:{'Content-Type':'application/json'}}));}catch(e){return Promise.resolve(new Response(JSON.stringify({error:'Falha na demonstração.'}),{status:400,headers:{'Content-Type':'application/json'}}));}
+   }
+   return Promise.resolve(new Response(JSON.stringify({error:err.message}),{status:403,headers:{'Content-Type':'application/json'}}));
+ }
+ window.fetch=demoFetch;
  window.open=()=>{if(typeof showToast==='function')showToast('Links externos estão bloqueados nesta demonstração.','warn');return null};
  document.addEventListener('click',e=>{const a=e.target.closest?.('a[href]');if(!a)return;const u=new URL(a.href,location.href);if(u.protocol==='blob:'||u.protocol==='data:'||u.hash&&u.pathname===location.pathname)return;if(u.origin===location.origin&&['/','/app.html','/index.html','/tests/fixtures/danfe-kit-ficticia.pdf','/painel-tv.html','/comercial.html','/admin-demo.html','/privacidade.html','/termos.html'].includes(u.pathname))return;e.preventDefault();if(typeof showToast==='function')showToast('Link externo desativado neste ambiente de teste.','warn');},true);
  try{localStorage.setItem('rwdent_tour_visto_'+user.id,'1');localStorage.removeItem('rwdent-push-on')}catch{}
