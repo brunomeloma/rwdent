@@ -15,17 +15,14 @@ self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); })
 // ícone em SVG — a notificação falha em silêncio (chega, mas nunca aparece
 // na tela, sem erro nenhum). Achado testando no aparelho real.
 self.addEventListener('push', (event) => {
-  let data = {};
-  try { data = event.data ? event.data.json() : {}; } catch (e) { data = {}; }
-  const title = data.title || 'RWDent';
+  // Não mostrar texto recebido remotamente: versões antigas do cron podem
+  // enviar detalhes que não devem aparecer numa tela bloqueada.
+  const title = 'RWDent';
   const options = {
-    body: data.body || '',
-    icon: data.icon || '/img/icon-192.png',
+    body: 'Você tem um lembrete na agenda.',
+    icon: '/img/icon-192.png',
     badge: '/img/icon-192.png',
-    tag: data.tag || undefined,       // agrupa/atualiza notificação da mesma consulta
-    renotify: !!data.tag,
-    data: { url: data.url || '/app.html' },
-    vibrate: [120, 60, 120]
+    tag: 'rwdent-lembrete-agenda'
   };
   event.waitUntil(
     self.registration.showNotification(title, options).catch(() => {
@@ -39,11 +36,12 @@ self.addEventListener('push', (event) => {
 // Toca na notificação -> foca uma aba já aberta do app, ou abre uma nova.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const alvo = (event.notification.data && event.notification.data.url) || '/app.html';
+  const alvo = '/app.html';
   event.waitUntil((async () => {
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const w of wins) {
-      if (w.url.includes('/app') && 'focus' in w) return w.focus();
+      const u = new URL(w.url);
+      if (u.origin === self.location.origin && (u.pathname === '/app' || u.pathname === '/app.html') && 'focus' in w) return w.focus();
     }
     if (self.clients.openWindow) return self.clients.openWindow(alvo);
   })());

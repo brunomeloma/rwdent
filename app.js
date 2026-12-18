@@ -24,6 +24,27 @@ let editingPatientId = null;
 let currentUser = null;
 let clinicaId = null;       // ID da clínica do usuário logado (multi-tenant)
 let clinicaData = null;     // Dados completos da clínica
+
+// Preferências locais nunca atravessam clínicas ou contas. Chaves legadas
+// sem identificador de origem não são importadas automaticamente.
+function _cliStorageKey(key){
+  if(!clinicaId || !currentUser?.id) return null;
+  return 'rwdent:v2:'+encodeURIComponent(String(clinicaId))+':'+encodeURIComponent(String(currentUser.id))+':'+key;
+}
+function _cliStorageGet(key, fallback=null){
+  try{ const k=_cliStorageKey(key); return k ? (localStorage.getItem(k) ?? fallback) : fallback; }catch(e){return fallback;}
+}
+function _cliStorageSet(key,value){
+  try{ const k=_cliStorageKey(key); if(k) localStorage.setItem(k,value); }catch(e){}
+}
+function _cliStorageRemove(key){
+  try{ const k=_cliStorageKey(key); if(k) localStorage.removeItem(k); }catch(e){}
+}
+// Remove apenas caches locais antigos sem origem verificável; nenhum dado do
+// banco, preço, estoque, venda ou prontuário é alterado.
+try {
+  ['rwdent-log','rwdent_resgate_msgs','rwdent-wpp','rwdent-avaliacoes-pedidas','rwdent-push-on','rwdent-ultimo-backup'].forEach(k=>localStorage.removeItem(k));
+}catch(e){}
 let _isRhaizaClinic = false; // Recursos exclusivos da clínica Rhaiza
 // Papéis locais: equipe tem as mesmas operações clínicas e financeiras.
 // Gestão da conta titular (usuários, assinatura, identidade e backup) e administração global são distintas.
@@ -222,13 +243,14 @@ async function checkClinicaApproval(){
   //    preços de clínica nova, etc.) em vez da clínica real onde ela trabalha.
   let _vinc = null;
   try{
-    // limit(1) em vez de maybeSingle: se por acaso houver vínculo duplicado de
-    // tentativas antigas, não estoura erro — pega o primeiro.
+    // Mais de um vínculo exige regularização, nunca escolha automática.
     const r = await _sb.from('clinica_membros').select('clinica_id, papel')
-      .eq('user_id', currentUser.id).limit(1);
-    _vinc = Array.isArray(r.data) ? r.data[0] : r.data;
-    if(r.error) console.warn('[login] leitura de vínculo:', r.error.message);
-  }catch(e){ console.warn('[login] vínculo exception:', e?.message); }
+      .eq('user_id', currentUser.id).limit(2);
+    if(r.error) throw new Error('Não foi possível validar o vínculo com a clínica.');
+    const vinculos = Array.isArray(r.data) ? r.data : (r.data ? [r.data] : []);
+    if(vinculos.length > 1) throw new Error('Esta conta possui mais de um vínculo. Solicite a regularização dos acessos antes de entrar.');
+    _vinc = vinculos[0] || null;
+  }catch(e){ throw new Error(e?.message || 'Não foi possível validar os acessos à clínica.'); }
 
   if(_vinc){
     // Carrega a clínica por uma função que devolve SÓ colunas seguras (nome,
@@ -247,21 +269,22 @@ async function checkClinicaApproval(){
       cliMembro = r2.data;
       if(!cliMembro && r2.error) _msg = _msg || r2.error.message;
     }
-    if(cliMembro){
+    if(cliMembro && String(cliMembro.id) === String(_vinc.clinica_id)){
       cli = cliMembro;
-      _papelUsuario = _vinc.papel === 'secretaria' ? 'secretaria' : 'dono';
+      _papelUsuario = 'secretaria'; // vínculo nunca equivale à titularidade da conta
     } else {
       // Tem vínculo mas a clínica não carregou — erro CLARO (antes virava
       // "sem clínica" e a tela ficava muda). Normalmente é falta de rodar o
       // SQL da secretária (função rwdent_minha_clinica) no Supabase.
-      throw new Error('Você está vinculada a uma clínica, mas não consegui carregá-la'+(_msg?(' — '+_msg):'')+'. Peça pro administrador rodar o SQL da secretária.');
+      throw new Error('Não foi possível validar o vínculo com sua clínica. Entre em contato com o suporte.');
     }
   }
 
   // 2) Se não é membro de ninguém, então é DONO da própria clínica.
   if(!cli){
-    const { data: own } = await _sb
+    const { data: own, error: ownError } = await _sb
       .from('clinicas').select('*').eq('user_id', currentUser.id).maybeSingle();
+    if(ownError) throw new Error('Não foi possível validar a clínica titular. Tente novamente.');
     if(own){ cli = own; _papelUsuario = 'dono'; }
   }
 
@@ -286,9 +309,7 @@ async function checkClinicaApproval(){
   }
   clinicaId   = cli.id;
   clinicaData = cli;
-  // Diagnóstico: deixa claro no console QUAL conta e QUAL clínica carregaram —
-  // ajuda a flagrar confusão de sessão entre contas (abrir F12 → Console).
-  try{ console.log('[RWDent] login:', currentUser.email, '| papel:', _papelUsuario, '| clínica:', cli.nome_cli, '('+cli.id+')'); }catch(e){}
+  // Não registrar dados de identificação da conta/clínica no console.
   // Aplica as permissões visuais da conta de equipe.
   aplicarGatingSecretaria();
   // Atualiza nome da clínica na interface
@@ -451,6 +472,39 @@ async function salvarCorMarca(){
 // ══════════════════════════════════════════════════════
 let _adminClinics = [];
 let _adminFilterStatus = 'todos';
+let _rwAdminAlertTimer=null, _rwAdminAlertVersion=0;
+async function rwAdminCadastroAlertas(){
+  const box=document.getElementById('rw-admin-alertas'), status=document.getElementById('rw-admin-alertas-status'), list=document.getElementById('rw-admin-alertas-lista');
+  if(!box || !_siteAdminAllowed || !_titularDaClinica() || !currentUser?.id || document.getElementById('tab-admin')?.style.display==='none') return;
+  const uid=currentUser.id, version=++_rwAdminAlertVersion;
+  try {
+    const auth=await _sb.rpc('rwdent_is_admin');
+    if(!auth.data || auth.error) throw Error('acesso');
+    const {data,count,error}=await _sb.from('rwdent_cadastro_alertas').select('clinica_id,criado_em,clinicas(nome_cli)',{count:'exact'}).is('lido_em',null).order('criado_em',{ascending:false}).limit(20);
+    if(error) throw error;
+    if(currentUser?.id!==uid || version!==_rwAdminAlertVersion) return;
+    list.replaceChildren();
+    for(const a of data||[]){
+      const item=document.createElement('li');item.style.cssText='display:flex;align-items:center;gap:8px;padding:9px 0;flex-wrap:wrap';
+      const name=a.clinicas?.nome_cli||'Nova clínica', text=document.createElement('span');
+      text.textContent=name+' · '+new Date(a.criado_em).toLocaleString('pt-BR');item.append(text);
+      const btn=document.createElement('button');btn.type='button';btn.className='btn-secondary';btn.textContent='Marcar como visto';
+      btn.onclick=async()=>{btn.disabled=true;try{
+        if(currentUser?.id!==uid||!_siteAdminAllowed) return;
+        const {error}=await _sb.from('rwdent_cadastro_alertas').update({lido_em:new Date().toISOString()}).eq('clinica_id',a.clinica_id).is('lido_em',null);
+        if(error) throw error;
+        await rwAdminCadastroAlertas();
+      }catch{showToast('Não foi possível registrar a leitura.','error');}finally{btn.disabled=false;}};
+      item.append(btn);list.append(item);
+    }
+    const total=count??data?.length??0;
+    status.textContent=total?total+' novo(s) cadastro(s) com e-mail confirmado.':'Nenhum novo cadastro para revisar.';
+  }catch{
+    if(currentUser?.id!==uid || version!==_rwAdminAlertVersion) return;
+    list.replaceChildren();status.textContent='Avisos indisponíveis. Consulte os cadastros pendentes abaixo.';
+  }
+}
+
 
 async function loadAdminPanel(){
   if(!_siteAdminAllowed || !_titularDaClinica()) return;
@@ -463,6 +517,9 @@ async function loadAdminPanel(){
   _adminClinics = data || [];
   renderAdminStats();
   renderAdminTable();
+  await rwAdminCadastroAlertas();
+  clearInterval(_rwAdminAlertTimer);
+  _rwAdminAlertTimer=setInterval(()=>{if(document.visibilityState!=='hidden')rwAdminCadastroAlertas();},30000);
 }
 
 // Valor da mensalidade do RWDent (usado só pra estimar a receita no painel).
@@ -711,6 +768,9 @@ async function doLogout(){
   _sessionResetTimer();
   // Edições explícitas são salvas no próprio fluxo. Sair não regrava o catálogo.
   if(_saveLock) await _saveLock;
+  clearInterval(_rwAdminAlertTimer); _rwAdminAlertTimer=null;
+  window.rwdentPainelTV?.close();
+  await _desvincularPushAoSair();
   await _sb.auth.signOut();
   localStorage.removeItem('rwdent-demo');
   window.aiOnLogout?.();
@@ -1246,7 +1306,27 @@ function renderHomeFunil(){
     </div>`;
 }
 
+function rwNovoPaciente(){
+  switchTab('pacientes');
+  const form=document.getElementById('form-paciente');
+  if(form?.style.display==='none') togglePatientForm();
+  if(!editingPatientId) document.getElementById('pt-nome')?.focus();
+}
+function rwDispensarPrimeirosPassos(){
+  _cliStorageSet('primeiros-passos-oculto','1');
+  const el=document.getElementById('rw-primeiros-passos'); if(el){el.hidden=true;el.style.display='none';}
+}
+function rwAbrirPainelTV(){
+  if(!clinicaId || !currentUser?.id || _ehAdminGeral()) return;
+  if(window.rwdentPainelTV?.open) window.rwdentPainelTV.open({client:_sb,clinicaId});
+  else showToast('Painel de chamadas indisponível. Tente novamente.','warn');
+}
 function renderHomeStats(){
+  const inicio = document.getElementById('rw-primeiros-passos');
+  if(inicio){
+    inicio.hidden = !(_titularDaClinica() && !pacientes.length && !agendamentos.length && !_cliStorageGet('primeiros-passos-oculto'));
+    inicio.style.display = inicio.hidden ? 'none' : '';
+  }
   const hoje_str = hoje();
   // Popula hero banner
   const _heroDate = document.getElementById('home-hero-date');
@@ -1261,8 +1341,8 @@ function renderHomeStats(){
       // Secretária: saudação neutra (não usa o nome da dentista).
       _heroGreeting.textContent = _saudacao + '! 👋';
     } else {
-      const _nomeResp = (clinicaData?.nome_resp || '').trim() || (clinicaData?.nome_cli || '').trim() || 'Dra. Rhaiza';
-      _heroGreeting.textContent = _saudacao + ', ' + _nomeResp + '! 👋';
+      const _nomeResp = (clinicaData?.nome_resp || '').trim() || (clinicaData?.nome_cli || '').trim();
+      _heroGreeting.textContent = _saudacao + (_nomeResp ? ', ' + _nomeResp : '') + '! 👋';
     }
   }
   const hoje_count = agendamentos.filter(a=>a.data===hoje_str).length;
@@ -1470,7 +1550,7 @@ function renderHomeStats(){
   // Lembrete mensal de backup
   const bkEl = document.getElementById('home-backup-banner');
   if(bkEl){
-    const last = localStorage.getItem('rwdent-ultimo-backup');
+    const last = _cliStorageGet('ultimo-backup');
     const dias = last ? Math.floor((Date.now()-new Date(last).getTime())/86400000) : null;
     if(dias===null || dias>30){
       bkEl.innerHTML = `<div class="card" style="border:1.5px solid #90caf9;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
@@ -1625,8 +1705,9 @@ function buildGoogleCalendarUrl(nome, data, horario, procedimento, profNome, obs
   const endH = (parseInt(hh)||0)+1;
   const dtEnd = `${ano}${mes}${dia}T${pad(endH)}${pad(mm)}00`;
   const clinica = (clinicaData?.nome_cli) ? clinicaData.nome_cli : 'Clínica';
-  const title = encodeURIComponent(`${procedimento||'Consulta'} — ${nome}`);
-  const details = encodeURIComponent(`Paciente: ${nome}\nProfissional: ${profNome||''}\n${obs?'Observações: '+obs:''}`);
+  // O prontuário permanece no RWDent: calendário externo recebe apenas horário e título genérico.
+  const title = encodeURIComponent('Compromisso na clínica');
+  const details = encodeURIComponent('Consulte os detalhes no RWDent.');
   const location = encodeURIComponent(clinica);
   return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${dtStart}/${dtEnd}&details=${details}&location=${location}`;
 }
@@ -8863,7 +8944,7 @@ function closeModal(id){ const m=document.getElementById(id); if(m) m.classList.
 // dois roteiros separados: escolhido uma vez, no início do tour, conforme a
 // largura da tela (mesmo ponto de corte do CSS).
 const TOUR_STEPS_DESKTOP = [
-  { title:'Bem-vinda ao RWDent!', text:'Um tour rápido pelas telas principais — leva menos de 1 minuto. Pode pular a qualquer momento.', selector:null },
+  { title:'Boas-vindas ao RWDent!', text:'Um tour rápido pelas telas principais — leva menos de 1 minuto. Pode pular a qualquer momento.', selector:null },
   { title:'Início', text:'Aqui você vê um resumo do seu dia: consultas de hoje, faturamento, aniversariantes e pacientes pra dar retorno.', selector:'.topnav-item[data-tab="home"]', tab:'home' },
   { title:'Agenda', text:'Marque novas consultas, veja a agenda do dia ou o calendário do mês inteiro.', selector:'#tng-agenda .tn-group-btn' },
   { title:'Pacientes', text:'Cadastre pacientes, prontuário, odontograma e fotos — tudo dentro do perfil de cada um.', selector:'.topnav-item[data-tab="pacientes"]', tab:'pacientes' },
@@ -8879,12 +8960,12 @@ const TOUR_STEPS_DESKTOP = [
 // uma tela própria de cada um na barra), então viram um passo só — 3
 // destaques seguidos no mesmo botão "Mais" ficaria repetitivo à toa.
 const TOUR_STEPS_MOBILE = [
-  { title:'Bem-vinda ao RWDent!', text:'Um tour rápido pelas telas principais — leva menos de 1 minuto. Pode pular a qualquer momento.', selector:null },
+  { title:'Boas-vindas ao RWDent!', text:'Um tour rápido pelas telas principais — leva menos de 1 minuto. Pode pular a qualquer momento.', selector:null },
   { title:'Início', text:'Aqui você vê um resumo do seu dia: consultas de hoje, faturamento, aniversariantes e pacientes pra dar retorno.', selector:'.mobile-nav-item[data-tab="home"]', tab:'home' },
-  { title:'Agenda', text:'Marque novas consultas e veja a agenda do dia.', selector:'.mobile-nav-item[data-tab="lista"]', tab:'lista' },
+  { title:'Agenda', text:'Marque novas consultas e veja a agenda do dia.', selector:'.mobile-nav-item[data-tab="calendario"]', tab:'calendario' },
   { title:'Pacientes', text:'Cadastre pacientes, prontuário, odontograma e fotos — tudo dentro do perfil de cada um.', selector:'.mobile-nav-item[data-tab="pacientes"]', tab:'pacientes' },
   { title:'Venda', text:'Registre uma venda rápida de procedimento, tipo um PDV — pra quando o paciente já vai pagar na hora.', selector:'.mobile-nav-item[data-tab="venda_rapida"]', tab:'venda_rapida' },
-  { title:'Menu "Mais"', text:'Toque aqui pra achar Financeiro, tabela de preços, materiais, estoque, Calendário, Configurações (com o PIN do faturamento) e a busca rápida de pacientes.', selector:'#mobile-mais-btn' },
+  { title:'Menu "Mais"', text:'Toque aqui pra achar Financeiro, tabela de preços, materiais, estoque, Configurações (com o PIN do faturamento) e a busca rápida de pacientes.', selector:'#mobile-mais-btn' },
   { title:'Assistente IA', text:'Esse botão flutuante conversa em texto normal: agenda consulta, cadastra paciente, lança venda/despesa e repõe estoque — sempre pedindo sua confirmação antes de gravar qualquer coisa.', selector:'#ai-btn' },
   { title:'Pronto!', text:'Se quiser rever esse tour depois, é só abrir "Mais" → Config. → "Rever o tour guiado".', selector:null }
 ];
@@ -10767,12 +10848,12 @@ function homeRecallChamarTodos(){
 // suficiente pro objetivo aqui, que é só não pedir avaliação duas vezes
 // pro mesmo atendimento sem precisar de tabela nova no banco.
 function _avaliacoesJaPedidas(){
-  try{ return JSON.parse(localStorage.getItem('rwdent-avaliacoes-pedidas')||'[]'); }catch(e){ return []; }
+  try{ return JSON.parse(_cliStorageGet('avaliacoes-pedidas')||'[]'); }catch(e){ return []; }
 }
 function _avaliacaoMarcarPedida(agId){
   const lista = _avaliacoesJaPedidas();
   if(!lista.includes(agId)) lista.push(agId);
-  localStorage.setItem('rwdent-avaliacoes-pedidas', JSON.stringify(lista));
+  _cliStorageSet('avaliacoes-pedidas', JSON.stringify(lista));
 }
 function _homeAvaliacoesCandidatos(){
   const jaPedidas = _avaliacoesJaPedidas();
@@ -12780,6 +12861,7 @@ function histRenderLista(pacId){
 // ══════════════════════════════════════════════════════
 let resgateFiltrMeses = 1;
 let resgateModalTel = '';
+let resgateModalPaciente = null;
 
 function renderResgate(){
   renderResgateFaltas();
@@ -12910,11 +12992,11 @@ async function filtrarResgate(meses){
       <td style="padding:10px;text-align:center;">
         ${temTel
           ? `<div style="display:flex;flex-direction:column;align-items:center;gap:3px;">
-              <button onclick="abrirResgateModal('${escapeHtml(pac.nome).replace(/'/g,"&#39;")}','${escapeHtml(pac.telefone||'').replace(/'/g,"&#39;")}','${escapeHtml(ultimoProc).replace(/'/g,"&#39;")}',${Math.round(mesesAusencia)})"
+              <button onclick="abrirResgateModal('${escapeHtml(pac.nome).replace(/'/g,"&#39;")}','${escapeHtml(pac.telefone||'').replace(/'/g,"&#39;")}','${escapeHtml(ultimoProc).replace(/'/g,"&#39;")}',${Math.round(mesesAusencia)},'${escapeHtml(String(pac.id)).replace(/'/g,"&#39;")}')"
                 style="background:#25d366;border:none;border-radius:50%;width:38px;height:38px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(37,211,102,.4);" title="Enviar WhatsApp">
                 <i class="ti ti-brand-whatsapp" style="color:#fff;font-size:18px;"></i>
               </button>
-              ${getResgateContador(escapeHtml(pac.nome))>0 ? `<span style="font-size:10px;color:#856404;font-weight:700;">${getResgateContador(escapeHtml(pac.nome))}x enviado(s)</span>` : ''}
+              ${getResgateContador(pac.id)>0 ? `<span style="font-size:10px;color:#856404;font-weight:700;">${getResgateContador(pac.id)}x enviado(s)</span>` : ''}
             </div>`
           : `<span style="font-size:11px;color:var(--rose-text);">Sem tel.</span>`
         }
@@ -12949,8 +13031,9 @@ function gerarMensagemResgate(nome, proc, meses){
   return `Oi, ${pn}, tudo bem? Passando para acompanhar o seu tratamento. Como está o conforto e a adaptação com o procedimento de ${procNome} que fizemos? Se precisar de qualquer suporte, estou por aqui! 🦷`;
 }
 
-function abrirResgateModal(nome, tel, proc, meses){
+function abrirResgateModal(nome, tel, proc, meses, pacId){
   resgateModalTel = tel;
+  resgateModalPaciente = pacId;
   document.getElementById('resgate-modal-nome').textContent = nome;
   document.getElementById('resgate-modal-msg').value = gerarMensagemResgate(nome, proc, meses);
   const bg = document.getElementById('resgate-modal-bg');
@@ -12963,18 +13046,13 @@ function fecharResgateModal(){
 }
 
 // Contador de mensagens por paciente (salvo no localStorage)
-function getResgateContador(pacNome){
-  try{
-    const d=JSON.parse(localStorage.getItem('rwdent_resgate_msgs')||'{}');
-    return d[pacNome]||0;
-  }catch(e){return 0;}
+function getResgateContador(pacId){
+  if(!pacId) return 0;
+  try { const d=JSON.parse(_cliStorageGet('resgate-msgs','{}')); return Number(d['id:'+pacId])||0; }catch(e){return 0;}
 }
-function incResgateContador(pacNome){
-  try{
-    const d=JSON.parse(localStorage.getItem('rwdent_resgate_msgs')||'{}');
-    d[pacNome]=(d[pacNome]||0)+1;
-    localStorage.setItem('rwdent_resgate_msgs',JSON.stringify(d));
-  }catch(e){}
+function incResgateContador(pacId){
+  if(!pacId) return;
+  try { const d=JSON.parse(_cliStorageGet('resgate-msgs','{}')); const k='id:'+pacId; d[k]=(Number(d[k])||0)+1; _cliStorageSet('resgate-msgs',JSON.stringify(d)); }catch(e){}
 }
 
 function enviarResgateWpp(){
@@ -12982,10 +13060,10 @@ function enviarResgateWpp(){
   const num = tel.startsWith('55') ? tel : '55'+tel;
   const msg = document.getElementById('resgate-modal-msg')?.value || '';
   const nome = document.getElementById('resgate-modal-nome')?.textContent||'';
-  incResgateContador(nome);
+  incResgateContador(resgateModalPaciente);
   window.open(`https://wa.me/${num}?text=${encodeURIComponent(msg)}`, '_blank');
   // NÃO fecha o modal — só mostra confirmação
-  showToast('WhatsApp aberto! Mensagem '+(getResgateContador(nome))+' enviada para '+nome);
+  showToast('WhatsApp aberto! Mensagem '+(getResgateContador(resgateModalPaciente))+' enviada para '+nome);
 }
 
 // ══════════════════════════════════════════════════════
@@ -13298,8 +13376,8 @@ function capGerarMensagem(nome){
 
 function capMensagemCampanhaPara(c){
   if(c.mensagem_campanha) return c.mensagem_campanha;
-  if(c.categoria === 'lead_st') return CAP_MSG_PADRAO_LEAD_ST;
-  if(c.categoria === 'connect_vip') return CAP_MSG_PADRAO_CONNECT_VIP;
+  if(_isRhaizaClinic && c.categoria === 'lead_st') return CAP_MSG_PADRAO_LEAD_ST;
+  if(_isRhaizaClinic && c.categoria === 'connect_vip') return CAP_MSG_PADRAO_CONNECT_VIP;
   return capGerarMensagem(c.nome);
 }
 
@@ -13803,7 +13881,7 @@ function exportarEstoque(){
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement('a');
   a.href     = url;
-  a.download = 'estoque_rhaiza_' + hoje() + '.json';
+  a.download = 'estoque_rwdent_' + hoje() + '.json';
   a.click();
   URL.revokeObjectURL(url);
   showToast('Estoque exportado!');
@@ -13960,7 +14038,7 @@ async function exportarBackup(){
     a.download = `rwdent-backup-${new Date().toISOString().slice(0,10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    localStorage.setItem('rwdent-ultimo-backup', new Date().toISOString());
+    _cliStorageSet('ultimo-backup', new Date().toISOString());
     logAtividade('Backup exportado', `${pacs.length} pacientes, ${agenda.length} agendamentos`);
     atualizarUltimoBackup();
     showToast('Backup JSON exportado. Galeria e anexos não estão incluídos.');
@@ -14108,7 +14186,7 @@ async function importarBackup(file){
 function atualizarUltimoBackup(){
   const el = document.getElementById('ultimo-backup-info');
   if(!el) return;
-  const dt = localStorage.getItem('rwdent-ultimo-backup');
+  const dt = _cliStorageGet('ultimo-backup');
   if(dt){
     const d = new Date(dt);
     const dias = Math.floor((Date.now()-d.getTime())/(1000*60*60*24));
@@ -14155,6 +14233,18 @@ async function _pushApi(body){
   const json = await resp.json().catch(()=>({}));
   return { ok: resp.ok, json };
 }
+async function _desvincularPushAoSair(){
+  _cliStorageRemove('push-on');
+  if(!('serviceWorker' in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/');
+    const sub = reg && await reg.pushManager.getSubscription();
+    if(!sub) return;
+    // O endpoint no aparelho deixa de receber mesmo se a rede falhar.
+    await Promise.race([_pushApi({action:'remover', endpoint:sub.endpoint}).catch(()=>{}),new Promise(r=>setTimeout(r,2500))]);
+    await sub.unsubscribe().catch(()=>{});
+  }catch(e){}
+}
 function _pushSuportado(){
   return ('Notification' in window) && ('serviceWorker' in navigator) && ('PushManager' in window);
 }
@@ -14172,7 +14262,7 @@ function _pushDiagnostico(){
 function atualizarBotaoNotif(){
   const btn = document.getElementById('btn-notif');
   if(btn){
-    const on = _pushSuportado() && Notification.permission==='granted' && localStorage.getItem('rwdent-push-on')==='1';
+    const on = _pushSuportado() && Notification.permission==='granted' && _cliStorageGet('push-on')==='1';
     btn.innerHTML = on
       ? '<i class="ti ti-bell-check"></i> Ativado neste aparelho'
       : '<i class="ti ti-bell-ringing"></i> Ativar';
@@ -14222,10 +14312,15 @@ async function ativarNotificacoes(){
         applicationServerKey: _urlBase64ToUint8Array(_VAPID_PUBLIC)
       });
     }
-    const { ok, json } = await _pushApi({ action:'salvar', subscription: sub.toJSON() });
+    let { ok, json } = await _pushApi({ action:'salvar', subscription: sub.toJSON() });
+    if(!ok && json?.code==='PUSH_REATIVAR'){
+      await sub.unsubscribe();
+      sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:_urlBase64ToUint8Array(_VAPID_PUBLIC)});
+      ({ok,json}=await _pushApi({action:'salvar',subscription:sub.toJSON()}));
+    }
     showLoading(false);
     if(!ok){ showToast(json.error||'Erro ao registrar o aparelho.','error'); return; }
-    localStorage.setItem('rwdent-push-on','1');
+    _cliStorageSet('push-on','1');
     atualizarBotaoNotif();
     const _min = (clinicaData && clinicaData.lembrete_minutos) || cfg.lembrete_minutos || 15;
     const _antecedencia = _min===60 ? '1 hora' : _min+'min';
@@ -14244,7 +14339,7 @@ async function _sincronizarPush(){
   try{
     if(!_pushSuportado()) return;
     if(Notification.permission!=='granted') return;
-    if(localStorage.getItem('rwdent-push-on')!=='1') return;
+    if(_cliStorageGet('push-on')!=='1') return;
     const reg = await _registrarServiceWorker();
     if(!reg) return;
     await navigator.serviceWorker.ready;
@@ -14494,22 +14589,20 @@ function relProdutividade(){
 
 // ── LOG DE ATIVIDADES ──
 function logAtividade(acao, detalhe){
-  const entry = { data: new Date().toISOString(), acao, detalhe: (detalhe||'').slice(0,200), usuario: currentUser?.email||'', clinica_id: clinicaId||null };
-  const logs = JSON.parse(localStorage.getItem('rwdent-log')||'[]');
-  logs.unshift(entry);
-  localStorage.setItem('rwdent-log', JSON.stringify(logs.slice(0,500)));
   if(clinicaId && _sb){
     _sb.from('log_atividades').insert([{ clinica_id: clinicaId, usuario: currentUser?.email||'', acao, detalhe: (detalhe||'').slice(0,200) }]).then(()=>{});
   }
 }
 async function verLogAtividades(){
-  let logs = JSON.parse(localStorage.getItem('rwdent-log')||'[]');
-  if(clinicaId && _sb){
-    const { data } = await _sb.from('log_atividades').select('*').eq('clinica_id', clinicaId).order('created_at',{ascending:false}).limit(200);
-    if(data && data.length){
-      logs = data.map(r=>({ data: r.created_at, acao: r.acao, detalhe: r.detalhe, usuario: r.usuario }));
-    }
-  }
+  if(!clinicaId || !_sb || !currentUser?.id) return;
+  let logs = [];
+  const clinic = clinicaId, user = currentUser.id;
+  try {
+    const { data, error } = await _sb.from('log_atividades').select('clinica_id,created_at,acao,detalhe,usuario').eq('clinica_id', clinic).order('created_at',{ascending:false}).limit(200);
+    if(error) throw error;
+    if(clinicaId !== clinic || currentUser?.id !== user) return;
+    logs = (data||[]).filter(r=>String(r.clinica_id)===String(clinic)).map(r=>({data:r.created_at,acao:r.acao,detalhe:r.detalhe,usuario:r.usuario}));
+  } catch(e) { showToast('Não foi possível consultar o histórico desta clínica.','error'); return; }
   const _icoMap = { 'Paciente adicionado':'ti-user-plus', 'Paciente editado':'ti-pencil', 'Paciente arquivado':'ti-archive', 'Paciente restaurado':'ti-refresh', 'Agendamento criado':'ti-calendar-plus', 'Agendamento criado (calendário)':'ti-calendar-plus', 'Venda finalizada':'ti-cash', 'Procedimento salvo':'ti-dental', 'Procedimento arquivado':'ti-archive', 'Backup exportado':'ti-download', 'Backup importado':'ti-database-import', 'Material arquivado':'ti-archive', 'Material restaurado':'ti-refresh', 'Anamnese enviada':'ti-send', 'Anamnese salva':'ti-clipboard-check', 'Anamnese recebida':'ti-clipboard-check', 'Profissional adicionado':'ti-user-plus', 'Config WhatsApp salva':'ti-brand-whatsapp', 'WhatsApp manual':'ti-brand-whatsapp' };
   let html = `<div style="padding:20px;"><h3 style="color:var(--rose-dark);margin-bottom:16px;"><i class="ti ti-history"></i> Log de atividades</h3>`;
   if(!logs.length){ html+='<p style="color:var(--rose-text);font-size:13px;">Nenhuma atividade registrada.</p>'; }
@@ -14540,19 +14633,19 @@ async function verLogAtividades(){
 function salvarConfigWhatsApp(){
   const antecedencia = parseInt(document.getElementById('wpp-antecedencia')?.value)||24;
   const template = document.getElementById('wpp-template')?.value||'';
-  localStorage.setItem('rwdent-wpp', JSON.stringify({antecedencia, template}));
+  _cliStorageSet('wpp', JSON.stringify({antecedencia, template}));
   logAtividade('Config WhatsApp salva', `Antecedência: ${antecedencia}h`);
   showToast('Configuração WhatsApp salva!');
 }
 function carregarConfigWhatsApp(){
-  const saved = JSON.parse(localStorage.getItem('rwdent-wpp')||'{}');
+  const saved = JSON.parse(_cliStorageGet('wpp')||'{}');
   const el1 = document.getElementById('wpp-antecedencia');
   const el2 = document.getElementById('wpp-template');
   if(saved.antecedencia && el1) el1.value = saved.antecedencia;
   if(saved.template && el2) el2.value = saved.template;
 }
 function wppEnviarManual(){
-  const cfg = JSON.parse(localStorage.getItem('rwdent-wpp')||'{}');
+  const cfg = JSON.parse(_cliStorageGet('wpp')||'{}');
   const template = cfg.template || document.getElementById('wpp-template')?.value || 'Olá {nome}, sua consulta está marcada para {data} às {horario}. Confirma?';
   const antecedencia = (cfg.antecedencia||24)*3600000;
   const agora = Date.now();

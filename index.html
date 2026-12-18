@@ -141,7 +141,7 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
   .login-panel{padding:28px 20px;}
 }
 </style>
-<link rel="stylesheet" href="rw-login-layout.css?v=2"/>
+<link rel="stylesheet" href="rw-login-layout.css?v=3"/>
 </head>
 <body>
 <div class="login-page">
@@ -209,39 +209,42 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
       <!-- CADASTRO -->
       <div id="panel-cadastro" style="display:none;">
         <div class="login-header">
-          <h2>Crie sua conta</h2>
-          <p>Preencha seus dados para solicitar o acesso</p>
+          <h2>Comece pela sua clínica</h2>
+          <p>Cadastre o dentista responsável e a clínica. Depois da confirmação e liberação, você poderá começar a atender.</p>
+          <div class="rw-signup-steps" aria-label="Etapas do cadastro"><span class="rw-signup-current">1. Cadastro</span><span>2. Confirmar e-mail</span><span>3. Liberar acesso</span></div>
         </div>
         <div class="form-row">
           <div class="form-group">
             <label for="cad-nome">Nome do responsável</label>
-            <input type="text" id="cad-nome" placeholder="Dr. João Silva"/>
+            <input type="text" id="cad-nome" placeholder="Dr. João Silva" autocomplete="name" maxlength="120"/>
           </div>
           <div class="form-group">
             <label for="cad-clinica">Nome da clínica</label>
-            <input type="text" id="cad-clinica" placeholder="Clínica Sorriso"/>
+            <input type="text" id="cad-clinica" placeholder="Clínica Sorriso" autocomplete="organization" maxlength="120"/>
           </div>
         </div>
         <div class="form-group">
           <label for="cad-email">E-mail profissional</label>
-          <input type="email" id="cad-email" placeholder="dr.joao@clinica.com"/>
+          <input type="email" id="cad-email" placeholder="dr.joao@clinica.com" autocomplete="email" maxlength="180"/>
         </div>
         <div class="form-row">
           <div class="form-group">
             <label for="cad-pass">Senha</label>
-            <div class="rw-password-field"><input type="password" id="cad-pass" placeholder="Mínimo 6 caracteres"/><button class="rw-password-toggle" type="button" aria-controls="cad-pass" aria-label="Mostrar senha" aria-pressed="false"><i class="ti ti-eye" aria-hidden="true"></i></button></div>
+            <div class="rw-password-field"><input type="password" id="cad-pass" placeholder="Mínimo 8 caracteres" autocomplete="new-password" minlength="8"/><button class="rw-password-toggle" type="button" aria-controls="cad-pass" aria-label="Mostrar senha" aria-pressed="false"><i class="ti ti-eye" aria-hidden="true"></i></button></div>
           </div>
           <div class="form-group">
             <label for="cad-pass2">Confirmar senha</label>
-            <div class="rw-password-field"><input type="password" id="cad-pass2" placeholder="Repita a senha"/><button class="rw-password-toggle" type="button" aria-controls="cad-pass2" aria-label="Mostrar senha" aria-pressed="false"><i class="ti ti-eye" aria-hidden="true"></i></button></div>
+            <div class="rw-password-field"><input type="password" id="cad-pass2" placeholder="Repita a senha" autocomplete="new-password" minlength="8"/><button class="rw-password-toggle" type="button" aria-controls="cad-pass2" aria-label="Mostrar senha" aria-pressed="false"><i class="ti ti-eye" aria-hidden="true"></i></button></div>
           </div>
         </div>
         <div class="form-group">
           <label for="cad-telefone">Telefone / WhatsApp</label>
-          <input type="tel" id="cad-telefone" placeholder="(00) 00000-0000"/>
+          <input type="tel" id="cad-telefone" placeholder="(00) 00000-0000" autocomplete="tel" maxlength="24"/>
         </div>
+        <div class="rw-signup-note"><b>Plano mensal: R$ 69,90</b><span>O cadastro não realiza cobrança. A liberação e as opções de contratação são conferidas antes de iniciar a assinatura.</span></div>
+        <label class="rw-signup-consent"><input id="cad-termos" type="checkbox"/> <span>Li e aceito os <a href="/termos.html" target="_blank" rel="noopener">Termos de Uso</a> e a <a href="/privacidade.html" target="_blank" rel="noopener">Política de Privacidade</a>.</span></label>
         <button class="btn-primary" id="btn-cad" onclick="doCadastro()">
-          <i class="ti ti-send"></i><span id="btn-cad-text">Solicitar cadastro</span>
+          <i class="ti ti-send"></i><span id="btn-cad-text">Criar conta da clínica</span>
         </button>
         <div class="alert" id="cad-msg"></div>
       </div>
@@ -251,8 +254,10 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
         <div class="pending-box">
           <div class="pending-icon"><i class="ti ti-clock-hour-4"></i></div>
           <h2>Cadastro em análise</h2>
-          <p>Seu pedido foi enviado com sucesso!<br>Em breve você receberá a confirmação de acesso.</p>
-          <button class="btn-secondary" onclick="doLogout()"><i class="ti ti-logout"></i> Sair</button>
+          <p>Seu pedido de acesso está aguardando aprovação.</p>
+          <div class="rw-signup-note" id="pending-next"><b>O que acontece agora?</b><span>Confirme seu e-mail, aguarde a liberação e entre com a senha criada. Nenhuma cobrança foi feita.</span></div>
+          <button class="btn-primary" onclick="doLogout()"><i class="ti ti-login"></i> Voltar para entrar</button>
+          <a class="link-btn" href="/comercial.html" style="display:block;margin-top:15px">Conhecer o plano</a>
         </div>
       </div>
 
@@ -262,7 +267,7 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
           <div class="pending-icon" style="color:#b33;"><i class="ti ti-alert-triangle"></i></div>
           <h2 style="color:#b33;">Banco não configurado</h2>
           <p id="error-detail" style="color:#b33;"></p>
-          <p style="margin-top:10px;">Execute o SQL do <strong>SETUP_SUPABASE.md</strong> no Supabase e recarregue a página.</p>
+          <p style="margin-top:10px;">Tente novamente em instantes. Se persistir, entre em contato com o suporte.</p>
         </div>
       </div>
 
@@ -282,7 +287,7 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
     </div>
 
     <div class="login-footer">
-      <a href="/landing">Conheça o RWDent</a>
+      <a href="/comercial.html">Conheça o RWDent e o plano</a> · <a href="/privacidade.html">Privacidade</a>
     </div>
   </div>
 </div>
@@ -391,47 +396,34 @@ function showLoginOuCadastro() {
 
 async function checkAndRedirect(user) {
   try {
-    // 1) É DONA de uma clínica? (maybeSingle: não dá erro quando não é dona)
-    const { data: perfil } = await _sb
-      .from('clinicas')
-      .select('status, expira_em')
-      .eq('user_id', user.id)
-      .maybeSingle();
-
+    // Vínculo de equipe explicitamente validado: não confundir com a clínica
+    // pendente criada pelo trigger antigo quando uma conta de equipe nasce.
+    const { data: vincs, error: vincError } = await _sb.from('clinica_membros').select('clinica_id').eq('user_id', user.id).limit(2);
+    if(vincError) throw new Error('Não foi possível validar seu acesso.');
+    if(vincs?.length > 1) throw new Error('Há mais de um vínculo nesta conta. Entre em contato com o suporte para regularizar o acesso.');
+    if(vincs?.length === 1) { window.location.replace('app.html'); return; }
+    const { data: perfil, error: perfilError } = await _sb.from('clinicas').select('status, expira_em').eq('user_id', user.id).maybeSingle();
+    if(perfilError) throw new Error('Não foi possível validar seu cadastro.');
     if(perfil) {
       if(perfil.status === 'aprovado') {
         if(perfil.expira_em && Date.now() > new Date(perfil.expira_em).getTime()){
-          // Mantém a sessão ativa (não faz signOut) — o botão "Assinar agora"
-          // precisa do token pra chamar /api/mercadopago-renovar.
-          showPanel('expirado');
-          return;
+          showPanel('expirado'); return;
         }
-        window.location.replace('app.html');
-        return;
+        window.location.replace('app.html'); return;
       }
       showPanel('pending');
       const suspenso = perfil.status !== 'pendente';
-      const titulo = document.querySelector('#panel-pending h2'), texto = document.querySelector('#panel-pending p');
+      const titulo = document.querySelector('#panel-pending h2'), texto = document.querySelector('#panel-pending p'), next = document.getElementById('pending-next');
       if(titulo) titulo.textContent = suspenso ? 'Acesso suspenso' : 'Cadastro em análise';
-      if(texto) texto.textContent = suspenso ? 'Fale com o responsável para verificar a situação da conta.' : 'Seu pedido de acesso está aguardando aprovação.';
+      if(texto) texto.textContent = suspenso ? 'Fale com o suporte para verificar a situação da conta.' : 'Sua conta está aguardando a liberação pelo responsável do RWDent.';
+      if(next) next.hidden = suspenso;
       return;
     }
-
-    // 2) NÃO é dona — é SECRETÁRIA (tem vínculo em clinica_membros)? Então entra
-    //    no app, que carrega a clínica onde ela trabalha. Sem isto, a secretária
-    //    ficava presa na tela de login (checava só posse, não vínculo).
-    try {
-      const { data: vincs } = await _sb
-        .from('clinica_membros').select('clinica_id')
-        .eq('user_id', user.id).limit(1);
-      if(vincs && vincs.length) { window.location.replace('app.html'); return; }
-    } catch(e) { /* tabela pode não existir ainda */ }
-
-    // 3) Nem dona nem secretária — sem clínica.
-    showLoginOuCadastro();
+    throw new Error('Não encontramos uma clínica para esta conta. Entre em contato com o suporte.');
   } catch(e) {
-    console.warn('Erro ao verificar perfil:', e.message);
-    showLoginOuCadastro();
+    showPanel('login');
+    const err=document.getElementById('login-err');
+    err.textContent=e.message || 'Não foi possível validar seu acesso.'; err.className='alert error show';
   }
 }
 
@@ -515,20 +507,24 @@ async function doCadastro() {
   msgEl.className = 'alert';
 
   if(!nome || !clinica || !email || !pass) { show('Preencha todos os campos obrigatórios.'); return; }
-  if(pass.length < 6)  { show('A senha deve ter no mínimo 6 caracteres.'); return; }
+  if(!document.getElementById('cad-email').checkValidity() || email.length>180){ show('Informe um e-mail válido.'); return; }
+  if(nome.length>120 || clinica.length>120){ show('Use até 120 caracteres no nome e na clínica.'); return; }
+  if(pass.length < 8)  { show('A senha deve ter no mínimo 8 caracteres.'); return; }
   if(pass !== pass2)   { show('As senhas não coincidem.'); return; }
+  if(!document.getElementById('cad-termos').checked){ show('Leia e aceite os termos e a política de privacidade para continuar.'); return; }
+  if(btn.disabled) return;
 
   btn.disabled = true;
   document.getElementById('btn-cad-text').textContent = 'Enviando...';
 
   try {
-    const { error: signUpError } = await _sb.auth.signUp({
+    const { data: cadastro, error: signUpError } = await _sb.auth.signUp({
       email,
       password: pass,
       options: {
         // Guardado em user_metadata — o trigger handle_new_user lê daqui
         // para criar a clínica automaticamente (ver supabase-seguranca.sql).
-        data: { nome_resp: nome, nome_cli: clinica, telefone }
+        data: { nome_resp: nome, nome_cli: clinica, telefone, rwdent_signup_kind: 'titular' }
       }
     });
 
@@ -539,16 +535,21 @@ async function doCadastro() {
       return;
     }
 
-    // A clínica é criada no banco pelo trigger, com status 'pendente'.
-    // Sem insert manual nem login automático: funciona inclusive com
-    // confirmação de e-mail ligada.
-    showPanel('pending');
+    document.getElementById('cad-pass').value = '';
+    document.getElementById('cad-pass2').value = '';
+    if(cadastro?.session?.user){ await checkAndRedirect(cadastro.session.user); }
+    else {
+      showPanel('pending');
+      document.querySelector('#panel-pending h2').textContent = 'Confira seu e-mail';
+      document.querySelector('#panel-pending p').textContent = 'Se este e-mail puder ser cadastrado, você receberá um link de confirmação. Depois disso, acompanhe a liberação entrando na sua conta.';
+      document.getElementById('pending-next').hidden = false;
+    }
 
   } catch(e) {
     show('Erro inesperado: ' + e.message);
   } finally {
     btn.disabled = false;
-    document.getElementById('btn-cad-text').textContent = 'Solicitar cadastro';
+    document.getElementById('btn-cad-text').textContent = 'Criar conta da clínica';
   }
 }
 
@@ -574,6 +575,7 @@ async function esqueciSenha(){
 }
 
 document.addEventListener('keydown', e => {
+  if(e.key === 'Enter' && e.target?.matches('#panel-cadastro input:not([type=checkbox])') && document.getElementById('panel-cadastro').style.display!=='none'){ e.preventDefault(); doCadastro(); return; }
   if(e.key === 'Enter' && e.target?.matches('#panel-login input')) {
     e.preventDefault();
     const loginVisible = document.getElementById('panel-login').style.display !== 'none';
