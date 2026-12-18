@@ -27,6 +27,11 @@ function fixture(options = {}) {
       { clinica_id: A, data: '2026-06-25', horario: '09:15', nome: 'PRIVATE' },
       { clinica_id: B, data: '2026-06-25', horario: '10:00', nome: 'OTHER TENANT' }
     ],
+    pacientes: options.patients || [
+      {clinica_id:A,id:1,nome:'Ana Exemplo', telefone:'unsafe-phone', email:'unsafe-email', nascimento:'1993-06-12', notas:'unsafe-history', arquivado:false},
+      {clinica_id:A,id:2,nome:'Ana Arquivada', nascimento:'2001-06-01', arquivado:true},
+      {clinica_id:B,id:3,nome:'Ana Outra Clínica', nascimento:'1998-06-10', arquivado:false}
+    ],
     financeiro_config: [
       { clinica_id: A, procs: '["example"]', mats: '[]', estoque: '{}', taxas_cfg: '{}', vendas: 'PRIVATE' },
       { clinica_id: B, procs: '["other"]', estoque: '{"secret":8}' }
@@ -42,12 +47,16 @@ function fixture(options = {}) {
     from(table) {
       events.push(['from', table]);
       const f = [];
-      let n = Infinity, cols = '';
-      const get = () => (rows[table] || []).filter(row => f.every(x => x(row))).slice(0,n)
+      let n = Infinity, start = 0, cols = '';
+      const get = () => (rows[table] || []).filter(row => f.every(x => x(row))).slice(start,start+n)
         .map(row => Object.fromEntries(cols.split(',').filter(k => k in row).map(k => [k,row[k]])));
       return {
         select(fields) { cols = fields; events.push(['select', table, fields]); return this; },
         eq(k,v) { f.push(row => row[k] === v); events.push(['eq', table, k, v]); return this; },
+        or(raw) { assert.equal(raw,'arquivado.eq.false,arquivado.is.null'); f.push(row => row.arquivado !== true); return this; },
+        not(k,op,v) { assert.equal(op,'is'); assert.equal(v,null); f.push(row => row[k] != null); return this; },
+        ilike(k,pattern) { const q=pattern.slice(1,-1).toLowerCase(); f.push(row => row[k].toLowerCase().includes(q)); return this; },
+        range(a,b) { start=a;n=b-a+1;return this; },
         limit(value) { n = value; return this; },
         order() { return this; },
         async maybeSingle() { return { data: get()[0] }; },
@@ -58,13 +67,15 @@ function fixture(options = {}) {
   const module = { exports: {} };
   vm.runInNewContext(src, {
     module, Buffer, Intl, Date: TestDate,
-    process: { env: { SUPABASE_URL: 'local.invalid', SUPABASE_ANON_KEY: 'mock',
+    process: { env: { SUPABASE_URL: options.url || 'local.invalid', SUPABASE_ANON_KEY: 'mock',
+      VERCEL_ENV: options.vercelEnv || '', VERCEL: options.vercelEnv ? '1' : '',
+      RWDENT_AI_TEST_SUPABASE_URL: options.testUrl || '',
       RWDENT_AI_PROPOSAL_SECRET: options.noSecret ? '' : 'x'.repeat(64),
       RWDENT_AI_GENERIC_GUIDES: options.generic ? '1' : '',
       GROQ_API_KEY: options.generic ? 'mock-provider' : '' } },
     require(name) {
       if (name === 'node:crypto') return crypto;
-      if (name === '@supabase/supabase-js') return { createClient: () => sb };
+      if (name === '@supabase/supabase-js') return { createClient: () => { events.push(['client']); return sb; } };
       if (name === 'openai') return { OpenAI: class {} };
       if (name === '../lib/ai-provider-policy') return {
         createProviderBudget(params) { return params; },
@@ -178,4 +189,52 @@ test('opt-in provider sees fixed topic only; fallback remains no-write', async (
   const fallback = await fixture({generic:true,providerDown:true}).request(chat('estoque'));
   assert.equal(fallback.code,200); assert.match(fallback.result.reply,/Nenhum item foi movimentado/);
   assert.equal(fallback.result.refreshApp,false);
+});
+
+test('preview checks canonical synthetic project before any client or auth lookup', async () => {
+  const actual = 'https://xdncwmxjdqiwykbcaddd.supabase.co';
+  const sandbox = 'https://abcdefghijklmnopqrst.supabase.co';
+  for (const o of [{url:actual,testUrl:actual},{url:sandbox},{url:sandbox,testUrl:actual},{url:'https://supabase-proxy.invalid',testUrl:'https://supabase-proxy.invalid'}]) {
+    const f = fixture({...o,vercelEnv:'preview'});
+    const r = await f.request(chat('agenda'));
+    assert.equal(r.code,503);
+    assert.equal(f.events.length,0);
+  }
+  const f = fixture({url:sandbox,testUrl:sandbox+'/',vercelEnv:'preview'});
+  assert.equal((await f.request(chat('estoque'))).code,200);
+});
+test('patient search selects scoped active names only, explicit query and cap', async () => {
+  const f=fixture({generic:true});
+  const r=await f.request(chat('buscar paciente Ana',A));
+  assert.deepEqual(r.result.result,{ok:true,tipo:'pacientes',total:1,parcial:false,pacientes:[{nome:'Ana Exemplo'}]});
+  for (const forbidden of ['unsafe-phone','unsafe-email','unsafe-history','Outra Clínica','Arquivada']) {
+    assert.equal(JSON.stringify(r.result).includes(forbidden),false);
+  }
+  assert.equal(f.provider.length,0);
+  const invalid=await f.request({action:'clinic_lookup',tool:{name:'buscar_paciente',args:{nome:'An%'}}});
+  assert.equal(invalid.result.result.codigo,'nome_invalido');
+  const capped=fixture({patients:Array.from({length:15},(_,i)=>({clinica_id:A,id:i,nome:'Ana Exemplo '+i}))});
+  const result=(await capped.request(chat('buscar paciente Ana'))).result.result;
+  assert.equal(result.total,10);
+  assert.equal(result.parcial,true);
+});
+test('birthday card returns day and month only, without year or other clinic records', async () => {
+  const f=fixture({generic:true});
+  const r=await f.request(chat('aniversariantes mês 6',A));
+  assert.deepEqual(r.result.result,{ok:true,tipo:'aniversariantes',mes:6,total:1,parcial:false,aniversariantes:[{nome:'Ana Exemplo',dia:12}]});
+  assert.equal(JSON.stringify(r.result).includes('1993'),false);
+  assert.equal(f.provider.length,0);
+  const large=fixture({patients:Array.from({length:1001},(_,i)=>({clinica_id:A,id:i,nome:'Paciente '+i,nascimento:'1990-06-30'}))});
+  const r2=await large.request({action:'clinic_lookup',tool:{name:'aniversariantes_mes',args:{mes:6}}});
+  assert.equal(r2.result.result.total,30);
+  assert.equal(r2.result.result.parcial,true);
+});
+test('overdue return intent directs to native review, never invents a recall list', async () => {
+  const f=fixture({generic:true});
+  const r=await f.request(chat('retornos atrasados'));
+  assert.equal(r.result.result.ok,false);
+  assert.equal(r.result.result.codigo,'revisao_nativa');
+  assert.equal(r.result.proposals[0].target,'resgate');
+  assert.equal(f.events.some(e=>e[0]==='from'&&e[1]==='agendamentos'),false);
+  assert.equal(f.provider.length,0);
 });
