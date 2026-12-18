@@ -51,9 +51,9 @@
 <link rel="stylesheet" href="odontogram-anatomy.css?v=3"/>
 <link rel="stylesheet" href="rw-prontuario.css?v=1"/>
 <link rel="stylesheet" href="rw-invoice-review.css?v=1"/>
-<link rel="stylesheet" href="rw-calendar.css?v=3"/>
+<link rel="stylesheet" href="rw-calendar.css?v=4"/>
 <link rel="stylesheet" href="rw-fin-insights.css?v=1"/>
-<link rel="stylesheet" href="rw-palette.css?v=3">
+<link rel="stylesheet" href="rw-palette.css?v=4">
 </head>
 <body>
 <div id="toast" class="toast"></div>
@@ -713,7 +713,7 @@
           </div>
           <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap;">
             <button class="btn-secondary" onclick="odontoCancelarDente()">Cancelar</button>
-            <button class="btn-primary" onclick="odontoSalvarDente()"><i class="ti ti-check"></i> Salvar dente</button>
+            <button class="btn-primary" disabled aria-disabled="true" title="Tela antiga somente leitura; use a ficha do paciente" onclick="odontoSalvarDente()"><i class="ti ti-check"></i> Salvar dente</button>
           </div>
         </div>
         </div>
@@ -742,7 +742,7 @@
             </div>
             <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px;">
               <button class="btn-secondary" onclick="odontoToggleForm()">Cancelar</button>
-              <button class="btn-primary" onclick="odontoSalvarAtendimento()"><i class="ti ti-check"></i> Salvar atendimento</button>
+              <button class="btn-primary" disabled aria-disabled="true" title="Tela antiga somente leitura; use a ficha do paciente" onclick="odontoSalvarAtendimento()"><i class="ti ti-check"></i> Salvar atendimento</button>
             </div>
           </div>
           <div id="odonto-historico-list"></div>
@@ -860,7 +860,7 @@
         </div>
         <div style="display:flex;gap:10px;margin-bottom:14px;flex-wrap:wrap;">
           <input type="text" id="mat-search" placeholder="Buscar material..." oninput="filterMats()" style="flex:1;min-width:150px;"/>
-          <select id="mat-cat-filter" onchange="filterMats()"><option value="">Todas as categorias</option></select>
+          <select id="mat-cat-filter" onchange="activeCat='';filterMats()"><option value="">Todas as categorias</option></select>
           <select id="mat-ordem" onchange="filterMats()">
             <option value="az">A→Z</option>
             <option value="za">Z→A</option>
@@ -868,6 +868,7 @@
             <option value="custo_asc">Custo ↑</option>
             <option value="custo_desc">Custo ↓</option>
           </select>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" id="mat-mostrar-arquivados" onchange="filterMats()"> Mostrar arquivados</label>
         </div>
         <div id="cat-filter" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;"></div>
         <div style="overflow-x:auto;">
@@ -2274,11 +2275,12 @@
 </div>
 
 <script src="rw-odontogram-anatomy.js?v=2"></script>
+<script src="rw-termo-consentimento.js?v=1"></script>
 <script src="rw-prontuario.js?v=1"></script>
 <script src="rw-fin-insights.js?v=1"></script>
-<script src="rw-invoice-review.js?v=1"></script>
-<script src="app.js?v=109"></script>
-<script src="rw-calendar.js?v=3"></script>
+<script src="rw-invoice-review.js?v=2"></script>
+<script src="app.js?v=110"></script>
+<script src="rw-calendar.js?v=4"></script>
 <script src="rw-shell.js?v=3" defer></script>
 
 <!-- ══ MODAL RELATÓRIO MENSAL ══ -->

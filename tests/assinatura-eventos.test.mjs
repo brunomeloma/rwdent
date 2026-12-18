@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+const db=new PGlite();
+const cli='00000000-0000-4000-8000-000000000101', revoked='00000000-0000-4000-8000-000000000102';
+const migration=readFileSync(new URL('../supabase/mercadopago-eventos-candidato.sql',import.meta.url),'utf8');
+try{
+ await db.exec(`
+ create role anon; create role authenticated; create role service_role bypassrls;
+ create table public.clinicas(id uuid primary key,status text,expira_em timestamptz,mp_subscription_id text,mp_trial_dias int);
+ alter table public.clinicas enable row level security;
+ grant select,delete on public.clinicas to authenticated;
+ grant select,update on public.clinicas to service_role;
+ create policy legacy on public.clinicas for all to authenticated using (true) with check(true);
+ insert into public.clinicas values ('${cli}','pendente',null,'ativa-ficticia',3),('${revoked}','rejeitado',null,'outra-ficticia',3);
+ `);
+ await db.exec(migration); await db.exec(migration);
+ const event=async (args)=> (await db.query('select public.rwdent_aplicar_evento_assinatura($1,$2,$3,$4,$5) as result',args)).rows[0].result;
+ const start=new Date(Date.now()-86400000).toISOString(), later=new Date(Date.now()-2000).toISOString();
+ await db.exec('set role authenticated');
+ await assert.rejects(event([cli,'ativa-ficticia','payment','ficticio',start]),/permission denied/);
+ await assert.rejects(db.query('delete from public.clinicas where id=$1',[cli]),/permission denied/);
+ await db.exec('reset role; set role service_role');
+ assert.equal(await event([revoked,'outra-ficticia','trial','outra-ficticia',start]),'fora_escopo');
+ assert.equal(await event([cli,'antiga-ficticia','payment','ficticio',start]),'fora_escopo');
+ assert.equal(await event([cli,'ativa-ficticia','trial','ativa-ficticia',start]),'aplicado');
+ const snapshot=async()=> (await db.query('select status,expira_em,mp_trial_dias from public.clinicas where id=$1',[cli])).rows[0];
+ let row=await snapshot();
+ assert.equal(row.expira_em.toISOString(),new Date(Date.parse(start)+3*86400000).toISOString());
+ assert.equal(await event([cli,'ativa-ficticia','trial','ativa-ficticia',later]),'duplicado');
+ assert.equal((await snapshot()).expira_em.toISOString(),row.expira_em.toISOString());
+ assert.equal(await event([cli,'ativa-ficticia','payment','ficticio',start]),'aplicado');
+ row=await snapshot();
+ assert.equal(row.mp_trial_dias,null);
+ assert.equal(row.expira_em.toISOString(),new Date(Date.parse(start)+31*86400000).toISOString());
+ assert.equal(await event([cli,'ativa-ficticia','payment','ficticio',later]),'duplicado');
+ assert.equal((await snapshot()).expira_em.toISOString(),row.expira_em.toISOString());
+ assert.equal((await db.query('select count(*)::int as qtd from public.rwdent_eventos_assinatura')).rows[0].qtd,2);
+ assert.equal(await event([cli,'ativa-ficticia','trial','ativa-ficticia',later]),'nao_trial');
+ console.log('OK: escopo, privilégio, idempotência, datas ancoradas e preservação da revogação.');
+}finally{await db.close();}

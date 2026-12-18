@@ -263,43 +263,33 @@ function renderTable(){
       <td>${esc(c.telefone||'-')}</td>
       <td><span class="badge ${badgeCls}">${statusLabel}</span></td>
       <td>${data}</td>
-      <td><div class="actions">${acoesAprova}${acoesRejeita}<button class="btn-delete" onclick="excluir('${c.id}')"><i class="ti ti-trash"></i></button></div></td>
+      <td><div class="actions">${acoesAprova}${acoesRejeita}</div></td>
     </tr>`;
   }).join('');
 }
 
 async function aprovar(id){
-  const { error } = await _sb.from('clinicas').update({ status:'aprovado' }).eq('id',id);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
+  const expira = new Date(Date.now()+86400000).toISOString();
+  const { error,data } = await _sb.from('clinicas').update({ status:'aprovado',expira_em:expira }).eq('id',id).select('id,status,expira_em').maybeSingle();
+  if(error||data?.id!==id){ showToast('Não foi possível confirmar a aprovação.','error'); return; }
   const c = clinicas.find(x=>x.id===id);
-  if(c) c.status='aprovado';
+  if(c) Object.assign(c,data);
   renderStats(); renderTable();
-  showToast('Clínica aprovada! O dentista já pode acessar o sistema.');
+  showToast('Acesso de teste de 24 horas aprovado.');
 }
 
 async function rejeitar(id){
-  if(!confirm('Rejeitar este cadastro?')) return;
-  const { error } = await _sb.from('clinicas').update({ status:'rejeitado' }).eq('id',id);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
+  if(!confirm('Revogar o acesso? Isso não cancela a cobrança recorrente no Mercado Pago.')) return;
+  const { error,data } = await _sb.from('clinicas').update({ status:'rejeitado',expira_em:null }).eq('id',id).select('id,status,expira_em').maybeSingle();
+  if(error||data?.id!==id){ showToast('Não foi possível confirmar a revogação.','error'); return; }
   const c = clinicas.find(x=>x.id===id);
-  if(c) c.status='rejeitado';
+  if(c) Object.assign(c,data);
   renderStats(); renderTable();
   showToast('Cadastro rejeitado.');
 }
 
-async function excluir(id){
-  const c = clinicas.find(x=>x.id===id);
-  const nome = c?.nome_cli || 'esta clínica';
-  // Excluir aqui apaga a linha de verdade (não é arquivar) — exige digitar o nome
-  // exato pra reduzir clique acidental, já que a ação não tem como ser desfeita.
-  const digitado = prompt(`Isso EXCLUI PERMANENTEMENTE o cadastro de "${nome}" e não pode ser desfeito.\n\nPara confirmar, digite o nome exato da clínica:`);
-  if(digitado === null) return;
-  if(digitado.trim() !== nome){ showToast('Nome não confere. Nada foi excluído.','error'); return; }
-  const { error } = await _sb.from('clinicas').delete().eq('id',id);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  clinicas = clinicas.filter(x=>x.id!==id);
-  renderStats(); renderTable();
-  showToast('Cadastro excluído.');
+function excluir(){
+  showToast('Exclusão definitiva indisponível. Use Revogar para interromper o acesso sem apagar dados.','warn');
 }
 
 function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }

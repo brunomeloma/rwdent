@@ -1,0 +1,63 @@
+import os, threading
+from pathlib import Path
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from playwright.sync_api import sync_playwright
+
+root=Path(os.environ['RWDENT_ODONTO_FIXTURE_ROOT'])
+assert 'fixture.invalid' in (root/'app.html').read_text() and (root/'rw-fixture-db.js').exists(), 'Use fixture; nunca produção.'
+srv=ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=root))
+threading.Thread(target=srv.serve_forever,daemon=True).start()
+url=f'http://127.0.0.1:{srv.server_port}'
+with sync_playwright() as pw:
+  b=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None,args=['--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--single-process','--no-zygote'])
+  ctx=b.new_context(viewport={'width':1440,'height':1000},service_workers='block')
+  ctx.route('**/*',lambda r:r.continue_() if r.request.url.startswith(url+'/') and '/api/' not in r.request.url else r.abort())
+  p=ctx.new_page();errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
+  p.on('dialog',lambda d:d.dismiss())
+  p.goto(url+'/index.html?perfil=titular')
+  p.locator('#login-email').fill('demo@example.test');p.locator('#login-pass').fill('fixture-only-password');p.locator('#btn-login').click()
+  p.wait_for_url('**/app.html');p.wait_for_function('rwFixtureAudit.initial && _financeiroCarregado')
+  p.evaluate("switchTab('calendario');calToday();calSetView('dia')")
+  p.locator('.rw-cal-strip').wait_for()
+  p.locator('#cal-card [data-view=semana]').click();p.locator('.rw-cal-week').wait_for()
+  p.locator('#cal-card [data-view=mes]').click();p.locator('.rw-cal-month').wait_for()
+  p.locator('#cal-card [data-view=dia]').click()
+  p.evaluate("""() => {window.__rwOpen=window.open;window.__outbound=[];window.open=(...args)=>{__outbound.push(args)};window.__before=rwFixtureAudit.writes.length;}""")
+  p.locator('#cal-card .rw-cal-new').click()
+  p.locator('#cn-nome').fill('Agendamento sintético revisão')
+  p.locator('#cn-horario').fill('14:15')
+  p.locator('#cal-new-bg button').filter(has_text='Mais detalhes').click()
+  p.locator('#cn-prof').select_option('1')
+  p.locator('#cal-new-bg button').filter(has_text='Salvar').click()
+  p.wait_for_function('!_rwApptSaving')
+  assert p.evaluate("rwFixtureAudit.writes.length===__before&&!agendamentos.some(a=>a.nome==='Agendamento sintético revisão')")
+  p.locator('#cn-horario').fill('16:30')
+  p.locator('#cal-new-bg button').filter(has_text='Salvar').click()
+  p.wait_for_function("agendamentos.some(a=>a.nome==='Agendamento sintético revisão')")
+  p.evaluate("window.__editId=agendamentos.find(a=>a.nome==='Agendamento sintético revisão').id")
+  p.locator('.rw-cal-event').filter(has_text='Agendamento sintético revisão').click()
+  p.locator('#cal-modal-bg button').filter(has_text='Confirmado').click()
+  p.wait_for_function("agGetStatus(agendamentos.find(a=>a.id===__editId))==='confirmado'")
+  p.locator('.rw-cal-event').filter(has_text='Agendamento sintético revisão').click()
+  p.locator('#cal-modal-bg button').filter(has_text='Editar').click()
+  assert p.locator('#cn-nome').input_value()=='Agendamento sintético revisão'
+  p.locator('#cn-obs').fill('Observação fictícia')
+  p.locator('#cal-new-bg button').filter(has_text='Salvar').click()
+  p.wait_for_function("agParseObs(agendamentos.find(a=>a.id===__editId).obs).texto==='Observação fictícia'")
+  assert p.evaluate("agGetStatus(agendamentos.find(a=>a.id===__editId))==='confirmado'")
+  p.set_viewport_size({'width':390,'height':844})
+  p.locator('.rw-cal-event').filter(has_text='Agendamento sintético revisão').click()
+  p.locator('#cal-modal-bg button').filter(has_text='Remarcar').click()
+  p.locator('#cn-horario').fill('17:00')
+  p.locator('#cal-new-bg button').filter(has_text='Salvar').click()
+  p.wait_for_function("agendamentos.find(a=>a.id===__editId).horario.startsWith('17:00')")
+  assert p.evaluate("agGetStatus(agendamentos.find(a=>a.id===__editId))===''")
+  p.locator('.rw-cal-event').filter(has_text='Agendamento sintético revisão').click()
+  p.locator('#cal-modal-bg button').filter(has_text='Cancelado').click()
+  p.wait_for_function("agGetStatus(agendamentos.find(a=>a.id===__editId))==='cancelado'")
+  assert p.evaluate("rwAgendaCheck(clinicaId,1,hoje(),'17:00')")
+  assert p.evaluate("__outbound.length===0")
+  assert not errors,errors
+  b.close()
+  print('PASS agenda: dia/semana/mês, conflito sem gravação, criar, confirmar, editar, remarcar iPhone, cancelar e liberar - dados fictícios')

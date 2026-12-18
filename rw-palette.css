@@ -128,3 +128,10 @@ html:not(.dark-mode) #app .rw-home-quick>button:nth-child(2){background:var(--ro
 /* Ao abrir o chat, o botão fechar interno permanece acessível; o lançador não cobre Enviar. */
 body:has(#ai-box.ai-open) #ai-btn.ai-visible{visibility:hidden!important;pointer-events:none!important}
 #app .rw-brand-presets button[aria-pressed="true"]{border-color:var(--rose-dark);outline:1px solid var(--rose-dark);background:var(--rose-lighter);font-weight:750}
+
+/* Auditoria de toque: abas clínicas e filtros administrativos com alvos maiores. */
+@media(max-width:768px){
+ #app .odonto-subtab,#app .galeria-filtro,#app .admin-filter-btn{min-height:44px}
+ #app #sec-senha,#app input[id^="sec-nova-"]{min-height:44px;padding-right:48px!important}
+ #app button[title="Mostrar/esconder senha"]{min-width:44px;min-height:44px;right:0!important;padding:5px!important;display:grid;place-items:center}
+}

@@ -664,9 +664,7 @@ function renderAdminTable(){
     // webhook nenhum avisando o servidor, então libera manualmente aqui —
     // mesmo prazo de 31 dias que um ciclo pago de verdade.
     actions += ` <button class="admin-btn" style="background:#e0f7f5;color:#00695c;border-color:#4db6ac;" onclick="adminLiberarPix('${c.id}')" title="Cliente pagou direto no Pix (fora do Mercado Pago) — libera acesso completo por 31 dias na hora"><i class="ti ti-qrcode"></i> Liberar Pix</button>`;
-    // Deletar clínica (irreversível): só admin, pede senha, e o servidor recusa
-    // deletar clínica de admin. Não aparece nas clínicas admin (viram "Admin" abaixo).
-    actions += ` <button class="admin-btn" style="background:#fdecea;color:#c0392b;border-color:#f5c6cb;" onclick="adminDeletarClinica('${c.id}','${escapeJsAttr(c.nome_cli||c.email||'')}')" title="Deletar a clínica e TODOS os dados dela (irreversível)"><i class="ti ti-trash"></i> Deletar</button>`;
+    // Exclusão definitiva está indisponível até existir fluxo de retenção/backup seguro. Revogar preserva os dados.
 
     // Don't show action buttons for admin's own clinics
     if(_ADMIN_IDS.includes(c.user_id)) actions = '<span style="color:var(--rose-text);font-size:11px;">Admin</span>';
@@ -691,36 +689,35 @@ function renderAdminTable(){
   wrap.innerHTML = html;
 }
 
-async function adminAprovar(id){
-  const expira = new Date(Date.now() + 24*60*60*1000).toISOString();
-  const { error } = await _sb.from('clinicas').update({status:'aprovado', expira_em: expira}).eq('id', id);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  showToast('Conta aprovada! Acesso de 24h ativado.','ok');
-  loadAdminPanel();
+// Ações administrativas reversíveis, com retorno confirmado e comparação
+// do status/prazo observado. O banco, e não a interface, deve autorizar o admin.
+let _rwAdminStatusBusy=false;
+async function rwAdminStatus(id,values,message,tone='ok'){
+ if(_rwAdminStatusBusy||!_siteAdminAllowed||!_titularDaClinica())return false;
+ const target=_adminClinics.find(c=>String(c.id)===String(id));
+ if(!target||_ADMIN_IDS.includes(target.user_id)){showToast('Clínica indisponível para esta ação.','warn');return false;}
+ if(values.expira_em&&target.expira_em&&Date.parse(target.expira_em)>Date.parse(values.expira_em)){
+   showToast('O novo prazo reduziria um acesso já concedido. Confira a clínica antes de alterar.','warn');return false;
+ }
+ _rwAdminStatusBusy=true;showLoading(true);
+ try{
+   let q=_sb.from('clinicas').update(values).eq('id',target.id).eq('status',target.status);
+   q=target.expira_em==null?q.is('expira_em',null):q.eq('expira_em',target.expira_em);
+   const r=await q.select('id,status,expira_em').maybeSingle();
+   if(r.error||!r.data||String(r.data.id)!==String(target.id)||(values.status!=null&&r.data.status!==values.status)||
+     ('expira_em' in values&&(values.expira_em===null?r.data.expira_em!=null:Date.parse(r.data.expira_em)!==Date.parse(values.expira_em))))
+     throw Error('A alteração não foi confirmada. Atualize o painel e tente novamente.');
+   showToast(message,tone);return true;
+ }catch(e){showToast(e.message,'error');return false;}
+ finally{_rwAdminStatusBusy=false;showLoading(false);loadAdminPanel();}
 }
-
-// Deleta clínica + todos os dados. Irreversível. Só admin, e exige a senha do
-// admin (o servidor reautentica e recusa deletar clínica de admin).
-async function adminDeletarClinica(id, nome){
-  const nomeC = (nome||'esta clínica').replace(/&#39;/g,"'");
-  if(!confirm(`⚠️ ATENÇÃO — AÇÃO IRREVERSÍVEL\n\nIsto vai APAGAR PARA SEMPRE a clínica "${nomeC}" e TODOS os dados dela: pacientes, agendamentos, prontuários, financeiro. Não dá pra desfazer nem recuperar.\n\nTem certeza absoluta?`)) return;
-  const senha = prompt('Para confirmar, digite a SUA senha de administrador:');
-  if(senha===null) return;
-  if(!String(senha).trim()){ showToast('Senha obrigatória pra deletar.','warn'); return; }
-  showLoading(true);
-  try{
-    const { data:{ session } } = await _sb.auth.getSession();
-    const resp = await fetch('/api/admin-deletar-clinica', {
-      method:'POST',
-      headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+(session?.access_token||'') },
-      body: JSON.stringify({ clinicaId:id, senha:String(senha) })
-    });
-    const json = await resp.json().catch(()=>({}));
-    showLoading(false);
-    if(!resp.ok){ showToast(json.error||'Erro ao deletar a clínica.','error'); return; }
-    showToast('Clínica deletada.');
-    loadAdminPanel();
-  }catch(e){ showLoading(false); showToast('Erro: '+(e?.message||'tente de novo'),'error'); }
+async function adminAprovar(id){
+ if(!confirm('Conceder acesso de teste por 24 horas a esta clínica?'))return;
+ const expira=new Date(Date.now()+24*60*60*1000).toISOString();
+ return rwAdminStatus(id,{status:'aprovado',expira_em:expira},'Conta aprovada! Acesso de 24h ativado.');
+}
+async function adminDeletarClinica(){
+ showToast('Exclusão definitiva desativada para proteger prontuários e dados. Use Revogar para suspender o acesso.','warn');
 }
 
 async function adminGerarAssinatura(clinicaId, trial){
@@ -753,28 +750,18 @@ async function adminGerarAssinatura(clinicaId, trial){
 // pra clínica que pagou direto no Pix, combinado fora do sistema — sem link,
 // sem Mercado Pago, sem esperar webhook nenhum.
 async function adminLiberarPix(id){
-  if(!confirm('Liberar acesso completo por 31 dias pra esta clínica?\n\nUse quando o pagamento foi combinado direto no Pix (fora do Mercado Pago).')) return;
-  const expira = new Date(Date.now() + 31*24*60*60*1000).toISOString();
-  const { error } = await _sb.from('clinicas').update({status:'aprovado', expira_em: expira}).eq('id', id);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  showToast('Acesso liberado por 31 dias (Pix)!','ok');
-  loadAdminPanel();
+ if(!confirm('Liberar acesso por 31 dias? Confirme que recebeu o pagamento via Pix fora do Mercado Pago.'))return;
+ const expira=new Date(Date.now()+31*24*60*60*1000).toISOString();
+ return rwAdminStatus(id,{status:'aprovado',expira_em:expira},'Acesso liberado por 31 dias (Pix)!');
 }
-
 async function adminRejeitar(id){
-  if(!confirm('Revogar o acesso ao RWDent? Isso não cancela cobranças recorrentes. Para interrompê-las, cancele a assinatura no painel do Mercado Pago.')) return;
-  const { error } = await _sb.from('clinicas').update({status:'rejeitado', expira_em: null}).eq('id', id);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  showToast('Acesso ao RWDent revogado; a assinatura do Mercado Pago não foi cancelada.','warn');
-  loadAdminPanel();
+ if(!confirm('Revogar o acesso ao RWDent? Isso não cancela cobranças recorrentes. Para interrompê-las, cancele a assinatura no painel do Mercado Pago.'))return;
+ return rwAdminStatus(id,{status:'rejeitado',expira_em:null},'Acesso revogado; a assinatura do Mercado Pago não foi cancelada.','warn');
 }
-
 async function adminRenovar(id){
-  const expira = new Date(Date.now() + 24*60*60*1000).toISOString();
-  const { error } = await _sb.from('clinicas').update({expira_em: expira}).eq('id', id);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  showToast('Acesso renovado por mais 24h!','ok');
-  loadAdminPanel();
+ if(!confirm('Renovar o acesso de teste por 24 horas?'))return;
+ const expira=new Date(Date.now()+24*60*60*1000).toISOString();
+ return rwAdminStatus(id,{expira_em:expira},'Acesso renovado por mais 24h!');
 }
 
 async function redefinirSenhaDemo(){
@@ -1245,6 +1232,8 @@ async function atualizarFinPinFaturamentoStatus(){
 }
 
 function switchTab(tab){
+  if(tab==='odontograma')tab='pacientes'; // tela antiga não é uma rota editável
+  const legacyOdonto=document.getElementById('tab-odontograma');if(legacyOdonto)legacyOdonto.style.display='none';
   // Segurança: o botão de "tela cheia" do calendário, quando o navegador não
   // suporta a API nativa de Fullscreen (comum no app instalado no Android),
   // cai num modo manual que trava a rolagem inteira travando
@@ -1427,9 +1416,9 @@ function renderHomeStats(){
       _heroGreeting.textContent = _saudacao + (_nomeResp ? ', ' + _nomeResp : '') + '! 👋';
     }
   }
-  const hoje_count = agendamentos.filter(a=>a.data===hoje_str).length;
+  const hoje_count = agendamentos.filter(a=>rwAgendaActive(a)&&a.data===hoje_str).length;
   const semana_end = new Date(); semana_end.setDate(semana_end.getDate()+7);
-  const semana_count = agendamentos.filter(a=>a.data>=hoje_str && a.data<=toLocalISO(semana_end)).length;
+  const semana_count = agendamentos.filter(a=>rwAgendaActive(a)&&a.data>=hoje_str && a.data<=toLocalISO(semana_end)).length;
   const confirmadas = agendamentos.filter(a=>a.data===hoje_str && ['compareceu','confirmado'].includes((agGetStatus(a)||'').toLowerCase())).length;
 
   const _mesStat = hoje_str.slice(0,7);
@@ -1679,9 +1668,10 @@ function schedFiltrarPacientes(){
   const drop=document.getElementById('sched-pat-dropdown');
   if(!inp||!drop) return;
   // Editar o texto de busca desvincula o paciente anterior — só religa ao clicar num resultado.
-  document.getElementById('schedule-patient-id').value='';
+  const linked=document.getElementById('schedule-patient-id');
+  if(!pacientes.some(p=>String(p.id)===linked.value&&p.nome===inp.value&&rwAgendaClinic(p)&&!p.arquivado))linked.value='';
   const q=_norm(inp.value.trim());
-  const lista = q ? pacientes.filter(p=>_norm(p.nome).includes(q)).slice(0,8) : pacientes.slice(0,8);
+  const lista=pacientes.filter(p=>rwAgendaClinic(p)&&!p.arquivado&&(!q||_norm(p.nome).includes(q))).slice(0,8);
   if(!lista.length){
     drop.innerHTML='<div style="padding:12px 14px;text-align:center;color:var(--rose-text);font-size:13px;">Nenhum paciente encontrado</div>';
   } else {
@@ -1691,7 +1681,7 @@ function schedFiltrarPacientes(){
 }
 
 function schedSelecionarPaciente(id){
-  const p=pacientes.find(x=>x.id===id);
+  const p=pacientes.find(x=>x.id===id&&rwAgendaClinic(x)&&!x.arquivado);
   if(!p) return;
   document.getElementById('schedule-patient-id').value=p.id;
   document.getElementById('sched-pat-search').value=p.nome;
@@ -1708,11 +1698,13 @@ function renderSelectProf(){
   const fil=document.getElementById('filtro-prof');
   const calSel=document.getElementById('cal-prof');
   if(!sel) return;
-  const cur=sel.value;
+  const cur=sel.value,curFil=fil?.value,curCal=calSel?.value;
   const opts=profissionais.map(p=>`<option value="${p.id}">${escapeHtml(p.nome)} — ${escapeHtml(p.especialidade)}</option>`).join('');
   sel.innerHTML=opts; if(cur) sel.value=cur;
   if(fil) fil.innerHTML='<option value="">Todos os profissionais</option>'+profissionais.map(p=>`<option value="${p.id}">${escapeHtml(p.nome)}</option>`).join('');
+  if(fil&&[...fil.options].some(o=>o.value===curFil))fil.value=curFil;
   if(calSel) calSel.innerHTML='<option value="">Todos</option>'+profissionais.map(p=>`<option value="${p.id}">${escapeHtml(p.nome)}</option>`).join('');
+  if(calSel&&[...calSel.options].some(o=>o.value===curCal))calSel.value=curCal;
 }
 
 // ── Agendar direto do prontuário ──
@@ -1729,7 +1721,7 @@ function agendarDoProntuario(pacId){
 function lembrarTodosAmanha(){
   const amanha = new Date(); amanha.setDate(amanha.getDate()+1);
   const amanhaISO = toLocalISO(amanha);
-  const lista = agendamentos.filter(a=>a.data===amanhaISO && a.telefone);
+  const lista = agendamentos.filter(a=>rwAgendaClinic(a)&&rwAgendaActive(a)&&a.data===amanhaISO&&rwAgendaPhone(a.telefone)&&rwAgendaMinute(a.horario)!=null);
   if(!lista.length){ showToast('Nenhum agendamento com telefone para amanhã.','warn'); return; }
 
   // Remove modal anterior
@@ -1746,7 +1738,7 @@ function lembrarTodosAmanha(){
     </div>
     <div style="padding:14px 16px;display:flex;flex-direction:column;gap:8px;">
       ${lista.map(a=>{
-        const tel = a.telefone.replace(/\D/g,'');
+        const tel = rwAgendaPhone(a.telefone);
         let _loc = '';
         const _end = clinicaData?.endereco || cfg.endereco || '';
         const _mpl = clinicaData?.maps_link || cfg.maps_link || '';
@@ -1755,15 +1747,15 @@ function lembrarTodosAmanha(){
           if(_mpl) _loc += '\n🗺️ *Como chegar:* ' + _mpl;
           _loc += '\n';
         }
-        const msg = `Olá, ${a.nome.split(' ')[0]}! 😊\n\nPassando para lembrar que amanhã é o seu dia ${_prepClinica(clinicaNome)}!\n\n📅 *Horário:* ${a.horario}\n🦷 *Procedimento:* ${a.procedimento||'Consulta'}${_loc}\n\nPor favor, confirme sua presença respondendo *SIM* — ou nos avise caso precise reagendar. Estaremos esperando por você! 🙏`;
-        const telBR = tel.startsWith('55') ? tel : '55'+tel;
+        const msg = `Olá, ${a.nome.split(' ')[0]}! 😊\n\nPassando para lembrar que amanhã é o seu dia ${_prepClinica(clinicaNome)}!\n\n📅 *Horário:* ${String(a.horario).slice(0,5)}${_loc}\n\nPor favor, confirme sua presença respondendo *SIM* — ou nos avise caso precise reagendar. Estaremos esperando por você! 🙏`;
+        const telBR = tel;
         const url = `https://wa.me/${telBR}?text=${encodeURIComponent(msg)}`;
         return `<div style="display:flex;align-items:center;gap:10px;padding:10px;border:1.5px solid #e8f5e9;border-radius:10px;">
           <div style="flex:1;min-width:0;">
             <div style="font-weight:700;font-size:13px;">${escapeHtml(a.nome)}</div>
             <div style="font-size:11px;color:#555;">${a.horario} · ${escapeHtml(a.procedimento||'Consulta')}</div>
           </div>
-          <a href="${url}" target="_blank" style="display:inline-flex;align-items:center;gap:5px;background:#25d366;color:#fff;border-radius:8px;padding:7px 12px;font-size:12px;font-weight:700;text-decoration:none;flex-shrink:0;"><i class="ti ti-brand-whatsapp"></i> Enviar</a>
+          <a href="${url}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:5px;background:#25d366;color:#fff;border-radius:8px;padding:7px 12px;font-size:12px;font-weight:700;text-decoration:none;flex-shrink:0;"><i class="ti ti-brand-whatsapp"></i> Abrir WhatsApp</a>
         </div>`;
       }).join('')}
     </div>
@@ -1776,22 +1768,14 @@ function lembrarTodosAmanha(){
 }
 
 function buildGoogleCalendarUrl(nome, data, horario, procedimento, profNome, obs){
-  // Monta URL do Google Agenda com os dados preenchidos
-  // data: 'YYYY-MM-DD', horario: 'HH:MM'
-  const [ano, mes, dia] = data.split('-');
-  const [hh, mm] = horario.split(':');
-  // Formato Google: YYYYMMDDTHHmmss
-  const pad = n => String(n).padStart(2,'0');
-  const dtStart = `${ano}${mes}${dia}T${pad(hh)}${pad(mm)}00`;
-  // Duração padrão: 1 hora
-  const endH = (parseInt(hh)||0)+1;
-  const dtEnd = `${ano}${mes}${dia}T${pad(endH)}${pad(mm)}00`;
-  const clinica = (clinicaData?.nome_cli) ? clinicaData.nome_cli : 'Clínica';
-  // O prontuário permanece no RWDent: calendário externo recebe apenas horário e título genérico.
-  const title = encodeURIComponent('Compromisso na clínica');
-  const details = encodeURIComponent('Consulte os detalhes no RWDent.');
-  const location = encodeURIComponent(clinica);
-  return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${dtStart}/${dtEnd}&details=${details}&location=${location}`;
+  if(!rwAgendaDate(data)||rwAgendaMinute(horario)==null)return '#';
+  const start=new Date(data+'T'+String(horario).slice(0,5)+':00');
+  const end=new Date(start.getTime()+60*60000);
+  const stamp=d=>calISO(d).replace(/-/g,'')+'T'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0')+'00';
+  const title=encodeURIComponent('Compromisso na clínica');
+  const details=encodeURIComponent('Consulte os detalhes no RWDent.');
+  const location=encodeURIComponent(clinicaData?.nome_cli||'Clínica');
+  return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text='+title+'&dates='+stamp(start)+'/'+stamp(end)+'&details='+details+'&location='+location;
 }
 
 function abrirGoogleAgenda(nome, data, horario, procedimento, profNome, obs){
@@ -1836,10 +1820,51 @@ function mostrarBotaoGoogleAgenda(nome, data, horario, procedimento, profNome, o
   setTimeout(()=>{ if(document.getElementById('gcal-banner')) banner.remove(); }, 12000);
 }
 
+let _rwApptSaving = false;
+function rwAgendaClinic(row,cid=clinicaId){
+  return cid!=null && row?.clinica_id!=null && String(row.clinica_id)===String(cid);
+}
+function rwAgendaMinute(value){
+  const m=String(value||'').match(/^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?$/);
+  return m?+m[1]*60+ +m[2]:null;
+}
+function rwAgendaDate(value){
+  const v=String(value||'');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;
+  const d=new Date(v+'T12:00:00');
+  return !isNaN(d)&&calISO(d)===v;
+}
+function rwAgendaDuration(row){
+  const n=Number(row?.duracao);
+  return Number.isFinite(n)&&n>0&&n<=1440?n:30;
+}
+function rwAgendaActive(row){
+  return !['cancelado','remarcado'].includes(String(agGetStatus(row)||'').toLowerCase());
+}
+function rwAgendaOverlap(row,horario,duration,ignoreId){
+  if((ignoreId!=null&&String(row.id)===String(ignoreId))||!rwAgendaActive(row))return false;
+  const start=rwAgendaMinute(horario),other=rwAgendaMinute(row.horario);
+  return start!=null&&other!=null&&start<other+rwAgendaDuration(row)&&other<start+duration;
+}
+async function rwAgendaCheck(cid,profId,data,horario,duration=30,ignoreId=null){
+  const busy=rows=>rows.some(a=>rwAgendaClinic(a,cid)&&String(a.prof_id)===String(profId)&&a.data===data&&rwAgendaOverlap(a,horario,duration,ignoreId));
+  if(profId==null)return true;
+  // O estado recente do banco prevalece: outro dispositivo pode ter cancelado
+  // uma consulta que ainda aparece como ativa nesta aba.
+  const result=await _sb.from('agendamentos').select('*').eq('clinica_id',cid).eq('prof_id',profId).eq('data',data);
+  if(String(cid)!==String(clinicaId)) return false;
+  if(result.error||!Array.isArray(result.data)){
+    showToast('Não foi possível verificar a disponibilidade. Nada foi salvo. Tente novamente.','error');return false;
+  }
+  if(busy(result.data)){showToast('Já existe um atendimento nesse intervalo para o profissional.','error');return false;}
+  return true;
+}
 async function agendarConsulta(){
+  if(_rwApptSaving||!clinicaId)return;
+  const cid=clinicaId;
   const nome = document.getElementById('schedule-nome').value.trim();
   const patientId = document.getElementById('schedule-patient-id').value;
-  const paciente = patientId ? pacientes.find(p=>p.id==patientId) : null;
+  const paciente = patientId ? pacientes.find(p=>p.id==patientId&&rwAgendaClinic(p,cid)&&!p.arquivado) : null;
   const telefone = document.getElementById('schedule-phone').value.trim();
   const profId = parseInt(document.getElementById('profissional').value);
   const data = document.getElementById('data').value;
@@ -1848,32 +1873,28 @@ async function agendarConsulta(){
   const obs = document.getElementById('obs').value.trim();
   if(!nome){ showToast('Digite o nome.','warn'); document.getElementById('schedule-nome').focus(); return; }
   if(!profId){ showToast('Selecione um profissional.','warn'); return; }
-  if(!data){ showToast('Escolha a data.','warn'); return; }
-  if(!horario){ showToast('Escolha o horário.','warn'); return; }
-  const conflito = agendamentos.find(a=>a.prof_id===profId&&a.data===data&&a.horario===horario);
-  if(conflito){ showToast('Conflito de horário para o profissional.','error'); return; }
-  const prof = profissionais.find(p=>p.id===profId);
-  if(!prof){ showToast('Profissional inválido.','warn'); return; }
+  if(!rwAgendaDate(data)){ showToast('Escolha uma data válida.','warn'); return; }
+  if(rwAgendaMinute(horario)==null){ showToast('Escolha um horário válido.','warn'); return; }
+  if(patientId&&!paciente){showToast('Paciente não disponível nesta clínica.','warn');return;}
+  const prof=profissionais.find(p=>p.id===profId&&rwAgendaClinic(p,cid));
+  if(!prof){showToast('Profissional inválido.','warn');return;}
+  _rwApptSaving=true;
   showLoading(true);
-  // Confere de novo direto no banco (não só na lista em memória) bem antes de salvar,
-  // para reduzir a chance de duas pessoas agendarem o mesmo horário ao mesmo tempo
-  // em sessões diferentes (a checagem acima só vê o que já estava carregado nesta aba).
-  const { data: conflitoBanco } = await _sb.from('agendamentos')
-    .select('id').eq('clinica_id', clinicaId).eq('prof_id', profId).eq('data', data).eq('horario', horario).limit(1);
-  if(conflitoBanco && conflitoBanco.length){
-    showLoading(false);
-    showToast('Esse horário acabou de ser ocupado por outro agendamento. Escolha outro horário.','error');
-    return;
-  }
-  const { data: novo, error } = await _sb.from('agendamentos').insert([{
+  let novo;
+  try{
+  if(!await rwAgendaCheck(cid,profId,data,horario))return;
+  const { data: saved, error } = await _sb.from('agendamentos').insert([{
     paciente_id: paciente?paciente.id:null, nome,
     telefone: telefone||(paciente&&paciente.telefone)||'',
     prof_id: profId, prof_nome: prof.nome, prof_cor: prof.cor,
     data, horario, procedimento, obs,
-    clinica_id: clinicaId
+    clinica_id: cid
   }]).select().single();
-  showLoading(false);
-  if(error){ showToast('Erro ao salvar: '+error.message,'error'); return; }
+  if(error||!rwAgendaClinic(saved,cid)){showToast('Não foi possível salvar o agendamento.','error');return;}
+  if(String(cid)!==String(clinicaId))return;
+  novo=saved;
+  }catch(e){showToast('Não foi possível salvar o agendamento.','error');return;}
+  finally{_rwApptSaving=false;showLoading(false);}
   agendamentos.push(novo);
   agendamentos.sort((a,b)=>(a.data+a.horario).localeCompare(b.data+b.horario));
   ['schedule-nome','sched-pat-search','schedule-patient-id','schedule-phone','horario','procedimento','obs'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
@@ -1892,6 +1913,7 @@ function renderLista(){
   const dataFiltro=document.getElementById('filtro-data')?.value||'';
   const profFiltro=document.getElementById('filtro-prof')?.value||'';
   let lista=agendamentos.filter(a=>{
+    if(!rwAgendaClinic(a))return false;
     if(dataFiltro&&a.data!==dataFiltro) return false;
     if(profFiltro&&a.prof_id!==parseInt(profFiltro)) return false;
     return true;
@@ -1921,20 +1943,24 @@ function renderLista(){
       <button class="btn-secondary" style="padding:6px 10px;background:${status==='confirmado'?'#1e40af':'#fff'};color:${status==='confirmado'?'#fff':'#1e40af'};border-color:#1e40af;" onclick="calMarcarPresenca(${a.id},'confirmado')" title="Confirmar presença"><i class="ti ti-circle-check"></i></button>
       <button class="btn-secondary" style="padding:6px 10px;background:${status==='compareceu'?'#2e7d32':'#fff'};color:${status==='compareceu'?'#fff':'#2e7d32'};border-color:#2e7d32;" onclick="calMarcarPresenca(${a.id},'compareceu')" title="Marcar que veio"><i class="ti ti-check"></i></button>
       <button class="btn-secondary" style="padding:6px 10px;background:${status==='faltou'?'#dc2626':'#fff'};color:${status==='faltou'?'#fff':'#dc2626'};border-color:#dc2626;" onclick="calMarcarPresenca(${a.id},'faltou')" title="Marcar que não veio"><i class="ti ti-x"></i></button>
-      ${a.telefone ? `<button class="btn-secondary" style="padding:6px 10px;background:#25d366;color:#fff;border-color:#25d366;" onclick="enviarConfirmacaoWpp('${escapeHtml(a.telefone).replace(/'/g,'&#39;')}','${escapeHtml(a.nome).replace(/'/g,'&#39;')}','${escapeHtml(a.data).replace(/'/g,'&#39;')}','${escapeHtml(a.horario).replace(/'/g,'&#39;')}','${escapeHtml(a.procedimento||'Consulta').replace(/'/g,'&#39;')}')" title="Confirmar via WhatsApp"><i class="ti ti-brand-whatsapp"></i></button>` : ''}
+      ${a.telefone ? `<button class="btn-secondary" style="padding:6px 10px;background:#25d366;color:#fff;border-color:#25d366;" onclick="rwAgendaWhatsApp(${a.id})" title="Preparar confirmação no WhatsApp"><i class="ti ti-brand-whatsapp"></i></button>` : ''}
       <a href="${buildGoogleCalendarUrl(a.nome, a.data, a.horario, a.procedimento||'Consulta', a.prof_nome, a.obs||'')}" target="_blank" class="btn-secondary" style="padding:6px 10px;background:#4285f4;color:#fff;border-color:#4285f4;text-decoration:none;display:inline-flex;align-items:center;" title="Adicionar ao Google Agenda"><i class="ti ti-brand-google"></i></a>
-      <button class="btn-danger" onclick="removerAgendamento(${a.id})"><i class="ti ti-trash"></i></button>
+      <button type="button" class="btn-secondary" aria-label="Editar agendamento" onclick="switchTab('calendario');rwAgendaEdit(${a.id},false)"><i class="ti ti-pencil"></i></button><button class="btn-danger" aria-label="Remover agendamento" onclick="removerAgendamento(${a.id})"><i class="ti ti-trash"></i></button>
     </div>
   `;}).join('');
 }
 
 async function removerAgendamento(id){
-  const a = agendamentos.find(x=>x.id===id);
-  if(!confirm('Remover este agendamento?')) return;
-  showLoading(true);
-  const { error } = await _sb.from('agendamentos').delete().eq('id',id);
-  showLoading(false);
-  if(error){ showToast('Erro ao remover.','error'); return; }
+  if(_rwApptSaving)return;
+  const cid=clinicaId,a=agendamentos.find(x=>x.id===id&&rwAgendaClinic(x,cid));
+  if(!a||!confirm('Remover este agendamento?')) return;
+  _rwApptSaving=true;showLoading(true);
+  try{
+    const result=await _sb.from('agendamentos').delete().eq('id',id).eq('clinica_id',cid).select('id').maybeSingle();
+    if(result.error||!result.data){showToast('Não foi possível remover este agendamento.','error');return;}
+    if(String(cid)!==String(clinicaId))return;
+  }catch(e){showToast('Não foi possível remover este agendamento.','error');return;}
+  finally{_rwApptSaving=false;showLoading(false);}
   agendamentos=agendamentos.filter(a=>a.id!==id);
   renderLista(); renderHomeStats(); renderCalendario();
   showToast('Agendamento removido.');
@@ -2134,25 +2160,35 @@ function resetPatientForm(){
   const obrig  = document.getElementById('pt-resp-obrig');   if(obrig) obrig.style.display='none';
 }
 
+let _rwPatientCreate=false;
+function _rwNascimentoValido(value){
+  if(!value)return true;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(Date.parse(value)))return false;
+  return new Date(value).toISOString().slice(0,10)===value && calcIdade(value)>=0 && value<=hoje();
+}
 async function adicionarPaciente(){
+  const cid=clinicaId,uid=currentUser?.id;
+  if(_rwPatientCreate||!cid||!uid)return;
   const dados=readPatientForm();
-  if(!dados.nome){ showToast('Preencha o nome do paciente.','warn'); return; }
-  if(dados.cpf && !validarCPF(dados.cpf)){ showToast('CPF inválido. Verifique os números.','warn'); document.getElementById('pt-cpf').focus(); return; }
-  if(ptCheckMenor() && !dados._responsavel.nome){
-    showToast('Paciente menor de idade: preencha o nome do responsável.','warn');
-    document.getElementById('pt-resp-nome').focus();
-    return;
-  }
+  if(!dados.nome){showToast('Preencha o nome do paciente.','warn');return;}
+  if(!_rwNascimentoValido(dados.nascimento)){showToast('Informe uma data de nascimento válida.','warn');return;}
+  if(dados.cpf&&!validarCPF(dados.cpf)){showToast('CPF inválido. Verifique os números.','warn');document.getElementById('pt-cpf').focus();return;}
+  if(ptCheckMenor()&&!dados._responsavel.nome){showToast('Paciente menor de idade: preencha o nome do responsável.','warn');document.getElementById('pt-resp-nome').focus();return;}
   delete dados._responsavel;
-  showLoading(true);
-  const { data:novo, error } = await _sb.from('pacientes').insert([{...dados, clinica_id: clinicaId}]).select().single();
-  showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  novo.prontuarios=[]; pacientes.push(novo);
-  resetPatientForm(); togglePatientForm();
-  renderPatients(); renderScheduleOptions(); renderHomeStats();
-  logAtividade('Paciente adicionado', dados.nome);
-  showToast('Paciente adicionado.');
+  _rwPatientCreate=true;showLoading(true);
+  const current=()=>clinicaId===cid&&currentUser?.id===uid;
+  try{
+    const {data:novo,error}=await _sb.from('pacientes').insert([{...dados,clinica_id:cid}]).select().single();
+    if(!current())return;
+    if(error||!novo?.id){showToast('Cadastro não confirmado. Confira a lista antes de repetir.','error');return;}
+    novo.prontuarios=[];pacientes.push(novo);
+    resetPatientForm();
+    if(document.getElementById('form-paciente')?.style.display!=='none')togglePatientForm();
+    renderPatients();renderScheduleOptions();renderHomeStats();
+    logAtividade('Paciente adicionado',dados.nome);
+    showToast('Paciente adicionado.');
+  }catch(e){if(current())showToast('Cadastro não confirmado. Confira a lista antes de repetir.','error');}
+  finally{_rwPatientCreate=false;showLoading(false);}
 }
 
 function renderPatientDropdown(){
@@ -2206,6 +2242,8 @@ function abrirPacienteDetalhe(id){
 }
 
 function voltarListaPacientes(){
+  if(signCallback) closeSignModal();
+  rwTermoRascunho=null;
   selectedPatientId = null;
   document.getElementById('painel-paciente').style.display = 'none';
   document.getElementById('lista-pacientes').style.display = 'none';
@@ -2218,6 +2256,7 @@ function voltarListaPacientes(){
 function selectPatient(id){ abrirPacienteDetalhe(id); }
 
 function renderPatientDetail(abaAtiva){
+  if(signCallback) closeSignModal();
   if(typeof _rwOdontoScope!=='undefined'&&pacDenteSel&&document.getElementById('pac-dente-panel')?.style.display!== 'none'&&_rwOdontoScope===rwOdontoScope()&&!_rwOdontoSaving)pacSalvarRascunhoDenteAtual();
   abaAtiva = abaAtiva || 'info';
   const panel=document.getElementById('painel-paciente');
@@ -2590,7 +2629,7 @@ function renderPatientDetail(abaAtiva){
             </div>
             <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap;">
               <button class="btn-secondary" onclick="histLimpar()"><i class="ti ti-eraser"></i> Limpar</button>
-              <button class="btn-secondary" onclick="histSalvarEIrOdonto(${p.id})"><i class="ti ti-tooth"></i> Salvar e ir ao Odontograma</button>
+              <button class="btn-secondary" onclick="histSalvarEIrOdonto(${p.id})"><i class="ti ti-tooth"></i> Salvar histórico e abrir Odontograma</button>
               <button class="btn-primary" onclick="histSalvar(${p.id})"><i class="ti ti-check"></i> Salvar no histórico</button>
             </div>
           </div>
@@ -2849,12 +2888,12 @@ function renderPatientDetail(abaAtiva){
       <!-- ABA: TERMO DE CONSENTIMENTO -->
       <div id="pac-aba-termo" style="display:${abaAtiva==='termo'?'':'none'};">
         <div style="margin-top:14px;">
-          <div style="border:1.5px solid var(--rose-light);border-radius:12px;padding:18px;background:#fdfaf9;font-size:13px;line-height:1.7;color:#3a2020;">
+          <div id="rw-termo-modelo" style="border:1.5px solid var(--rose-light);border-radius:12px;padding:18px;background:#fdfaf9;font-size:13px;line-height:1.7;color:#3a2020;">
             <div style="text-align:center;font-size:14px;font-weight:800;color:var(--rose-dark);text-transform:uppercase;letter-spacing:.5px;margin-bottom:14px;">
               Termo de Consentimento Livre e Esclarecido para Tratamento Odontológico
             </div>
 
-            <p style="margin-bottom:10px;">Eu, <strong>${escapeHtml(p.nome)}</strong>${p.cpf?`, portador(a) do CPF nº <strong>${escapeHtml(p.cpf)}</strong>`:''}${p.nascimento?`, nascido(a) em <strong>${formatDate(p.nascimento)}</strong>`:''}, declaro que fui devidamente informado(a), de forma clara e em linguagem acessível, sobre o diagnóstico, o plano de tratamento odontológico proposto, os procedimentos a serem realizados, suas etapas, a duração estimada, os materiais e técnicas empregados, bem como sobre os riscos, benefícios, possíveis complicações, limitações e alternativas de tratamento existentes, incluindo a opção de não realizar o tratamento e suas consequências.</p>
+            <p style="margin-bottom:10px;">Paciente: <strong>${escapeHtml(p.nome)}</strong>${p.cpf?`, portador(a) do CPF nº <strong>${escapeHtml(p.cpf)}</strong>`:''}${p.nascimento?`, nascido(a) em <strong>${formatDate(p.nascimento)}</strong>`:''}. Na condição de paciente ou de responsável legal identificado neste documento, declaro que recebi informações claras e em linguagem acessível sobre o diagnóstico, o plano de tratamento odontológico proposto, os procedimentos a serem realizados, suas etapas, a duração estimada, os materiais e técnicas empregados, bem como sobre os riscos, benefícios, possíveis complicações, limitações e alternativas de tratamento existentes, incluindo a opção de não realizar o tratamento e suas consequências.</p>
 
             <p style="margin-bottom:10px;"><strong>1. Consentimento e autonomia.</strong> Declaro que minhas dúvidas foram esclarecidas pelo(a) cirurgião(ã)-dentista responsável e que autorizo, de forma livre, voluntária e esclarecida, a realização dos procedimentos odontológicos indicados no meu plano de tratamento, ciente de que posso solicitar esclarecimentos adicionais, recusar ou interromper o tratamento em qualquer momento, sem que isso implique qualquer penalidade, nos termos da Resolução CFO nº 118/2012 e do Código de Ética Odontológica.</p>
 
@@ -2877,15 +2916,7 @@ function renderPatientDetail(abaAtiva){
             </div>
           </div>
 
-          <div class="form-group" style="max-width:320px;margin-top:14px;">
-            <label>Profissional responsável (assinatura)</label>
-            <select id="termo-profissional">
-              <option value="">— Selecionar —</option>
-              ${profissionais.map(pr=>`<option value="${pr.id}" ${String(p.termo_consentimento?.profissionalId||'')===String(pr.id)?'selected':''}>${escapeHtml(pr.nome)}</option>`).join('')}
-            </select>
-          </div>
-
-          ${renderTermoSignArea(p.id, p.nome, (profissionais.find(pr=>pr.id==p.termo_consentimento?.profissionalId)?.nome)||'', (profissionais.find(pr=>pr.id==p.termo_consentimento?.profissionalId)?.cro)||'', p.termo_consentimento?.assinaturas||{})}
+          <div id="rw-termo-versoes"></div>
         </div>
       </div>
 
@@ -2896,7 +2927,7 @@ function renderPatientDetail(abaAtiva){
             <i class="ti ti-camera-plus"></i>
             <span>Toque para adicionar foto ou radiografia</span>
             <small>JPG, PNG — máx. 10 MB cada</small>
-            <input type="file" id="galeria-input" accept="image/*" multiple style="display:none;" onchange="galeriaUpload(this.files, ${p.id})"/>
+            <input type="file" id="galeria-input" accept="image/jpeg,image/png" multiple style="display:none;" onchange="galeriaUpload(this.files, ${p.id})"/>
           </div>
           <div class="galeria-filtros">
             <button class="galeria-filtro active" onclick="galeriaFiltrar('todos',this)">Todas</button>
@@ -2927,6 +2958,7 @@ function renderPatientDetail(abaAtiva){
   if(abaAtiva==='galeria') galeriaCarregar(p.id);
   if(abaAtiva==='financeiro') pagPacRender(p.id);
   if(abaAtiva==='timeline') renderTimeline(p.id);
+  if(abaAtiva==='termo') rwTermoRender(p.id);
   requestAnimationFrame(()=>window.scrollTo({top:0,behavior:'instant'}));
 }
 
@@ -2937,6 +2969,9 @@ function anamneseToggle(fieldId, radioVal){
 }
 
 async function anamneseSalvar(pacId){
+  const p=pacientes.find(x=>x.id===pacId);
+  if(!p||selectedPatientId!==pacId)return;
+  if(Object.keys(p.anamnese?.assinaturas||{}).length){showToast('Esta anamnese assinada foi preservada. Não sobrescreva o documento; registre informações novas na evolução.','warn');return;}
   const radio = (name) => document.querySelector(`input[name="${name}"]:checked`)?.value || '';
   const val   = (id)   => document.getElementById(id)?.value || '';
   const chk   = (id)   => document.getElementById(id)?.checked || false;
@@ -2980,20 +3015,38 @@ async function anamneseSalvar(pacId){
     antecFam      : val('an-antec-fam'),
   };
 
+  const cid=clinicaId,uid=currentUser?.id,base=JSON.stringify(p.anamnese??null);
+  const active=()=>selectedPatientId===pacId&&cid===clinicaId&&uid===currentUser?.id;
+  if(!cid||!uid)return;
   showLoading(true);
-  // Tenta salvar na tabela 'anamneses' (upsert por paciente_id)
-  const { error: errAn } = await _sb.from('anamneses')
-    .upsert({ paciente_id: pacId, clinica_id: clinicaId, dados: anamnese }, { onConflict: 'paciente_id' });
-  if(errAn){
-    // Fallback: tenta update direto em pacientes (compatibilidade)
-    const { error: errPac } = await _sb.from('pacientes').update({ anamnese }).eq('id', pacId);
-    if(errPac){
-      showLoading(false);
-      showToast('Erro ao salvar: '+errPac.message,'error');
-      return;
+  try{
+    const read=await _sb.from('anamneses').select('dados,rw_doc_rev').eq('paciente_id',pacId).eq('clinica_id',cid).maybeSingle();
+    if(!active())return;
+    if(read.error&&!['42P01','PGRST205'].includes(read.error.code))throw Error('Não consegui confirmar o estado atual da anamnese.');
+    if(!read.error){
+      const current=read.data?.dados??null;
+      if(Object.keys(current?.assinaturas||{}).length)throw Error('A anamnese assinada foi preservada. Registre informações novas na evolução.');
+      if(read.data&&JSON.stringify(current)!==base)throw Error('A anamnese mudou. Reabra para revisar antes de salvar.');
+      let write;
+      if(read.data){
+        write=_sb.from('anamneses').update({dados:anamnese}).eq('paciente_id',pacId).eq('clinica_id',cid);
+        write=write.eq('rw_doc_rev',rwDocRevision(read.data));
+      }else write=_sb.from('anamneses').insert({paciente_id:pacId,clinica_id:cid,dados:anamnese});
+      const saved=await write.select('dados').maybeSingle();
+      if(saved.error||!saved.data)throw Error('Gravação não confirmada. Reabra a anamnese.');
+    }else{
+      const legacy=await _sb.from('pacientes').select('anamnese,rw_doc_rev').eq('id',pacId).eq('clinica_id',cid).maybeSingle();
+      if(!active())return;
+      const current=legacy.data?.anamnese??null;
+      if(legacy.error||!legacy.data||JSON.stringify(current)!==base||Object.keys(current?.assinaturas||{}).length)throw Error('O registro anterior foi preservado. Reabra a anamnese.');
+      let write=_sb.from('pacientes').update({anamnese}).eq('id',pacId).eq('clinica_id',cid);
+      write=write.eq('rw_doc_rev',rwDocRevision(legacy.data));
+      const saved=await write.select('id').maybeSingle();
+      if(saved.error||!saved.data)throw Error('Gravação não confirmada. Reabra a anamnese.');
     }
-  }
-  showLoading(false);
+  }catch(error){if(active())showToast(error.message,'error');return;}
+  finally{showLoading(false);}
+  if(!active())return;
   // Atualiza objeto local
   const idx = pacientes.findIndex(p=>p.id===pacId);
   if(idx>=0) pacientes[idx].anamnese = anamnese;
@@ -3060,46 +3113,50 @@ function editPatient(id){
   window.scrollTo(0,0);
 }
 
+const _rwPatientEdits=new Set();
+async function _rwConfirmPatientEdit(id,payload){
+  const cid=clinicaId,uid=currentUser?.id, key=String(cid)+'|'+String(id);
+  const current=()=>!!(cid&&uid&&clinicaId===cid&&currentUser?.id===uid);
+  if(!current()||_rwPatientEdits.has(key)||!pacientes.some(p=>p.id===id))return false;
+  _rwPatientEdits.add(key);showLoading(true);
+  try{
+    const {data,error}=await _sb.from('pacientes').update(payload).eq('id',id).eq('clinica_id',cid).select('id').single();
+    if(error||String(data?.id)!==String(id)){if(current())showToast('Não foi possível confirmar a alteração.','error');return false;}
+    if(!current())return false;
+    const p=pacientes.find(pt=>pt.id===id);
+    if(p)Object.assign(p,payload);
+    return true;
+  }catch(e){if(current())showToast('Não foi possível confirmar a alteração.','error');return false;}
+  finally{_rwPatientEdits.delete(key);showLoading(false);}
+}
 async function savePatientEdit(id){
   const dados=readPatientForm();
-  if(!dados.nome){ showToast('Preencha o nome.','warn'); return; }
-  if(dados.cpf && !validarCPF(dados.cpf)){ showToast('CPF inválido. Verifique os números.','warn'); document.getElementById('pt-cpf').focus(); return; }
+  if(!dados.nome){showToast('Preencha o nome.','warn');return;}
+  if(!_rwNascimentoValido(dados.nascimento)){showToast('Informe uma data de nascimento válida.','warn');return;}
+  if(dados.cpf&&!validarCPF(dados.cpf)){showToast('CPF inválido. Verifique os números.','warn');document.getElementById('pt-cpf').focus();return;}
+  if(ptCheckMenor()&&!dados._responsavel.nome){showToast('Paciente menor de idade: preencha o nome do responsável.','warn');document.getElementById('pt-resp-nome').focus();return;}
   delete dados._responsavel;
-  showLoading(true);
-  const { error } = await _sb.from('pacientes').update(dados).eq('id',id);
-  showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  const p=pacientes.find(pt=>pt.id===id);
-  if(p) Object.assign(p,dados);
-  resetPatientForm(); togglePatientForm();
-  logAtividade('Paciente editado', dados.nome||id);
-  renderPatients(); renderPatientDetail();
+  if(!await _rwConfirmPatientEdit(id,dados))return;
+  if(editingPatientId===id){resetPatientForm();if(document.getElementById('form-paciente')?.style.display!=='none')togglePatientForm();editingPatientId=null;}
+  logAtividade('Paciente editado',dados.nome||id);
+  renderPatients();renderScheduleOptions();
+  if(selectedPatientId===id)renderPatientDetail();
   showToast('Paciente atualizado.');
 }
-
 async function arquivarPaciente(id){
-  if(!confirm('Arquivar este paciente?\n\nOs dados serão preservados mas o paciente não aparecerá mais nas listas. Você poderá restaurá-lo depois.')) return;
-  showLoading(true);
-  const { error } = await _sb.from('pacientes').update({ arquivado: true, arquivado_em: new Date().toISOString() }).eq('id',id);
-  showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  const p = pacientes.find(pt=>pt.id===id);
-  if(p){ p.arquivado=true; p.arquivado_em=new Date().toISOString(); }
-  logAtividade('Paciente arquivado', p?.nome||id);
-  selectedPatientId=null;
-  renderPatients(); renderHomeStats();
-  document.getElementById('painel-paciente').style.display='none';
+  if(!confirm('Arquivar este paciente? Os dados serão preservados e você poderá restaurá-lo depois.'))return;
+  if(!await _rwConfirmPatientEdit(id,{arquivado:true,arquivado_em:new Date().toISOString()}))return;
+  logAtividade('Paciente arquivado',pacientes.find(pt=>pt.id===id)?.nome||id);
+  if(selectedPatientId===id)voltarListaPacientes();
+  else renderPatients();
+  renderHomeStats();renderScheduleOptions();
   showToast('Paciente arquivado.');
 }
 async function restaurarPaciente(id){
-  showLoading(true);
-  const { error } = await _sb.from('pacientes').update({ arquivado: false, arquivado_em: null }).eq('id',id);
-  showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  const p = pacientes.find(pt=>pt.id===id);
-  if(p){ p.arquivado=false; p.arquivado_em=null; }
-  logAtividade('Paciente restaurado', p?.nome||id);
-  renderPatients(); renderHomeStats();
+  if(!await _rwConfirmPatientEdit(id,{arquivado:false,arquivado_em:null}))return;
+  logAtividade('Paciente restaurado',pacientes.find(pt=>pt.id===id)?.nome||id);
+  renderPatients();renderHomeStats();renderScheduleOptions();
+  if(selectedPatientId===id)renderPatientDetail();
   showToast('Paciente restaurado!');
 }
 
@@ -3326,7 +3383,7 @@ function calDayColClick(e, iso, profId){
 function calOpenEvent(e, id){
   e.stopPropagation();
   const a=agendamentos.find(x=>x.id===id);
-  if(!a) return;
+  if(!rwAgendaClinic(a)) return;
   const prof=profissionais.find(p=>p.id===a.prof_id);
   const bg=document.getElementById('cal-modal-bg');
   const status = (agGetStatus(a)||'').toLowerCase();
@@ -3357,7 +3414,8 @@ function calOpenEvent(e, id){
         <button class="btn-secondary" style="flex:1;background:${status==='faltou'?'#dc2626':'#fff'};color:${status==='faltou'?'#fff':'#dc2626'};border-color:#dc2626;" onclick="calMarcarPresenca(${a.id},'faltou')"><i class="ti ti-x"></i> Faltou</button>
       </div>
       <div style="display:flex;gap:6px;margin-top:6px;">
-        <button class="btn-secondary" style="flex:1;font-size:11px;${status==='remarcado'?'background:#fef3c7;color:#92400e;border-color:#fbbf24;':''}" onclick="calMarcarPresenca(${a.id},'remarcado')"><i class="ti ti-calendar-event"></i> Remarcado</button>
+        <button type="button" class="btn-secondary" onclick="rwAgendaEdit(${a.id},false)"><i class="ti ti-pencil"></i> Editar</button>
+        <button type="button" class="btn-secondary" onclick="rwAgendaEdit(${a.id},true)"><i class="ti ti-calendar-event"></i> Remarcar</button>
         <button class="btn-secondary" style="flex:1;font-size:11px;${status==='cancelado'?'background:#fee2e2;color:#dc2626;border-color:#fca5a5;':''}" onclick="calMarcarPresenca(${a.id},'cancelado')"><i class="ti ti-calendar-off"></i> Cancelado</button>
       </div>
       <a href="${buildGoogleCalendarUrl(a.nome, a.data, a.horario, a.procedimento||'Consulta', a.prof_nome, agParseObs(a.obs).texto)}" target="_blank" style="display:flex;align-items:center;justify-content:center;gap:8px;margin-top:10px;background:#4285f4;color:#fff;border-radius:10px;padding:9px 14px;font-size:13px;font-weight:700;text-decoration:none;">
@@ -3367,7 +3425,7 @@ function calOpenEvent(e, id){
     </div>
     <div class="cal-modal-foot">
       <button class="btn-danger" onclick="calRemoveFromModal(${a.id})"><i class="ti ti-trash"></i> Remover</button>
-      ${a.telefone ? `<button class="btn-secondary" style="background:#25d366;color:#fff;border-color:#25d366;" onclick="enviarConfirmacaoWpp('${escapeHtml(a.telefone).replace(/'/g,'&#39;')}','${escapeHtml(a.nome).replace(/'/g,'&#39;')}','${escapeHtml(a.data).replace(/'/g,'&#39;')}','${escapeHtml(a.horario).replace(/'/g,'&#39;')}','${escapeHtml(a.procedimento||'Consulta').replace(/'/g,'&#39;')}')"><i class="ti ti-brand-whatsapp"></i> Confirmar</button>` : ''}
+      ${a.telefone ? `<button class="btn-secondary" style="background:#25d366;color:#fff;border-color:#25d366;" onclick="rwAgendaWhatsApp(${a.id})"><i class="ti ti-brand-whatsapp"></i> Abrir WhatsApp</button>` : ''}
       ${a.paciente_id?`<button class="btn-secondary" onclick="document.getElementById('cal-modal-bg').classList.remove('show');verPacienteHome(${a.paciente_id})"><i class="ti ti-user"></i> Prontuário</button>`:''}
       <button class="btn-secondary" onclick="document.getElementById('cal-modal-bg').classList.remove('show')">Fechar</button>
     </div>
@@ -3396,14 +3454,20 @@ function agBuildObs(texto, status){
 function agGetStatus(a){ return agParseObs(a.obs).status; }
 
 async function calMarcarPresenca(id, status){
-  const a = agendamentos.find(x=>x.id===id);
-  if(!a) return;
+  if(_rwApptSaving||!['confirmado','compareceu','faltou','cancelado'].includes(status))return;
+  const cid=clinicaId,a=agendamentos.find(x=>x.id===id&&rwAgendaClinic(x,cid));
+  if(!a||agGetStatus(a)===status)return;
+  if(!rwAgendaActive(a)){showToast('Remarque a consulta antes de mudar a presença.','warn');return;}
+  _rwApptSaving=true;
   showLoading(true);
-  const novoObs = agBuildObs(agParseObs(a.obs).texto, status);
-  const { error } = await _sb.from('agendamentos').update({ obs: novoObs }).eq('id', id);
-  showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  a.obs = novoObs;
+  const novoObs=agBuildObs(agParseObs(a.obs).texto,status);
+  try{
+    const result=await _sb.from('agendamentos').update({obs:novoObs}).eq('id',id).eq('clinica_id',cid).select('id').maybeSingle();
+    if(result.error||!result.data){showToast('Não foi possível atualizar este agendamento.','error');return;}
+    if(String(cid)!==String(clinicaId))return;
+    a.obs=novoObs;
+  }catch(e){showToast('Não foi possível atualizar este agendamento.','error');return;}
+  finally{_rwApptSaving=false;showLoading(false);}
   document.getElementById('cal-modal-bg').classList.remove('show');
   renderCalendario(); renderLista(); renderHomeStats();
   if(status==='compareceu'){
@@ -3435,16 +3499,20 @@ async function calMarcarPresenca(id, status){
 // LISTA DE ESPERA
 // ══════════════════════════════════════════════════════
 async function leAdicionar(){
+  const cid=clinicaId;if(!cid)return;
   const nome = document.getElementById('le-nome')?.value.trim();
   const telefone = document.getElementById('le-telefone')?.value.trim();
   const procedimento = document.getElementById('le-procedimento')?.value.trim();
   const profissionalId = document.getElementById('le-profissional')?.value || null;
   const obs = document.getElementById('le-obs')?.value.trim();
   if(!nome){ showToast('Preencha o nome.','warn'); return; }
-  const pacExistente = pacientes.find(p=>p.nome.toLowerCase()===nome.toLowerCase());
+  const matches=pacientes.filter(p=>rwAgendaClinic(p,cid)&&!p.arquivado&&String(p.nome||'').toLowerCase()===nome.toLowerCase());
+  const pacExistente=matches.length===1?matches[0]:null;
+  if(telefone&&!rwAgendaPhone(telefone)){showToast('Informe um telefone válido com DDD.','warn');return;}
+  if(profissionalId&&!profissionais.some(p=>String(p.id)===String(profissionalId)&&rwAgendaClinic(p,cid))){showToast('Profissional inválido.','warn');return;}
   showLoading(true);
   const { data, error } = await _sb.from('lista_espera').insert([{
-    clinica_id: clinicaId,
+    clinica_id: cid,
     paciente_id: pacExistente?.id || null,
     nome, telefone, procedimento,
     profissional_id: profissionalId ? parseInt(profissionalId) : null,
@@ -3453,6 +3521,7 @@ async function leAdicionar(){
   showLoading(false);
   if(error){ showToast('Erro: '+error.message+(error.message.includes('lista_espera')?' — rode supabase/lista-espera.sql no Supabase.':''),'error'); return; }
   if(!data || !data[0]){ showToast('Erro ao adicionar — tente novamente.','error'); return; }
+  if(String(cid)!==String(clinicaId)||!rwAgendaClinic(data[0],cid))return;
   listaEspera.push(data[0]);
   ['le-nome','le-telefone','le-procedimento','le-obs'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
   leRender();
@@ -3460,11 +3529,13 @@ async function leAdicionar(){
 }
 
 async function leRemover(id){
+  const cid=clinicaId;
+  if(!listaEspera.some(x=>x.id===id&&rwAgendaClinic(x,cid)))return;
   if(!confirm('Remover da lista de espera?')) return;
   showLoading(true);
-  const { error } = await _sb.from('lista_espera').delete().eq('id', id);
+  const {error,data} = await _sb.from('lista_espera').delete().eq('id',id).eq('clinica_id',cid).select('id').maybeSingle();
   showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
+  if(error||!data||String(cid)!==String(clinicaId)){ showToast('Não foi possível remover da lista de espera.','error'); return; }
   listaEspera = listaEspera.filter(x=>x.id!==id);
   leRender();
   showToast('Removido da lista de espera.');
@@ -3474,9 +3545,10 @@ function leRender(){
   const el = document.getElementById('le-lista');
   if(!el) return;
   const selProf = document.getElementById('le-profissional');
-  if(selProf && !selProf.dataset.filled){
+  if(selProf){
+    const previous=selProf.value;
     selProf.innerHTML = '<option value="">Qualquer profissional</option>'+profissionais.map(p=>`<option value="${p.id}">${escapeHtml(p.nome)}</option>`).join('');
-    selProf.dataset.filled = '1';
+    if([...selProf.options].some(opt=>opt.value===previous))selProf.value=previous;
   }
   if(!listaEspera.length){
     el.innerHTML = '<div class="home-empty" style="padding:24px;color:var(--rose-text);">Ninguém na lista de espera.</div>';
@@ -3501,19 +3573,18 @@ function leRender(){
 // lista de espera (priorizando quem pediu o mesmo profissional) e deixa
 // oferecer a vaga vacante pelo WhatsApp, um por vez.
 function leOfertarVaga(agendamentoCancelado){
-  if(!listaEspera.length) return;
-  const candidatos = [...listaEspera].sort((a,b)=>{
+  if(!rwAgendaClinic(agendamentoCancelado)||agendamentoCancelado.data<hoje())return;
+  const candidatos=listaEspera.filter(le=>rwAgendaClinic(le)&&rwAgendaPhone(le.telefone)&&(!le.profissional_id||String(le.profissional_id)===String(agendamentoCancelado.prof_id))).sort((a,b)=>{
     const aMatch = a.profissional_id===agendamentoCancelado.prof_id ? 0 : 1;
     const bMatch = b.profissional_id===agendamentoCancelado.prof_id ? 0 : 1;
     return aMatch-bMatch;
   });
+  if(!candidatos.length)return;
   if(!confirm(`O horário de ${agendamentoCancelado.nome} (${formatDate(agendamentoCancelado.data)} às ${agendamentoCancelado.horario}) vagou.\n\nTem ${candidatos.length} pessoa(s) na lista de espera — quer oferecer essa vaga agora?`)) return;
   wppFilaAbrir(candidatos, (le)=>{
-    const num = (le.telefone||'').replace(/\D/g,'');
-    if(!num) return { nome: le.nome, telefone:'' };
-    const numBR = num.startsWith('55') ? num : '55'+num;
+    const numBR=rwAgendaPhone(le.telefone);
     const clinica = clinicaData?.nome_cli || 'nossa clínica';
-    const msg = `Oi, ${_primeiroNome(le.nome)}! 😊\n\nAqui é ${_prepClinica(clinica)}. Vagou um horário${agendamentoCancelado.procedimento?' pra '+agendamentoCancelado.procedimento:''}: *${formatDate(agendamentoCancelado.data)} às ${agendamentoCancelado.horario}*.\n\nVocê tinha ficado na nossa lista de espera — tem interesse nesse horário? Me confirma que eu já reservo pra você! 🙏`;
+    const msg = `Oi, ${_primeiroNome(le.nome)}! 😊\n\nAqui é ${_prepClinica(clinica)}. Vagou um horário: *${formatDate(agendamentoCancelado.data)} às ${agendamentoCancelado.horario}*.\n\nVocê tinha ficado na nossa lista de espera — tem interesse nesse horário? Me confirma que eu já reservo pra você! 🙏`;
     return { nome: le.nome, telefone:numBR, msg };
   }, 'Oferecer vaga');
 }
@@ -3541,12 +3612,16 @@ function abrirResgateModalFalta(nome, tel, proc){
 function calCloseEvent(e){ if(e.target.id==='cal-modal-bg') document.getElementById('cal-modal-bg').classList.remove('show'); }
 
 async function calRemoveFromModal(id){
-  const a = agendamentos.find(x=>x.id===id);
-  if(!confirm('Remover este agendamento?')) return;
-  showLoading(true);
-  const { error } = await _sb.from('agendamentos').delete().eq('id',id);
-  showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
+  if(_rwApptSaving)return;
+  const cid=clinicaId,a=agendamentos.find(x=>x.id===id&&rwAgendaClinic(x,cid));
+  if(!a||!confirm('Remover este agendamento?')) return;
+  _rwApptSaving=true;showLoading(true);
+  try{
+    const result=await _sb.from('agendamentos').delete().eq('id',id).eq('clinica_id',cid).select('id').maybeSingle();
+    if(result.error||!result.data){showToast('Não foi possível remover este agendamento.','error');return;}
+    if(String(cid)!==String(clinicaId))return;
+  }catch(e){showToast('Não foi possível remover este agendamento.','error');return;}
+  finally{_rwApptSaving=false;showLoading(false);}
   agendamentos=agendamentos.filter(x=>x.id!==id);
   document.getElementById('cal-modal-bg').classList.remove('show');
   renderCalendario(); renderLista(); renderHomeStats();
@@ -3559,12 +3634,21 @@ function calNewQuick(){
   calOpenNewAppt(calISO(base),'');
 }
 
-function calOpenNewAppt(iso, horario, profId){
+let _rwApptEdit=null;
+function rwAgendaEdit(id,move){
+  const row=agendamentos.find(a=>a.id===id&&rwAgendaClinic(a));
+  if(!row||_rwApptSaving)return;
+  document.getElementById('cal-modal-bg')?.classList.remove('show');
+  calOpenNewAppt(row.data,String(row.horario||'').slice(0,5),row.prof_id,{row,move:!!move});
+}
+function calOpenNewAppt(iso, horario, profId, edit=null){
+  if(_rwApptSaving)return;
+  _rwApptEdit=edit;
   const bg=document.getElementById('cal-new-bg');
   const profOpts='<option value="">Sem profissional</option>'+profissionais.map(p=>`<option value="${p.id}"${profId&&p.id===profId?' selected':''}>${escapeHtml(p.nome)} — ${escapeHtml(p.especialidade||'')}</option>`).join('');
   bg.innerHTML=`<div class="cal-modal cal-modal-form" onclick="event.stopPropagation()">
     <div class="cal-modal-head" style="background:var(--rose);">
-      <div class="mh-time"><i class="ti ti-calendar-plus"></i> Novo agendamento</div>
+      <div class="mh-time"><i class="ti ti-calendar-plus"></i> ${edit?(edit.move?"Remarcar atendimento":"Editar atendimento"):"Novo agendamento"}</div>
       <div class="mh-name">${formatDate(iso)}${horario?' · '+horario:''}</div>
     </div>
     <div class="cal-modal-body">
@@ -3575,7 +3659,7 @@ function calOpenNewAppt(iso, horario, profId){
       </div>
       ${pacientes.length?`<div class="form-group" style="position:relative;">
         <label>Vincular paciente cadastrado (opcional)</label>
-        <input type="text" id="cn-pat-search" placeholder="Buscar pelo nome..." autocomplete="off" oninput="cnFiltrarPacientes()" onfocus="cnFiltrarPacientes()" onblur="setTimeout(()=>{const d=document.getElementById('cn-pat-dropdown');if(d)d.style.display='none';},150)" />
+        <input type="text" id="cn-pat-search" placeholder="Buscar pelo nome..." autocomplete="off" oninput="cnFiltrarPacientes(true)" onfocus="cnFiltrarPacientes()" onblur="setTimeout(()=>{const d=document.getElementById('cn-pat-dropdown');if(d)d.style.display='none';},150)" />
         <input type="hidden" id="cn-patient-id" value="" />
         <div id="cn-pat-dropdown" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:20;background:#fff;border:1.5px solid var(--rose-light);border-radius:10px;margin-top:4px;max-height:220px;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.15);"></div>
       </div>`:''}
@@ -3592,8 +3676,13 @@ function calOpenNewAppt(iso, horario, profId){
       <button class="btn-primary" onclick="calSaveNewAppt()"><i class="ti ti-check"></i> Salvar</button>
     </div>
   </div>`;
+  if(edit){
+    const a=edit.row,vals={'cn-nome':a.nome,'cn-phone':a.telefone,'cn-proc':a.procedimento,'cn-obs':agParseObs(a.obs).texto,'cn-patient-id':a.paciente_id,'cn-pat-search':a.paciente_id?a.nome:''};
+    for(const [id,value] of Object.entries(vals)){const el=document.getElementById(id);if(el)el.value=value??'';}
+    document.getElementById('cn-detalhes').style.display='flex';
+  }
   bg.classList.add('show');
-  setTimeout(()=>{ const inp=document.getElementById('cn-nome'); if(inp) inp.focus(); }, 50);
+  setTimeout(()=>{ const inp=document.getElementById(edit?.move?'cn-data':'cn-nome'); if(inp) inp.focus(); }, 50);
 }
 
 function calToggleDetalhes(){
@@ -3602,14 +3691,14 @@ function calToggleDetalhes(){
   panel.style.display = panel.style.display==='none' ? 'flex' : 'none';
 }
 
-function cnFiltrarPacientes(){
+function cnFiltrarPacientes(digitando=false){
   const inp=document.getElementById('cn-pat-search');
   const drop=document.getElementById('cn-pat-dropdown');
   if(!inp||!drop) return;
   // Editar o texto de busca desvincula o paciente anterior — só religa ao clicar num resultado.
-  document.getElementById('cn-patient-id').value='';
+  if(digitando)document.getElementById('cn-patient-id').value='';
   const q=_norm(inp.value.trim());
-  const lista = q ? pacientes.filter(p=>_norm(p.nome).includes(q)).slice(0,8) : pacientes.slice(0,8);
+  const lista=pacientes.filter(p=>rwAgendaClinic(p)&&!p.arquivado&&(!q||_norm(p.nome).includes(q))).slice(0,8);
   if(!lista.length){
     drop.innerHTML='<div style="padding:12px 14px;text-align:center;color:var(--rose-text);font-size:13px;">Nenhum paciente encontrado</div>';
   } else {
@@ -3619,7 +3708,7 @@ function cnFiltrarPacientes(){
 }
 
 function cnSelecionarPaciente(id){
-  const p=pacientes.find(x=>x.id===id);
+  const p=pacientes.find(x=>x.id===id&&rwAgendaClinic(x)&&!x.arquivado);
   if(!p) return;
   document.getElementById('cn-patient-id').value=p.id;
   document.getElementById('cn-pat-search').value=p.nome;
@@ -3633,6 +3722,7 @@ function cnSelecionarPaciente(id){
 
 function calCloseNew(e){
   if(e&&e.target&&e.target.id!=='cal-new-bg') return;
+  _rwApptEdit=null;
   document.getElementById('cal-new-bg').classList.remove('show');
 }
 
@@ -3703,24 +3793,27 @@ function renderOdontogramaTab(){
   if(odontoPatId){ renderOdontogramaMain(); }
 }
 
+let _rwLegacyOdontoSeq=0;
 async function onOdontoPacChange(id){
-  odontoPatId = id ? parseInt(id) : null;
-  odontoSelDente = null;
-  document.getElementById('odonto-dente-panel').style.display = 'none';
-  if(!odontoPatId){ document.getElementById('odonto-main').style.display='none'; return; }
+  const pid=id?Number(id):null,cid=clinicaId,seq=++_rwLegacyOdontoSeq;
+  odontoPatId=pid;odontoSelDente=null;odontoDentes={};odontoAtends=[];
+  const main=document.getElementById('odonto-main');
+  document.getElementById('odonto-dente-panel').style.display='none';
+  if(main)main.style.display='none';
+  if(!cid||!pid||!pacientes.some(p=>String(p.id)===String(pid)))return;
   showLoading(true);
-  // Carrega dentes e atendimentos
-  const [{ data: dents }, { data: atends }] = await Promise.all([
-    _sb.from('procedimentos_dentes').select('*').eq('clinica_id',clinicaId).eq('paciente_id',odontoPatId),
-    _sb.from('atendimentos_odonto').select('*').eq('clinica_id',clinicaId).eq('paciente_id',odontoPatId).order('data',{ascending:false})
-  ]);
-  showLoading(false);
-  // Monta mapa de dentes (último estado de cada dente)
-  odontoDentes = {};
-  (dents||[]).forEach(d=>{ odontoDentes[d.dente] = d; });
-  odontoAtends = atends || [];
-  document.getElementById('odonto-main').style.display = '';
-  renderOdontogramaMain();
+  try{
+    const [d,a]=await Promise.all([
+      _sb.from('procedimentos_dentes').select('*').eq('clinica_id',cid).eq('paciente_id',pid),
+      _sb.from('atendimentos_odonto').select('*').eq('clinica_id',cid).eq('paciente_id',pid).order('data',{ascending:false})
+    ]);
+    if(seq!==_rwLegacyOdontoSeq||cid!==clinicaId||pid!==odontoPatId)return;
+    if(d.error||a.error)throw Error('Não consegui carregar o registro antigo.');
+    (d.data||[]).forEach(r=>{if(String(r.clinica_id)===String(cid)&&String(r.paciente_id)===String(pid))odontoDentes[r.dente]=r;});
+    odontoAtends=(a.data||[]).filter(r=>String(r.clinica_id)===String(cid)&&String(r.paciente_id)===String(pid));
+    if(main)main.style.display='';renderOdontogramaMain();
+  }catch(e){if(seq===_rwLegacyOdontoSeq)showToast(e.message,'warn');}
+  finally{if(seq===_rwLegacyOdontoSeq)showLoading(false);}
 }
 
 function renderOdontogramaMain(){
@@ -3903,7 +3996,7 @@ function odontoFaceGridHTML(num, selectedFaces, handlerName){
       const st = statusMap[face] || '';
       const stCls = st==='treated' ? ' treated' : st==='untreated' ? ' untreated' : '';
       const label = st==='treated' ? `${face}: tratado` : st==='untreated' ? `${face}: não tratado` : face;
-      return `<button type="button" class="odonto-facecell ${cls}${stCls}" onclick="${handlerName}(event,${num},'${face}')" title="${label}" aria-label="${label}"></button>`;
+      return `<button type="button" disabled aria-disabled="true" class="odonto-facecell ${cls}${stCls}" title="${label} · somente leitura" aria-label="${label} · somente leitura"></button>`;
     }).join('')
   }</div>`;
 }
@@ -4168,26 +4261,9 @@ function odontoMainToggleReplicaDente(num){
 }
 
 async function odontoFaceGridClick(evt, num, face){
-  if(evt) evt.stopPropagation();
-  if(!odontoPatId){ showToast('Selecione um paciente.','warn'); return; }
-  const existing = odontoDentes[num];
-  const obs = odontoToggleFaceInObs(existing?.obs || '', face);
-  const condicao = existing?.condicao || 'higido';
-  const data = document.getElementById('odonto-atend-data')?.value || hoje();
-  showLoading(true);
-  let error = null;
-  if(existing?.id){
-    ({ error } = await _sb.from('procedimentos_dentes').update({obs, condicao, data}).eq('id', existing.id));
-    if(!error) odontoDentes[num] = {...existing, obs, condicao, data};
-  } else {
-    const { data: novo, error: e } = await _sb.from('procedimentos_dentes').insert([{clinica_id:clinicaId,paciente_id:odontoPatId,dente:num,condicao,procedimento:'',obs,data}]).select().single();
-    error = e;
-    if(!error) odontoDentes[num] = novo;
-  }
-  showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  renderArcada('arc-sup', FDI_SUP);
-  renderArcada('arc-inf', FDI_INF);
+  if(evt)evt.stopPropagation();
+  showToast('Esta tela antiga não grava registros. Abra o odontograma na ficha do paciente.','warn');
+  return false;
 }
 
 function odontoClicarDente(num){
@@ -4246,47 +4322,9 @@ function odontoCancelarDente(){
 }
 
 async function odontoSalvarDente(){
-  if(!odontoSelDente || !odontoPatId){ showToast('Selecione um dente.','warn'); return; }
-  const condicao     = odontoCondVisualFromSelected();
-  const facesTxt     = odontoMainFacesSel.length ? 'Faces: '+odontoFaceStatusText(odontoMainFaceStatus) : '';
-  const condsTxt     = odontoMainCondsSel.length
-    ? 'Condições: '+odontoMainCondsSel.map(id=>{
-        const o = ODONTO_COND_OPTIONS.find(x=>x.id===id);
-        return o ? `${o.label} (${o.code})` : id;
-      }).join(', ')
-    : '';
-  const procedimento = odontoMainProcs.map(p=>p.nome).join(', ');
-  const obs          = document.getElementById('odonto-d-obs').value.trim();
-  const profId       = document.getElementById('odonto-d-prof').value || null;
-  const prof         = profissionais.find(p=>p.id==profId);
-  const data         = document.getElementById('odonto-atend-data').value || hoje();
-  const obsFinal     = [facesTxt, condsTxt, obs].filter(Boolean).join('\n');
-  const dentesSalvar = [odontoSelDente, ...odontoMainReplica].filter((v,i,a)=>v && a.indexOf(v)===i);
-  showLoading(true);
-  let error = null;
-  for(const denteNum of dentesSalvar){
-    const existing = odontoDentes[denteNum];
-    if(existing?.id){
-      ({ error } = await _sb.from('procedimentos_dentes').update({
-        condicao, procedimento, obs: obsFinal, data,
-        profissional_id: profId, profissional_nome: prof?.nome||''
-      }).eq('id', existing.id));
-      if(!error) odontoDentes[denteNum] = {...existing, condicao, procedimento, obs: obsFinal};
-    } else {
-      const { data: novo, error: e } = await _sb.from('procedimentos_dentes').insert([{
-        clinica_id: clinicaId, paciente_id: odontoPatId,
-        dente: denteNum, condicao, procedimento, obs: obsFinal, data,
-        profissional_id: profId, profissional_nome: prof?.nome||''
-      }]).select().single();
-      error = e;
-      if(!error) odontoDentes[denteNum] = novo;
-    }
-    if(error) break;
-  }
-  showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  odontoCancelarDente();
-  showToast(dentesSalvar.length>1 ? 'Dentes salvos!' : 'Dente salvo!');
+  
+  showToast('Esta tela antiga não grava registros. Abra o odontograma na ficha do paciente.','warn');
+  return false;
 }
 
 function odontoToggleForm(){
@@ -4295,33 +4333,9 @@ function odontoToggleForm(){
 }
 
 async function odontoSalvarAtendimento(){
-  if(!odontoPatId){ showToast('Selecione um paciente.','warn'); return; }
-  const data     = document.getElementById('odonto-atend-data').value;
-  const procs    = document.getElementById('odonto-atend-procs').value.trim();
-  const obs      = document.getElementById('odonto-atend-obs').value.trim();
-  const profId   = document.getElementById('odonto-atend-prof').value || null;
-  const prof     = profissionais.find(p=>p.id==profId);
-  if(!data){ showToast('Informe a data.','warn'); return; }
-  if(!procs){ showToast('Descreva os procedimentos realizados.','warn'); return; }
-  // Coleta dentes que têm procedimentos
-  const dentesAtend = Object.entries(odontoDentes)
-    .filter(([,d])=>d.procedimento)
-    .map(([num,d])=>({ dente:parseInt(num), procedimento:d.procedimento, condicao:d.condicao }));
-  showLoading(true);
-  const { data: novo, error } = await _sb.from('atendimentos_odonto').insert([{
-    clinica_id: clinicaId, paciente_id: odontoPatId,
-    data, procedimentos: procs, obs,
-    profissional_id: profId, profissional_nome: prof?.nome||'',
-    dentes_tratados: JSON.stringify(dentesAtend)
-  }]).select().single();
-  showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  odontoAtends.unshift(novo);
-  document.getElementById('odonto-atend-procs').value = '';
-  document.getElementById('odonto-atend-obs').value = '';
-  odontoToggleForm();
-  renderHistoricoAtends();
-  showToast('Atendimento salvo!');
+  
+  showToast('Esta tela antiga não grava registros. Abra o odontograma na ficha do paciente.','warn');
+  return false;
 }
 
 function renderHistoricoAtends(){
@@ -4350,12 +4364,10 @@ function renderHistoricoAtends(){
 }
 
 async function odontoRemoverAtend(id){
-  if(!confirm('Remover este atendimento?')) return;
-  showLoading(true);
-  const { error } = await _sb.from('atendimentos_odonto').delete().eq('id',id);
-  showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  odontoAtends = odontoAtends.filter(a=>a.id!==id);
+  const row=odontoAtends.find(a=>a.id===id);
+  if(!row||!confirm('Remover este atendimento?'))return;
+  if(!await _rwRemoverAtendimentoSemAssinatura(id,row.paciente_id))return;
+  odontoAtends=odontoAtends.filter(a=>a.id!==id);
   renderHistoricoAtends();
   showToast('Atendimento removido.');
 }
@@ -4374,21 +4386,28 @@ const STATUS_CORES  = {
   cancelado: {bg:'#F8D7DA',txt:'#721C24',dot:'#DC3545'},
 };
 
-let _pacCarregarPlanoSeq = 0; // evita que uma busca antiga (lenta) sobrescreva dados mais recentes
+let _pacCarregarPlanoSeq=0;
+let _rwPlanoScopeLoaded=null;
+function _rwPlanoCurrent(cid,uid,pacId){
+  return !!(cid&&uid&&clinicaId===cid&&currentUser?.id===uid&&String(selectedPatientId)===String(pacId));
+}
 async function pacCarregarPlano(pacId){
-  const minhaSeq = ++_pacCarregarPlanoSeq;
-  const { data } = await _sb.from('plano_tratamento')
-    .select('*').eq('clinica_id',clinicaId).eq('paciente_id',pacId)
-    .order('created_at',{ascending:false});
-  // Se outra chamada mais recente a esta função já rodou enquanto esperávamos
-  // a resposta do servidor, descarta este resultado desatualizado (corrige bug
-  // em que aprovar o orçamento logo após ir do Odontograma pro Plano fazia o
-  // orçamento "desaparecer" — uma busca antiga terminava depois e sobrescrevia
-  // a lista já atualizada localmente).
-  if(minhaSeq !== _pacCarregarPlanoSeq) return;
-  pacPlanoList = data || [];
-  pacRenderPlanoResumo();
-  pacRenderPlanoLista();
+  const cid=clinicaId,uid=currentUser?.id;
+  if(!_rwPlanoCurrent(cid,uid,pacId))return;
+  const seq=++_pacCarregarPlanoSeq,key=JSON.stringify([cid,uid,String(pacId)]);
+  if(_rwPlanoScopeLoaded!==key){
+    _rwPlanoScopeLoaded=key;pacPlanoList=[];pacPlanoEditId=null;
+    pacRenderPlanoResumo();pacRenderPlanoLista();
+  }
+  const current=()=>seq===_pacCarregarPlanoSeq&&_rwPlanoCurrent(cid,uid,pacId);
+  try{
+    const {data,error}=await _sb.from('plano_tratamento')
+      .select('*').eq('clinica_id',cid).eq('paciente_id',pacId).order('created_at',{ascending:false});
+    if(!current())return;
+    if(error){showToast('Não foi possível carregar o plano.','warn');return;}
+    pacPlanoList=(data||[]).filter(item=>String(item.paciente_id)===String(pacId)&&String(item.clinica_id)===String(cid));
+    pacRenderPlanoResumo();pacRenderPlanoLista();
+  }catch(e){if(current())showToast('Não foi possível carregar o plano.','warn');}
 }
 
 // ── Dentes "adiados" dentro de um item do plano ────────────────────────────
@@ -5156,14 +5175,20 @@ async function pacRemoverDente(id){
 }
 
 // ── PROCEDIMENTOS GERAIS ──
+let _rwPacProcsLoad=0;
 async function pacCarregarProcs(pacId){
-  const { data } = await _sb.from('atendimentos_odonto')
-    .select('*').eq('clinica_id',clinicaId).eq('paciente_id',pacId)
+  const seq=++_rwPacProcsLoad, cid=clinicaId, uid=currentUser?.id;
+  if(!cid||!uid||String(selectedPatientId)!==String(pacId))return;
+  pacProcsList=[];
+  const {data,error}=await _sb.from('atendimentos_odonto')
+    .select('*').eq('clinica_id',cid).eq('paciente_id',pacId)
     .order('data',{ascending:false});
-  pacProcsList = data || [];
+  if(seq!==_rwPacProcsLoad||clinicaId!==cid||currentUser?.id!==uid||String(selectedPatientId)!==String(pacId))return;
+  if(error){showToast('Não foi possível carregar os atendimentos.','warn');return;}
+  pacProcsList=data||[];
   pacRenderProcLista();
-  const dataEl = document.getElementById('pac-proc-data');
-  if(dataEl) dataEl.value = hoje();
+  const dataEl=document.getElementById('pac-proc-data');
+  if(dataEl)dataEl.value=hoje();
 }
 
 function pacToggleNovoProc(){
@@ -5207,7 +5232,7 @@ function pacRenderProcLista(){
     const prof = profissionais.find(p=>p.id==a.profissional_id);
     // Carrega assinaturas salvas
     let sigExist = {};
-    try{ sigExist = JSON.parse(a.assinaturas||'{}'); }catch(e){}
+    try{ sigExist = window.RWTermo?.parsed(a.assinaturas)||{}; }catch(e){}
     const key = getSignKey(selectedPatientId, a.id);
     if(!assinaturasAtend[key] && (sigExist.paciente||sigExist.profissional)){
       assinaturasAtend[key] = sigExist;
@@ -5225,14 +5250,36 @@ function pacRenderProcLista(){
   }).join('');
 }
 
-async function pacRemoverProc(id){
-  if(!confirm('Remover este procedimento?')) return;
+async function _rwRemoverAtendimentoSemAssinatura(id,pacId){
+  const cid=clinicaId,uid=currentUser?.id;
+  if(!cid||!uid||pacId==null)return false;
+  const scope=q=>q.eq('id',id).eq('clinica_id',cid).eq('paciente_id',pacId);
+  const current=()=>clinicaId===cid&&currentUser?.id===uid;
   showLoading(true);
-  const { error } = await _sb.from('atendimentos_odonto').delete().eq('id',id);
-  showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  pacProcsList = pacProcsList.filter(a=>a.id!==id);
-  pacRenderProcLista();
+  try{
+    const {data,error}=await scope(_sb.from('atendimentos_odonto').select('id,assinaturas')).single();
+    if(error||!data||!current()){if(current())showToast('Não foi possível verificar o atendimento.','error');return false;}
+    const raw=data.assinaturas;
+    let sigs;
+    try{sigs=typeof raw==='string'?JSON.parse(raw):raw;}catch(e){showToast('O atendimento contém um registro de assinatura que deve ser preservado.','warn');return false;}
+    if(sigs!=null&&(typeof sigs!=='object'||Array.isArray(sigs)||Object.keys(sigs).length)){showToast('Atendimento com assinatura preservado. Não é possível excluir.','warn');return false;}
+    let q=scope(_sb.from('atendimentos_odonto').delete());
+    q=raw==null?q.is('assinaturas',null):q.eq('assinaturas',typeof raw==='string'?raw:JSON.stringify(raw));
+    const deleted=await q.select('id').single();
+    if(deleted.error||String(deleted.data?.id)!==String(id)||!current()){
+      if(current())showToast('Exclusão não confirmada. O atendimento pode ter sido alterado; recarregue a ficha.','warn');return false;
+    }
+    return true;
+  }catch(e){if(current())showToast('Não foi possível confirmar a exclusão.','error');return false;}
+  finally{showLoading(false);}
+}
+async function pacRemoverProc(id){
+  const pacId=selectedPatientId;
+  if(!pacProcsList.some(a=>a.id===id&&String(a.paciente_id)===String(pacId))||!confirm('Remover este procedimento?'))return;
+  if(!await _rwRemoverAtendimentoSemAssinatura(id,pacId))return;
+  if(selectedPatientId!==pacId)return;
+  pacProcsList=pacProcsList.filter(a=>a.id!==id);
+  pacRenderProcLista();histRenderLista(pacId);
   showToast('Removido.');
 }
 
@@ -5532,13 +5579,13 @@ function pacOdontoFiltrarProcs(){
 }
 
 function pacOdontoSelecionarProc(id){
-  const p=procs.find(x=>x.id===id)||{};
-  const nome=p.nome||''; const preco=p.precoFinal||0;
-  pacOdontoOrcSelProc={id,nome,preco};
+  const p=procs.find(x=>x.id===id&&x.ativo!==false); if(!p||!selectedPatientId||!clinicaId) return;
+  const nome=p.nome||''; const preco=Number(p.precoFinal);
+  pacOdontoOrcSelProc={id,nome,preco,scope:String(clinicaId)+'|'+String(selectedPatientId)};
   const inp=document.getElementById('pac-odonto-orc-proc');
   if(inp) inp.value=id;
   const nm=document.getElementById('pac-odonto-orc-sel-nome');
-  if(nm) nm.textContent=nome+' — R$ '+preco.toFixed(2).replace('.',',');
+  if(nm) nm.textContent=nome+(p.precoFinal!=null&&p.precoFinal!==''&&Number.isFinite(preco)?' — '+fmtBRL(preco):' — sem valor cadastrado');
   const srch=document.getElementById('pac-odonto-orc-search');
   if(srch) srch.value=nome;
   const dd=document.getElementById('pac-odonto-orc-dropdown');
@@ -7398,6 +7445,11 @@ function matVariacaoPreco(mat){
 async function saveMat(){
   const nome = document.getElementById('mm-nome')?.value.trim();
   if(!nome){ showToast('Informe o nome do material.','warn'); return; }
+  const fields=['mm-qtde','mm-preco','mm-est-atual','mm-est-min','mm-est-compra'];
+  const raw=fields.map(id=>document.getElementById(id)?.value??'');
+  if(raw.some(v=>v!==''&&(!Number.isFinite(Number(v))||Number(v)<0))||(raw[0]!==''&&Number(raw[0])<=0)){
+    showToast('Confira as quantidades e o preço antes de salvar.','warn');return;
+  }
   const unid  = document.getElementById('mm-unid')?.value||'unid';
   const qtde  = arredondarQtd(document.getElementById('mm-qtde')?.value||1, unid) || 1;
   const preco = Number(document.getElementById('mm-preco')?.value)||0;
@@ -7431,25 +7483,27 @@ async function saveMat(){
   renderProcs();
   if(!_eM) showToast('Material salvo! Custos atualizados.');
 }
-async function deleteMat(id){
-  if(!confirm('Arquivar este material?\n\nEle será escondido das listas mas poderá ser restaurado depois.')) return;
-  const m = mats.find(x=>x.id===id);
-  if(m) m.arquivado = true;
+async function setMaterialArquivado(id, arquivar){
+  const m=mats.find(x=>x.id===id);
+  if(!m||!!m.arquivado===arquivar)return;
+  const before=m.arquivado;
+  m.arquivado=arquivar;
   showLoading(true);
-  const _eMD=await saveFinanceiro();
-  showLoading(false);
-  logAtividade('Material arquivado', m?.nome||id);
-  renderMats(); renderEstoque();
-  if(!_eMD) showToast('Material arquivado.');
+  let error;try{error=await saveFinanceiro();}catch(e){error=e;}finally{showLoading(false);}
+  if(error){
+    if(m.arquivado===arquivar){if(before===undefined)delete m.arquivado;else m.arquivado=before;}
+    showToast('Não consegui confirmar a alteração do material. Confira a lista antes de repetir.','error');
+    return;
+  }
+  const label=arquivar?'Material arquivado':'Material restaurado';
+  logAtividade(label,m.nome);
+  renderMats();renderEstoque();showToast(label+'!');
 }
-function restaurarMat(id){
-  const m = mats.find(x=>x.id===id);
-  if(m) m.arquivado = false;
-  logAtividade('Material restaurado', m?.nome||id);
-  saveFinanceiro();
-  renderMats(); renderEstoque();
-  showToast('Material restaurado!');
+async function deleteMat(id){
+  if(!confirm('Arquivar este material?\n\nEle será escondido das listas mas poderá ser restaurado depois.'))return;
+  await setMaterialArquivado(id,true);
 }
+async function restaurarMat(id){await setMaterialArquivado(id,false);}
 function filterMats(){ renderMats(); }
 function setCat(c){ activeCat=c; renderMats(); }
 function renderMats(){
@@ -7459,14 +7513,20 @@ function renderMats(){
   // Atualiza filter de categorias
   const cats = [...new Set(mats.map(m=>m.cat).filter(Boolean))].sort();
   const cfEl = document.getElementById('cat-filter');
-  if(cfEl) cfEl.innerHTML = '<button class="btn-secondary'+(activeCat===''?' active':'')+'" style="font-size:11px;padding:4px 10px;border-radius:20px;" onclick="setCat(\'\')">Todas</button>'+
-    cats.map(c=>`<button class="btn-secondary${activeCat===c?' active':''}" style="font-size:11px;padding:4px 10px;border-radius:20px;" onclick="setCat('${escapeHtml(c).replace(/'/g,'&#39;')}')">${escapeHtml(c)}</button>`).join('');
-  const matCatSel = document.getElementById('mat-cat-filter');
+  const matCatSel=document.getElementById('mat-cat-filter');
+  if(cfEl){
+    cfEl.innerHTML=['',...cats].map(c=>`<button type="button" class="btn-secondary${activeCat===c?' active':''}" style="font-size:11px;padding:4px 10px;border-radius:20px;" data-mat-cat="${escapeHtml(c)}">${escapeHtml(c||'Todas')}</button>`).join('');
+    cfEl.querySelectorAll('[data-mat-cat]').forEach(button=>button.addEventListener('click',()=>{
+      if(matCatSel)matCatSel.value='';
+      setCat(button.dataset.matCat);
+    }));
+  }
   if(matCatSel){
     const cur=matCatSel.value;
-    matCatSel.innerHTML='<option value="">Todas as categorias</option>'+cats.map(c=>`<option value="${c}"${c===cur?' selected':''}>${c}</option>`).join('');
+    matCatSel.innerHTML='<option value="">Todas as categorias</option>'+cats.map(c=>`<option value="${escapeHtml(c)}"${c===cur?' selected':''}>${escapeHtml(c)}</option>`).join('');
   }
-  let list = mats.filter(m=>!m.arquivado&&(!activeCat||m.cat===activeCat)&&(!catF||m.cat===catF)&&(!q||_norm(m.nome).includes(_norm(q))));
+  const showArchived=document.getElementById('mat-mostrar-arquivados')?.checked;
+  let list=mats.filter(m=>(showArchived||!m.arquivado)&&(!activeCat||m.cat===activeCat)&&(!catF||m.cat===catF)&&(!q||_norm(m.nome).includes(_norm(q))));
   if(ordem==='az') list=[...list].sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
   else if(ordem==='za') list=[...list].sort((a,b)=>b.nome.localeCompare(a.nome,'pt-BR'));
   else if(ordem==='cat') list=[...list].sort((a,b)=>(a.cat||'').localeCompare(b.cat||'','pt-BR')||a.nome.localeCompare(b.nome,'pt-BR'));
@@ -7479,7 +7539,7 @@ function renderMats(){
     const variacao = matVariacaoPreco(m);
     const varHtml = variacao===null ? '' : `<div style="font-size:10px;font-weight:700;margin-top:1px;color:${variacao>0?'#c0392b':variacao<0?'#2e7d32':'var(--rose-text)'};">${variacao>0?'↑':variacao<0?'↓':'—'} ${Math.abs(variacao)}%</div>`;
     return `<tr style="border-bottom:1px solid var(--rose-light);">
-    <td data-label="Material" style="padding:10px;font-weight:500;">${escapeHtml(m.nome)}</td>
+    <td data-label="Material" style="padding:10px;font-weight:500;">${escapeHtml(m.nome)}${m.arquivado?' <span class="fin-badge">Arquivado</span>':''}</td>
     <td data-label="Categoria" style="padding:10px;"><span style="background:var(--rose-lighter);color:var(--rose-dark);border-radius:6px;padding:2px 8px;font-size:11px;">${escapeHtml(m.cat||'—')}</span></td>
     <td data-label="Unidade" style="padding:10px;text-align:right;">${escapeHtml(m.unid||'—')}</td>
     <td data-label="Qtde/Emb." style="padding:10px;text-align:right;">${fmtN2(m.qtde||0)}</td>
@@ -7487,8 +7547,9 @@ function renderMats(){
     <td data-label="Custo Unit." style="padding:10px;text-align:right;font-weight:700;color:var(--rose-dark);">${m.preco&&m.qtde?fmtN2(m.preco/m.qtde):'—'}</td>
     <td data-label="Ações" style="padding:10px;">
       <div style="display:flex;gap:6px;justify-content:flex-end;">
-        <button class="btn-secondary" style="padding:4px 8px;font-size:11px;" onclick="openEditMat(${m.id})"><i class="ti ti-pencil"></i></button>
-        <button class="btn-danger" style="padding:4px 8px;font-size:11px;" onclick="deleteMat(${m.id})"><i class="ti ti-trash"></i></button>
+        ${m.arquivado?`<button class="btn-secondary" type="button" onclick="restaurarMat(${m.id})">Restaurar</button>`:`
+        <button class="btn-secondary" title="Editar material" aria-label="Editar material" style="padding:4px 8px;font-size:11px;" onclick="openEditMat(${m.id})"><i class="ti ti-pencil"></i></button>
+        <button class="btn-danger" title="Arquivar material" aria-label="Arquivar material" style="padding:4px 8px;font-size:11px;" onclick="deleteMat(${m.id})"><i class="ti ti-trash"></i></button>`}
       </div>
     </td>
   </tr>`;
@@ -7588,21 +7649,27 @@ function openEstEdit(id){
   document.getElementById('modal-est').dataset.matId = id;
 }
 async function saveEst(){
-  const id = Number(document.getElementById('modal-est').dataset.matId);
-  const m = mats.find(x=>x.id===id); if(!m) return;
-  const unid = document.getElementById('me-unid')?.value || m.unid;
-  estoque[id] = {
-    atual  : Number(document.getElementById('me-atual')?.value)||0,
-    min    : Number(document.getElementById('me-min')?.value)||0,
-    compra : Number(document.getElementById('me-compra')?.value)||0,
-  };
-  const i = mats.findIndex(x=>x.id===id);
-  if(i>=0) mats[i].unid = unid;
-  showLoading(true); const _eSvEst=await saveFinanceiro(); showLoading(false);
+  const id=Number(document.getElementById('modal-est').dataset.matId);
+  const m=mats.find(x=>x.id===id);
+  if(!m||m.arquivado)return;
+  const unid=document.getElementById('me-unid')?.value||m.unid;
+  const raw=['atual','min','compra'].map(key=>Number(document.getElementById('me-'+key)?.value));
+  if(raw.some(n=>!Number.isFinite(n)||n<0)){showToast('Informe quantidades de estoque válidas e não negativas.','warn');return;}
+  const before=estoque[id], oldUnit=m.unid;
+  const next={...before,atual:arredondarQtd(raw[0],unid),min:arredondarQtd(raw[1],unid),compra:arredondarQtd(raw[2],unid)};
+  estoque[id]=next; m.unid=unid;
+  showLoading(true);
+  let error;
+  try{error=await saveFinanceiro();}catch(e){error=e;}finally{showLoading(false);}
+  if(error){
+    if(estoque[id]===next){if(before===undefined)delete estoque[id];else estoque[id]=before;}
+    if(m.unid===unid)m.unid=oldUnit;
+    showToast('Não consegui confirmar a gravação. Confira o estoque atualizado antes de repetir.','error');
+    return;
+  }
   closeModal('modal-est');
-  renderEstoque(); renderMats();
-  if(!_eSvEst) showToast('Estoque atualizado!');
-  else showToast('Erro ao salvar estoque: '+_eSvEst.message,'error');
+  renderEstoque();renderMats();
+  showToast('Estoque atualizado!');
 }
 
 // ── LER NOTA FISCAL (IA) ──────────────────────────────────────────────────
@@ -8102,7 +8169,7 @@ function renderEstoque(){
   else if(ordemEst==='cat') list=[...list].sort((a,b)=>(a.cat||'').localeCompare(b.cat||'','pt-BR')||a.nome.localeCompare(b.nome,'pt-BR'));
   else if(ordemEst==='critico'){
     const ord={danger:0,warn:1,ok:2,'':3};
-    list=[...list].sort((a,b)=>(ord[getEstStatus(a.id)]||3)-(ord[getEstStatus(b.id)]||3)||a.nome.localeCompare(b.nome,'pt-BR'));
+    list=[...list].sort((a,b)=>(ord[getEstStatus(a.id)]??3)-(ord[getEstStatus(b.id)]??3)||a.nome.localeCompare(b.nome,'pt-BR'));
   } else list=[...list].sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
   const estM = document.getElementById('est-metrics');
   if(estM) estM.innerHTML = [
@@ -8132,8 +8199,8 @@ function renderEstoque(){
       <td data-label="Nível" style="padding:10px;">${pct!==null?`<div class="prog-wrap"><div class="prog-bar ${barCls}" style="width:${pct}%;"></div></div> <span style="font-size:11px;color:var(--rose-text);">${pct}%</span>`:'<span style="font-size:11px;color:var(--rose-text);">—</span>'}</td>
       <td data-label="Ações" style="padding:10px;">
         <div style="display:flex;gap:6px;justify-content:flex-end;">
-          <button class="btn-secondary" style="padding:4px 8px;font-size:11px;" onclick="openEstEdit(${m.id})"><i class="ti ti-pencil"></i></button>
-          <button class="btn-danger" style="padding:4px 8px;font-size:11px;" onclick="deleteMat(${m.id})"><i class="ti ti-trash"></i></button>
+          <button class="btn-secondary" title="Editar estoque" aria-label="Editar estoque de ${escapeHtml(m.nome)}" style="padding:4px 8px;font-size:11px;" onclick="openEstEdit(${m.id})"><i class="ti ti-pencil"></i></button>
+          <button class="btn-danger" title="Arquivar material" aria-label="Arquivar ${escapeHtml(m.nome)}" style="padding:4px 8px;font-size:11px;" onclick="deleteMat(${m.id})"><i class="ti ti-trash"></i></button>
         </div>
       </td>
     </tr>`;
@@ -8157,8 +8224,14 @@ function renderEstAcabando(){
     </div>`;
 }
 function updateEstField(id, field, val, el){
-  if(!estoque[id]) estoque[id]={atual:0,min:0,compra:0};
+  if(!['atual','min','compra'].includes(field))return;
   const m = mats.find(x=>x.id===id);
+  if(!m||m.arquivado)return;
+  if(!Number.isFinite(Number(val))||Number(val)<0){
+    if(el)el.value=estoque[id]?.[field]??0;
+    showToast('Informe uma quantidade não negativa.','warn');return;
+  }
+  if(!estoque[id]) estoque[id]={atual:0,min:0,compra:0};
   const arredondado = arredondarQtd(val, m?.unid);
   estoque[id][field] = arredondado;
   // Se a unidade é inteira (agulha, seringa...) e o usuário digitou/rolou
@@ -8212,7 +8285,7 @@ function openInsumos(procId){
   // Usa padrão se banco não tem insumos para este procedimento
   const saved = procInsumos[procId];
   const defaults = DEFAULT_PROC_INSUMOS_DATA[procId] || DEFAULT_PROC_INSUMOS_DATA[String(procId)];
-  insumosTemp = JSON.parse(JSON.stringify(saved && saved.length ? saved : (defaults || [])));
+  insumosTemp = JSON.parse(JSON.stringify(Array.isArray(saved) ? saved : (defaults || [])));
   document.getElementById('mi-proc-nome').textContent = p.nome;
   const hint = document.getElementById('mi-recolagem-hint');
   const ehRecolagem = PROC_IDS_RECOLAGEM.has(procId) || /recolagem/i.test(p.nome);
@@ -8236,7 +8309,7 @@ function miFiltrarMats(){
   if(!input || !dd) return;
   const q = _norm(input.value||'').trim();
   const ehRecolagem = PROC_IDS_RECOLAGEM.has(insumosEditProcId);
-  let lista = [...mats];
+  let lista = mats.filter(m=>!m.arquivado);
   // Em procedimento de recolagem, esconde os kits completos por padrão (evita o erro
   // de somar o kit inteiro) — só aparecem se o usuário digitar "kit" explicitamente.
   if(ehRecolagem && !q.includes('kit')){
@@ -8284,7 +8357,7 @@ document.addEventListener('scroll', ()=>{
 }, true);
 
 function miSelecionarMat(matId){
-  const m = mats.find(x=>x.id===matId); if(!m) return;
+  const m = mats.find(x=>x.id===matId); if(!m||m.arquivado) return;
   document.getElementById('mi-mat-sel-id').value = matId;
   document.getElementById('mi-mat-search').value = m.nome;
   document.getElementById('mi-mat-dropdown').style.display = 'none';
@@ -8303,7 +8376,9 @@ function addInsumoRow(){
   const matId = Number(document.getElementById('mi-mat-sel-id')?.value);
   if(!matId){ showToast('Busque e selecione um material na lista antes de adicionar.','warn'); return; }
   const m = mats.find(x=>x.id===matId);
-  const qtd = arredondarQtd(document.getElementById('mi-qtd-add')?.value||1, m?.unid) || 1;
+  const raw = Number(document.getElementById('mi-qtd-add')?.value);
+  const qtd = arredondarQtd(raw, m?.unid);
+  if(!m||m.arquivado||!Number.isFinite(raw)||raw<=0||qtd<=0){showToast('Selecione um material ativo e informe uma quantidade válida.','warn');return;}
   // Aviso extra de segurança: tentando usar kit completo num procedimento de recolagem
   if(PROC_IDS_RECOLAGEM.has(insumosEditProcId) && m && MAT_IDS_KIT_COMPLETO.has(m.id)){
     if(!confirm('"'+m.nome+'" é o KIT COMPLETO (20 peças), não a peça avulsa. Isso vai cobrar o paciente pelo aparelho inteiro de novo. Tem certeza que quer usar este material aqui?')) return;
@@ -8325,19 +8400,43 @@ function renderInsumosList(){
     const custo=m.custo*item.qtd; total+=custo;
     const e=estoque[m.id]||{atual:0};
     const tagCls=e.atual<item.qtd?'danger':'ok';
-    return `<li style="display:grid;grid-template-columns:1fr auto auto auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--rose-light);font-size:12px;">
-      <span>${escapeHtml(m.nome)} ${matBadge(m)} <span class="fin-badge ${tagCls}" style="font-size:10px;">est:${e.atual} ${m.unid||''}</span></span>
-      <input type="number" class="edit-input-fin" style="width:66px;text-align:center;" min="0.001" step="0.001" value="${item.qtd}" onchange="updateInsumoQtd(${idx},this.value)"/>
+    return `<li data-insumo-index="${idx}" style="display:grid;grid-template-columns:1fr auto auto auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--rose-light);font-size:12px;">
+      <span>${escapeHtml(m.nome)} ${matBadge(m)} <span class="fin-badge ${tagCls}" data-insumo-estoque style="font-size:10px;">est:${e.atual} ${m.unid||''}</span></span>
+      <input type="number" class="edit-input-fin" style="width:66px;text-align:center;" min="0.001" step="0.001" value="${item.qtd}" onchange="updateInsumoQtd(${idx},this.value,this)"/>
       <span style="font-size:11px;color:var(--rose-text);">${m.unid||''}</span>
       <span style="display:flex;align-items:center;gap:4px;">
-        <span style="font-size:11px;color:var(--rose-text);">${fmtBRL(custo)}</span>
+        <span data-insumo-custo style="font-size:11px;color:var(--rose-text);">${fmtBRL(custo)}</span>
         <button class="btn-danger" style="padding:2px 6px;" onclick="removeInsumo(${idx})"><i class="ti ti-x"></i></button>
       </span>
     </li>`;
   }).join('');
   document.getElementById('mi-total-custo').textContent = fmtBRL(total);
 }
-function updateInsumoQtd(idx,val){ insumosTemp[idx].qtd=parseFloat(val)||0; renderInsumosList(); }
+function updateInsumoQtd(idx,val,el){
+  const q=Number(val),item=insumosTemp[idx];
+  if(!item)return;
+  if(!Number.isFinite(q)||q<=0){
+    if(el)el.value=item.qtd;
+    showToast('Informe uma quantidade maior que zero.','warn');return;
+  }
+  item.qtd=q;
+  // Updating innerHTML during the input's change/blur event can remove a
+  // focused node twice. Update just its derived displays; preserve focus.
+  const m=mats.find(x=>x.id===item.matId);
+  const row=el?.closest('li')||document.querySelector(`[data-insumo-index="${idx}"]`);
+  const cost=row?.querySelector('[data-insumo-custo]');
+  const status=row?.querySelector('[data-insumo-estoque]');
+  if(cost)cost.textContent=fmtBRL((m?.custo||0)*q);
+  if(status){
+    const low=Number(estoque[item.matId]?.atual??0)<q;
+    status.classList.toggle('danger',low);status.classList.toggle('ok',!low);
+  }
+  const total=document.getElementById('mi-total-custo');
+  if(total)total.textContent=fmtBRL(insumosTemp.reduce((acc,it)=>{
+    const mat=mats.find(x=>x.id===it.matId);
+    return acc+(mat?mat.custo*it.qtd:0);
+  },0));
+}
 function removeInsumo(idx){ insumosTemp.splice(idx,1); renderInsumosList(); }
 async function saveInsumos(){
   if(insumosEditProcId===null) return;
@@ -8499,7 +8598,26 @@ function renderVendas(){
   if(_cp && _cp.style.display!=='none') renderComissoes();
 }
 function toggleVendaMat(id){ const r=document.getElementById('vd-'+id); if(r) r.style.display=r.style.display==='none'?'':'none'; }
+// Evita dois cliques na mesma venda enquanto há uma confirmação pendente.
+const _rwFinSalesBusy = new Set();
+async function _rwFinSaleAction(id, fn){
+  const key=String(id);
+  if(!_financeiroCarregado||_rwFinSalesBusy.has(key)) return;
+  _rwFinSalesBusy.add(key);
+  try{ return await fn(); }
+  finally{ _rwFinSalesBusy.delete(key); }
+}
+function _rwFinRestoreSale(v, before){
+  for(const key of Object.keys(v)) if(!Object.prototype.hasOwnProperty.call(before,key)) delete v[key];
+  Object.assign(v,before);
+}
+function _rwFinStockSnapshotOK(snapshot){
+  return Array.isArray(snapshot) && snapshot.every(c=>c && Number.isInteger(c.matId) && c.matId>0 && typeof c.qtd==='number' && Number.isFinite(c.qtd) && c.qtd>=0);
+}
 async function finalizarVendaSalva(id){
+  return _rwFinSaleAction(id,()=>_finalizarVendaSalvaGuarded(id));
+}
+async function _finalizarVendaSalvaGuarded(id){
   const v=vendas.find(x=>x.id===id); if(!v||v.status!=='orcamento') return;
   if((v.itens||[]).some(orcSemPrecoUnit)){ showToast('Confira os valores originais na aba Orçamentos do paciente antes de finalizar.','warn'); return; }
   if(!_financeiroCarregado || _orcamentosFinalizando.has(id)) return;
@@ -8513,6 +8631,7 @@ async function finalizarVendaSalva(id){
   const jaPago = (v.pagamentos||[]).reduce((a,p)=>a+(Number(p.valor)||0),0);
   if(taxa>0 && jaPago>0){ showToast('Já existe pagamento neste orçamento. Revise as formas de pagamento antes de aplicar a taxa.','warn'); return; }
   if(!confirm(`Finalizar a venda de ${fmtBRL(totalConfirmado)}? O estoque dos materiais usados será descontado.`)) return;
+  const before={...v};
   const consumo=computeConsumo(v.itens||[]);
   const aplicado=aplicarBaixaEstoque(consumo);
   v.status='finalizada'; v.consumo=aplicado; v.dataFinal=new Date().toISOString();
@@ -8524,59 +8643,100 @@ async function finalizarVendaSalva(id){
     v.pagamentos=(v.pagamentos||[]).concat([{id:Date.now(),valor:parseFloat(_falta.toFixed(2)),forma,parcelas_cartao:parcelas,data:new Date().toISOString(),obs:''}]);
   }
   showLoading(true); const _eVF=await saveFinanceiro(); showLoading(false);
+  if(_eVF){
+    devolverEstoque(aplicado);
+    _rwFinRestoreSale(v,before);
+    showToast('Não foi possível finalizar. Venda e baixa não foram aplicadas: '+_eVF.message,'error');
+  }
   renderVendas(); renderEstoque();
   if(!_eVF){ logAtividade('Venda finalizada', `${v.pacienteNome||'—'} — ${fmtBRL(v.total)}`); showToast('Venda finalizada! Estoque atualizado.'); }
 }
 async function cancelarVenda(id){
-  const v=vendas.find(x=>x.id===id); if(!v||v.status!=='finalizada') return;
-  if(!confirm('Cancelar esta venda? O estoque será devolvido.')) return;
-  const consumo=(v.consumo&&v.consumo.length)?v.consumo:computeConsumo(v.itens||[]);
+  return _rwFinSaleAction(id,()=>_cancelarVendaGuarded(id));
+}
+async function _cancelarVendaGuarded(id){
+  const v=vendas.find(x=>x.id===id); if(!v||v.status!=='finalizada'||_orcamentosFinalizando.has(id)) return;
+  // Lançamento avulso registra só recebimento, sem baixa de materiais.
+  const consumo=v.origem==='avulso' && v.consumo==null ? [] : v.consumo;
+  if(!_rwFinStockSnapshotOK(consumo)){
+    showToast('A baixa original desta venda não está registrada. Revise o estoque antes de cancelar; nada foi alterado.','warn'); return;
+  }
+  if(!confirm('Cancelar esta venda? Apenas a baixa registrada será devolvida.')) return;
+  const before={...v};
   devolverEstoque(consumo);
   v.status='cancelada'; v.consumoRevertido=consumo; v.estoqueDevolvido=true; v.consumo=null; v.dataCancel=new Date().toISOString();
   showLoading(true);
-  // Volta os itens do plano vinculados para 'aprovado'
-  if(v.planoIds && v.planoIds.length){
-    for(const id2 of v.planoIds){
-      const {error:_ePR}=await _sb.from('plano_tratamento').update({ status:'aprovado' }).eq('id',id2);
-      if(_ePR) console.error('Erro ao reverter plano:',_ePR.message);
-      const item = pacPlanoList.find(i=>i.id===id2);
-      if(item) item.status='aprovado';
-    }
-    if(typeof pacRenderPlanoResumo==='function') pacRenderPlanoResumo();
-    if(typeof pacRenderPlanoLista==='function') pacRenderPlanoLista();
+  const err=await saveFinanceiro();
+  if(err){
+    aplicarBaixaEstoque(consumo);
+    _rwFinRestoreSale(v,before);
+    showLoading(false);renderVendas();renderEstoque();
+    showToast('Não foi possível cancelar. Venda e estoque preservados: '+err.message,'error'); return;
   }
-  const _eVC=await saveFinanceiro(); showLoading(false);
-  renderVendas(); renderEstoque();
-  if(!_eVC) showToast('Venda cancelada. Estoque devolvido.');
+  let failed=false;
+  for(const id2 of new Set([...(v.planoIds||[]),v.planoItemId].filter(Boolean))){
+    const result=await _sb.from('plano_tratamento').update({status:'aprovado'}).eq('id',id2).eq('clinica_id',clinicaId).eq('paciente_id',v.pacienteId);
+    if(result.error){ failed=true; continue; }
+    const item=pacPlanoList.find(i=>i.id===id2);
+    if(item) item.status='aprovado';
+  }
+  if(typeof pacRenderPlanoResumo==='function') pacRenderPlanoResumo();
+  if(typeof pacRenderPlanoLista==='function') pacRenderPlanoLista();
+  showLoading(false);renderVendas();renderEstoque();
+  showToast(failed?'Venda cancelada e estoque devolvido. Não foi possível atualizar todo o plano vinculado; confira os itens.':'Venda cancelada. Estoque devolvido.',failed?'warn':undefined);
 }
 async function devolverEstoqueVenda(id){
+  return _rwFinSaleAction(id,()=>_devolverEstoqueVendaGuarded(id));
+}
+async function _devolverEstoqueVendaGuarded(id){
   const v=vendas.find(x=>x.id===id); if(!v||v.status!=='cancelada') return;
   if(v.estoqueDevolvido){ showToast('Estoque já foi devolvido.','warn'); return; }
-  const consumo=computeConsumo(v.itens||[]);
+  const consumo=v.consumo;
+  if(!_rwFinStockSnapshotOK(consumo)){
+    showToast('Não há baixa original registrada para devolver. Revise o estoque manualmente; nada foi alterado.','warn'); return;
+  }
+  const before={...v};
   devolverEstoque(consumo);
   v.consumoRevertido=consumo; v.estoqueDevolvido=true;
   showLoading(true); const _eED=await saveFinanceiro(); showLoading(false);
+  if(_eED){
+    aplicarBaixaEstoque(consumo);
+    _rwFinRestoreSale(v,before);
+    showToast('Não foi possível devolver a baixa. Estoque preservado: '+_eED.message,'error');
+  }
   renderVendas(); renderEstoque();
   if(!_eED) showToast('Estoque devolvido!');
 }
 // ── EDITAR VENDA (equipe da clínica — correção explícita) ──
 let _editVendaId = null;
+let _editVendaScope = null;
 
 function abrirEditarVenda(id){
-  const v = vendas.find(x=>x.id===id); if(!v) return;
+  const v = vendas.find(x=>x.id===id);
+  if(!v || !_financeiroCarregado || !currentUser?.id || !clinicaId) return;
+  if(v.status !== 'finalizada'){
+    showToast('Abra a ficha do paciente para revisar um orçamento. Os valores originais não são editados nesta tela.','warn');
+    return;
+  }
   _editVendaId = id;
+  _editVendaScope = { clinicaId, userId:currentUser.id };
   document.getElementById('ev-paciente').value = v.pacienteNome||'';
   document.getElementById('ev-data').value = (v.data||'').slice(0,10);
-  document.getElementById('ev-desconto').value = v.desconto||0;
+  const desconto=document.getElementById('ev-desconto');
+  if(desconto){ desconto.value=v.desconto??''; desconto.readOnly=true; }
   document.getElementById('ev-obs').value = v.obs||'';
   const selProf = document.getElementById('ev-prof');
-  selProf.innerHTML = '<option value="">— Não informado —</option>' + profissionais.map(p=>`<option value="${p.id}">${escapeHtml(p.nome)}</option>`).join('');
+  selProf.innerHTML = '<option value="">— Não informado —</option>' + profissionais.map(p=>'<option value="'+escapeHtml(String(p.id))+'">'+escapeHtml(p.nome)+'</option>').join('');
   selProf.value = v.profissional_id || '';
   _evAtualizarComissaoInfo();
-  _evRenderItens(v.itens||[]);
+  const wrap=document.getElementById('ev-itens');
+  if(wrap) wrap.innerHTML='<p style="font-size:12px">Apenas dados de identificação são editáveis. Itens, desconto, total, pagamentos e baixa foram preservados.</p>'+
+    (v.itens||[]).map(i=>'<div style="font-size:12px;margin:4px 0">'+escapeHtml(i.nome||'Item')+' · '+escapeHtml(String(i.qtd??'—'))+' × '+escapeHtml(i.precoUnit==null?'valor não registrado':fmtBRL(i.precoUnit))+'</div>').join('');
+  const addButton=document.querySelector('#modal-editar-venda [onclick="evAdicionarItem()"]');
+  if(addButton) addButton.hidden=true;
+  _evAtualizarTotal();
   openModal('modal-editar-venda');
 }
-
 function _evAtualizarComissaoInfo(){
   const el = document.getElementById('ev-comissao-info');
   if(!el) return;
@@ -8584,105 +8744,66 @@ function _evAtualizarComissaoInfo(){
   if(!profId){ el.textContent = ''; return; }
   const pct = Number((cfg.comissoes||{})[profId]) || 0;
   el.textContent = pct>0
-    ? `Comissão configurada pra esse profissional: ${pct}% (ajustável em Financeiro → Comissões).`
-    : 'Esse profissional ainda não tem % de comissão configurado (Financeiro → Comissões).';
+    ? 'Comissão configurada para esse profissional: '+pct+'%.'
+    : 'Esse profissional ainda não tem comissão configurada.';
 }
-
-function _evItemRowHtml(i){
-  return `<input type="text" class="ev-item-nome" value="${escapeHtml(i.nome||'')}" placeholder="Procedimento" style="width:100%;margin-bottom:6px;" oninput="_evAtualizarTotal()"/>
-    <div style="display:flex;gap:6px;align-items:center;">
-      <input type="number" class="ev-item-qtd" value="${i.qtd||1}" min="1" style="width:56px;flex-shrink:0;" oninput="_evAtualizarTotal()" title="Quantidade"/>
-      <input type="number" class="ev-item-preco" value="${i.precoUnit||0}" step="0.01" min="0" style="flex:1;min-width:0;" oninput="_evAtualizarTotal()" title="Preço unitário"/>
-      <button type="button" class="btn-secondary" style="flex-shrink:0;width:34px;height:34px;padding:0;display:flex;align-items:center;justify-content:center;" onclick="this.closest('.ev-item-row').remove();_evAtualizarTotal();" title="Remover item"><i class="ti ti-trash"></i></button>
-    </div>`;
-}
-
-function _evRenderItens(itens){
-  const wrap = document.getElementById('ev-itens');
-  wrap.innerHTML = (itens.length?itens:[{nome:'',qtd:1,precoUnit:0}]).map((i,idx)=>
-    `<div class="ev-item-row" data-idx="${idx}" style="border:1px solid var(--rose-light);border-radius:10px;padding:8px;margin-bottom:8px;">${_evItemRowHtml(i)}</div>`
-  ).join('');
-  _evAtualizarTotal();
-}
-
-function evAdicionarItem(){
-  const wrap = document.getElementById('ev-itens');
-  const div = document.createElement('div');
-  div.className = 'ev-item-row';
-  div.style = 'border:1px solid var(--rose-light);border-radius:10px;padding:8px;margin-bottom:8px;';
-  div.innerHTML = _evItemRowHtml({nome:'',qtd:1,precoUnit:0});
-  wrap.appendChild(div);
-}
-
-function _evLerItens(){
-  return [...document.querySelectorAll('#ev-itens .ev-item-row')].map(row=>({
-    procId: null,
-    nome: row.querySelector('.ev-item-nome').value.trim() || 'Item',
-    qtd: parseInt(row.querySelector('.ev-item-qtd').value)||1,
-    precoUnit: parseFloat(row.querySelector('.ev-item-preco').value)||0,
-    dente: '', descDente: ''
-  }));
-}
-
+function evAdicionarItem(){showToast('Os itens registrados não são editados nesta tela.','warn');}
 function _evAtualizarTotal(){
-  const itens = _evLerItens();
-  const subtotal = itens.reduce((s,i)=>s+(i.qtd*i.precoUnit),0);
-  const desconto = parseFloat(document.getElementById('ev-desconto').value)||0;
-  const total = Math.max(0, subtotal-desconto);
-  const el = document.getElementById('ev-total-preview');
-  if(el) el.textContent = fmtBRL(total);
+  const v = vendas.find(x=>x.id===_editVendaId), el=document.getElementById('ev-total-preview');
+  if(el) el.textContent = v?.total==null ? 'Valor não registrado' : fmtBRL(v.total);
 }
-
 async function salvarEdicaoVenda(){
-  const v = vendas.find(x=>x.id===_editVendaId); if(!v){ closeModal('modal-editar-venda'); return; }
-  const nome = document.getElementById('ev-paciente').value.trim();
-  const data = document.getElementById('ev-data').value;
-  const desconto = parseFloat(document.getElementById('ev-desconto').value)||0;
-  const obs = document.getElementById('ev-obs').value.trim();
-  const itens = _evLerItens();
-  if(!nome){ showToast('Digite o nome do paciente.','warn'); return; }
-  if(!data){ showToast('Escolha a data.','warn'); return; }
-  if(!itens.length){ showToast('Adicione pelo menos um item.','warn'); return; }
-  const subtotal = itens.reduce((s,i)=>s+(i.qtd*i.precoUnit),0);
-  const total = Math.max(0, subtotal-desconto);
+  if(_editVendaId==null) return;
+  const id=_editVendaId, scope=_editVendaScope;
+  return _rwFinSaleAction(id,()=>_salvarEdicaoVendaGuarded(id,scope));
+}
+async function _salvarEdicaoVendaGuarded(id,scope){
+  const same=()=>!!scope&&clinicaId===scope.clinicaId&&currentUser?.id===scope.userId;
+  if(!same()) return;
+  const v=vendas.find(x=>x.id===id); if(!v || v.status!=='finalizada') return;
+  const nome=document.getElementById('ev-paciente').value.trim();
+  const data=document.getElementById('ev-data').value;
+  const obs=document.getElementById('ev-obs').value.trim();
+  const dia=new Date(data+'T12:00:00Z');
+  if(!nome){showToast('Digite o nome do paciente.','warn');return;}
+  if(!/^\d{4}-\d\d-\d\d$/.test(data)||!Number.isFinite(dia.getTime())||dia.toISOString().slice(0,10)!==data){showToast('Escolha uma data válida.','warn');return;}
+  const profId=document.getElementById('ev-prof').value;
+  const prof=profId?profissionais.find(p=>String(p.id)===String(profId)):null;
+  if(profId&&!prof){showToast('O profissional selecionado não está disponível nesta clínica.','warn');return;}
 
-  const profId = document.getElementById('ev-prof').value;
-  const prof = profId ? profissionais.find(p=>p.id==profId) : null;
-
-  const antes = JSON.stringify(v); // pra reverter em memória se o save falhar
-  v.pacienteNome = nome;
-  v.itens = itens;
-  v.subtotal = subtotal;
-  v.desconto = desconto;
-  v.total = total;
-  v.obs = obs;
-  v.profissional_id = prof ? prof.id : null;
-  v.profissional_nome = prof ? prof.nome : '';
-  // Mantém hora original, só troca a data (evita perder o horário do lançamento).
-  const horaOriginal = (v.data||'').slice(10) || 'T12:00:00.000Z';
-  v.data = data + horaOriginal;
-
+  const before={...v};
+  v.pacienteNome=nome;
+  v.obs=obs;
+  v.profissional_id=prof?.id??null;
+  v.profissional_nome=prof?.nome||'';
+  v.data=data+((v.data||'').slice(10)||'T12:00:00.000Z');
   showLoading(true);
-  const _eEdit = await saveFinanceiro();
+  const err=await saveFinanceiro();
   showLoading(false);
-  if(_eEdit){
-    Object.assign(v, JSON.parse(antes));
-    showToast('Erro ao salvar: '+_eEdit.message,'error');
+  if(err){
+    _rwFinRestoreSale(v,before);
+    showToast('Erro ao salvar: '+err.message,'error');
     return;
   }
-  logAtividade('Venda editada', `${nome} — ${fmtBRL(total)}`);
+  if(!same()) return;
+  logAtividade('Dados da venda corrigidos',nome);
   closeModal('modal-editar-venda');
   renderVendas();
   if(typeof renderFinanceiroDash==='function' && document.getElementById('tab-financeiro')?.style.display!=='none') renderFinanceiroDash();
-  showToast('Venda atualizada!');
+  showToast('Dados da venda atualizados. Valores preservados.');
 }
 
 async function excluirVenda(id){
+  return _rwFinSaleAction(id,()=>_excluirVendaGuarded(id));
+}
+async function _excluirVendaGuarded(id){
   const v=vendas.find(x=>x.id===id); if(!v) return;
-  const msg = v.status==='finalizada'?'Venda finalizada — excluir NÃO devolve o estoque (cancele antes). Excluir mesmo assim?':'Excluir este registro?';
-  if(!confirm(msg)) return;
-  vendas=vendas.filter(x=>x.id!==id);
+  if(v.status==='finalizada') { showToast('Cancele a venda antes de excluí-la, para conferir a devolução da baixa.','warn');return; }
+  if(!confirm('Excluir este registro?')) return;
+  const idx=vendas.indexOf(v);
+  vendas.splice(idx,1);
   showLoading(true); const _eVE=await saveFinanceiro(); showLoading(false);
+  if(_eVE){vendas.splice(Math.min(idx,vendas.length),0,v);showToast('Erro ao excluir: '+_eVE.message,'error');}
   renderVendas();
   if(!_eVE) showToast('Excluído.');
 }
@@ -9570,9 +9691,24 @@ async function _vrFinalizarMobile(){
   };
   vendas.push(venda);
 
+  // Usa o saveFinanceiro() central (mesmo lock/proteção contra corrida das
+  // outras telas) em vez de reimplementar o upsert aqui — essa cópia usava
+  // .select(...).single() pra decidir update-ou-insert, o que quebra (e
+  // silenciosamente recomeça do zero) se por qualquer motivo já existirem
+  // duas linhas de financeiro_config pra mesma clínica.
+  const saveErr = await saveFinanceiro();
+
+  if(saveErr){
+    vendas = vendas.filter(row=>row!==venda);
+    devolverEstoque(consumoAplicado);
+    showLoading(false);
+    showToast('Erro ao finalizar venda: '+saveErr.message,'error');
+    return;
+  }
+
   let avisoAtendimentoMobile = '';
   if(pacId){
-    const descProcs = vrCarrinho.map(i=>`${i.nome}${i.qtd>1?' (×'+i.qtd+')':''}`).join(', ');
+    const descProcs = venda.itens.map(i=>`${i.nome}${i.qtd>1?' (×'+i.qtd+')':''}`).join(', ');
     const { error: errAt } = await _sb.from('atendimentos_odonto').insert([{
       clinica_id:clinicaId, paciente_id:pacId, data:hoje(),
       procedimentos:descProcs, obs:obs||'Venda rápida',
@@ -9584,21 +9720,6 @@ async function _vrFinalizarMobile(){
     }
   }
 
-  // Usa o saveFinanceiro() central (mesmo lock/proteção contra corrida das
-  // outras telas) em vez de reimplementar o upsert aqui — essa cópia usava
-  // .select(...).single() pra decidir update-ou-insert, o que quebra (e
-  // silenciosamente recomeça do zero) se por qualquer motivo já existirem
-  // duas linhas de financeiro_config pra mesma clínica.
-  const saveErr = await saveFinanceiro();
-
-  if(saveErr){
-    vendas.pop();
-    devolverEstoque(consumoAplicado);
-    nextVendaId--;
-    showLoading(false);
-    showToast('Erro ao finalizar venda: '+saveErr.message,'error');
-    return;
-  }
 
   showLoading(false);
   vrCarrinho=[];
@@ -9949,10 +10070,27 @@ async function _vrFinalizar(){
   };
   vendas.push(venda);
 
+  // Salva tudo (estoque + venda) atomicamente. Usa o saveFinanceiro()
+  // central (mesmo lock/proteção contra corrida das outras telas) em vez de
+  // reimplementar o upsert aqui — essa cópia usava .select(...).single()
+  // pra decidir update-ou-insert, o que quebra (e silenciosamente recomeça
+  // do zero) se por qualquer motivo já existirem duas linhas de
+  // financeiro_config pra mesma clínica.
+  const saveErr = await saveFinanceiro();
+
+  if(saveErr){
+    // ROLLBACK: desfaz venda e estoque na memória para não ficar inconsistente
+    vendas = vendas.filter(row=>row!==venda);
+    devolverEstoque(consumoAplicado);
+    showLoading(false);
+    showToast('Erro ao finalizar venda: '+saveErr.message,'error');
+    return;
+  }
+
   // Registra atendimento no histórico do paciente (se vinculado)
   let avisoAtendimento = '';
   if(pacId){
-    const descProcs = vrCarrinho.map(i=>`${i.nome}${i.qtd>1?' (×'+i.qtd+')':''}`).join(', ');
+    const descProcs = venda.itens.map(i=>`${i.nome}${i.qtd>1?' (×'+i.qtd+')':''}`).join(', ');
     const { error: errAt } = await _sb.from('atendimentos_odonto').insert([{
       clinica_id:clinicaId, paciente_id:pacId,
       data:hoje(), procedimentos:descProcs, obs:'Venda rápida',
@@ -9965,23 +10103,6 @@ async function _vrFinalizar(){
     }
   }
 
-  // Salva tudo (estoque + venda) atomicamente. Usa o saveFinanceiro()
-  // central (mesmo lock/proteção contra corrida das outras telas) em vez de
-  // reimplementar o upsert aqui — essa cópia usava .select(...).single()
-  // pra decidir update-ou-insert, o que quebra (e silenciosamente recomeça
-  // do zero) se por qualquer motivo já existirem duas linhas de
-  // financeiro_config pra mesma clínica.
-  const saveErr = await saveFinanceiro();
-
-  if(saveErr){
-    // ROLLBACK: desfaz venda e estoque na memória para não ficar inconsistente
-    vendas.pop();
-    devolverEstoque(consumoAplicado);
-    nextVendaId--;
-    showLoading(false);
-    showToast('Erro ao finalizar venda: '+saveErr.message,'error');
-    return;
-  }
 
   showLoading(false);
 
@@ -10071,46 +10192,44 @@ function pacTogglePlanForm(){
 }
 
 // Sobrescreve pacSalvarPlano para usar múltiplos dentes
+let _rwPlanoFormSaving=false;
 async function pacSalvarPlano(pacId){
-  const dentesVal = document.getElementById('pac-plan-dente')?.value || '';
-  const face  = document.getElementById('pac-plan-face')?.value || '–';
-  const proc  = document.getElementById('pac-plan-proc')?.value;
-  const valorUnit = (document.getElementById('pac-plan-valor')?.value || '0').replace(',','.');
-  const desc  = document.getElementById('pac-plan-desc')?.value.trim() || '';
-  if(!dentesVal){ showToast('Selecione pelo menos um dente.','warn'); return; }
-  if(!proc){ showToast('Selecione o procedimento.','warn'); return; }
-  const dentes = dentesVal.split(',').filter(Boolean);
-  const qtd = dentes.length;
-  const valorTotal = (parseFloat(valorUnit) * qtd).toFixed(2).replace('.',',');
-  showLoading(true);
-  let error;
-  if(pacPlanoEditId){
-    ({ error } = await _sb.from('plano_tratamento').update({
-      dente: dentesVal, face, procedimento:proc,
-      valor: valorTotal, valor_unit: valorUnit,
-      quantidade_dentes: qtd, descricao:desc
-    }).eq('id',pacPlanoEditId));
-    if(!error){
-      pacPlanoList = pacPlanoList.map(i=> i.id===pacPlanoEditId
-        ? {...i,dente:dentesVal,face,procedimento:proc,valor:valorTotal,valor_unit:valorUnit,quantidade_dentes:qtd,descricao:desc}
-        : i);
-    }
-  } else {
-    const { data:novo, error:e } = await _sb.from('plano_tratamento').insert([{
-      clinica_id:clinicaId, paciente_id:pacId,
-      dente:dentesVal, face, procedimento:proc,
-      valor:valorTotal, valor_unit:valorUnit,
-      quantidade_dentes:qtd, descricao:desc, status:'pendente'
-    }]).select().single();
-    error = e;
-    if(!error) pacPlanoList.unshift(novo);
+  const cid=clinicaId,uid=currentUser?.id,editId=pacPlanoEditId,form=document.getElementById('pac-plan-form');
+  const current=()=>_rwPlanoCurrent(cid,uid,pacId);
+  if(!current()||_rwPlanoFormSaving||!form||form.style.display==='none')return;
+  const val=id=>document.getElementById(id)?.value?.trim()||'';
+  const dentes=val('pac-plan-dente').split(',').map(x=>x.trim()).filter(Boolean);
+  const proc=val('pac-plan-proc'),raw=val('pac-plan-valor');
+  if(!dentes.length||new Set(dentes).size!==dentes.length||!dentes.every(n=>/^([1-4][1-8]|[5-8][1-5])$/.test(n))){
+    showToast('Selecione dentes válidos, sem duplicar.','warn');return;
   }
-  showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  pacTogglePlanForm();
-  pacRenderPlanoResumo();
-  pacRenderPlanoLista();
-  showToast('Salvo no plano!');
+  if(!proc){showToast('Selecione o procedimento.','warn');return;}
+  if(!/^\d+(?:[.,]\d{1,2})?$/.test(raw)||!Number.isFinite(Number(raw.replace(',','.')))){
+    showToast('Informe um valor unitário válido.','warn');return;
+  }
+  if(editId&&!pacPlanoList.some(i=>i.id===editId&&String(i.paciente_id)===String(pacId)&&String(i.clinica_id)===String(cid)&&i.status==='pendente')){
+    showToast('Só é possível editar um item pendente da ficha atual.','warn');return;
+  }
+  const valorUnit=raw.replace(',','.'),qtd=dentes.length;
+  // Mantém a mesma fórmula e o valor informado; não consulta/recalcula o catálogo.
+  const total=parseFloat(valorUnit)*qtd;
+  if(!Number.isFinite(total)||total>Number.MAX_SAFE_INTEGER/100){showToast('O valor informado é muito alto.','warn');return;}
+  const payload={dente:dentes.join(','),face:val('pac-plan-face')||'–',procedimento:proc,valor:total.toFixed(2).replace('.',','),valor_unit:valorUnit,quantidade_dentes:qtd,descricao:val('pac-plan-desc')};
+  _rwPlanoFormSaving=true; showLoading(true);
+  try{
+    const tab=_sb.from('plano_tratamento');
+    const q=editId?tab.update(payload).eq('id',editId).eq('clinica_id',cid).eq('paciente_id',pacId).eq('status','pendente'):tab.insert([{...payload,clinica_id:cid,paciente_id:pacId,status:'pendente'}]);
+    const {data,error}=await q.select().single();
+    if(!current())return;
+    if(error||!data?.id||String(data.paciente_id)!==String(pacId)||String(data.clinica_id)!==String(cid)){
+      showToast('Não foi possível confirmar a gravação do plano. Confira a lista antes de tentar de novo.','error');return;
+    }
+    if(editId)pacPlanoList=pacPlanoList.map(i=>i.id===editId?data:i);
+    else pacPlanoList.unshift(data);
+    if(document.getElementById('pac-plan-form')===form&&pacPlanoEditId===editId)pacTogglePlanForm();
+    pacRenderPlanoResumo();pacRenderPlanoLista();showToast('Salvo no plano!');
+  }catch(e){if(current())showToast('Não foi possível confirmar a gravação do plano. Confira a lista antes de tentar de novo.','error');}
+  finally{_rwPlanoFormSaving=false;showLoading(false);}
 }
 
 // Sobrescreve pacEditarPlano para carregar múltiplos dentes
@@ -10505,40 +10624,21 @@ function pacOdontoUpsertItemOrc(proc, dente, faces){
 }
 
 function pacOdontoAddOrc(){
-  // Tenta de todas as formas encontrar o procedimento
-  let proc = null;
-
-  // 0. Pela variável de seleção (mais confiável)
-  if(pacOdontoOrcSelProc && pacOdontoOrcSelProc.id){
-    proc = procs.find(p=>p.id===pacOdontoOrcSelProc.id);
-  }
-
-  // 1. Pelo hidden input
-  if(!proc){
-    const hidVal = parseInt(document.getElementById('pac-odonto-orc-proc')?.value||'0');
-    if(hidVal) proc = procs.find(p=>p.id===hidVal) || procs.find(p=>String(p.id)===String(hidVal));
-  }
-
-  // 2. Pelo texto da busca
-  if(!proc){
-    const txt = (document.getElementById('pac-odonto-orc-search')?.value||'').trim().toLowerCase();
-    if(txt) proc = procs.find(p=>p.nome.toLowerCase()===txt) || procs.find(p=>p.nome.toLowerCase().includes(txt));
-  }
-
-  // 3. Pelo nome exibido no sel-nome
-  if(!proc){
-    const nm = (document.getElementById('pac-odonto-orc-sel-nome')?.textContent||'').split(' — ')[0].trim();
-    if(nm) proc = procs.find(p=>p.nome===nm);
-  }
-
+  if(!_financeiroCarregado||!selectedPatientId) return;
+  if(_rwOdontoQuoteBusy.has(String(clinicaId)+'|'+String(selectedPatientId))) return;
+  const pick=pacOdontoOrcSelProc;
+  const field=document.getElementById('pac-odonto-orc-search');
+  const proc=pick && pick.scope===String(clinicaId)+'|'+String(selectedPatientId) && field?.value.trim()===pick.nome
+    ? procs.find(p=>p.id===pick.id&&p.nome===pick.nome&&p.ativo!==false) : null;
   if(!proc){
     showToast('Selecione um procedimento na lista antes de adicionar.','warn');
-    // Abre o dropdown para ajudar
     pacOdontoFiltrarProcs();
-    document.getElementById('pac-odonto-orc-dropdown').style.display='block';
     return;
   }
-
+  if(proc.precoFinal==null||proc.precoFinal===''||!Number.isFinite(Number(proc.precoFinal))||Number(proc.precoFinal)<0||Number(proc.precoFinal)!==Number(pick.preco)){
+    showToast('Valor cadastrado indisponível ou alterado. Selecione novamente o procedimento.','warn');
+    return;
+  }
   // Recolagem de braquete tem preço variável conforme o tipo de aparelho do paciente —
   // abre o modal de seleção em vez de adicionar direto com o preço fixo do procedimento.
   // Mesma detecção usada no resto do sistema (catálogo atual não tem mais "braquete"/
@@ -10550,7 +10650,7 @@ function pacOdontoAddOrc(){
   }
 
   const tipo = getTipoCobranca(proc.id);
-  const preco = proc.precoFinal||0;
+  const preco = Number(proc.precoFinal);
   const dentesAuto = tipo==='por_dente' ? dentesParaProcedimento(proc.nome) : [];
   const dentesStr = dentesAuto.join(',');
   const qtd = tipo==='global' ? 1 : Math.max(1, dentesAuto.length);
@@ -10640,16 +10740,27 @@ function pacOdontoLimparOrc(){
   pacOdontoRenderOrcLista();
 }
 
+const _rwOdontoQuoteBusy = new Set();
 async function pacOdontoSalvarOrc(){
+  const pacId=selectedPatientId, cid=clinicaId, key=String(cid)+'|'+String(pacId);
+  if(!_financeiroCarregado||!pacId||!cid||_rwOdontoQuoteBusy.has(key)) return;
+  if(_pacOdontoOrcPacId!=null&&String(_pacOdontoOrcPacId)!==String(pacId)){showToast('Confirme o paciente do orçamento.','warn');return;}
+  if(pacOdontoOrcList.some(it=>it.fromOdonto&&it.planoId)){showToast('Os itens já vinculados ao plano devem ser orçados pela aba Plano, para não duplicar.','warn');return;}
+  _rwOdontoQuoteBusy.add(key);
+  try {return await _pacOdontoSalvarOrcGuarded(pacId,cid);}
+  finally {_rwOdontoQuoteBusy.delete(key);}
+}
+async function _pacOdontoSalvarOrcGuarded(pacId,cid){
   if(!pacOdontoOrcList.length){ showToast('Adicione procedimentos ao orçamento.','warn'); return; }
-  const pacId = selectedPatientId;
+  const list=pacOdontoOrcList.slice();
+  if(list.some(it=>orcSemPrecoUnit(it)||!Number.isFinite(Number(it.total))||Number(it.total)<0)){showToast('Confira os valores salvos dos itens antes de orçar.','warn');return;}
   const pac = pacientes.find(p=>p.id===pacId);
-  const total = pacOdontoOrcList.reduce((a,it)=>a+it.total, 0);
+  const total = list.reduce((a,it)=>a+Number(it.total), 0);
   // Salva como orçamento em vendas
   const venda = {
     id: nextVendaId++, status:'orcamento', origem:'odontograma',
     pacienteId: pacId, pacienteNome: pac?.nome||'',
-    itens: pacOdontoOrcList.map(it=>({procId:it.procId,qtd:it.qtd,nome:it.nome,dente:it.dentes,descDente:'',faces:it.faces||'',precoUnit:it.precoUnit})),
+    itens: list.map(it=>({procId:it.procId,qtd:it.qtd,nome:it.nome,dente:it.dentes,descDente:'',faces:it.faces||'',precoUnit:it.precoUnit})),
     subtotal: parseFloat(total.toFixed(2)),
     desconto: 0, total: parseFloat(total.toFixed(2)),
     data: new Date().toISOString()
@@ -10662,16 +10773,31 @@ async function pacOdontoSalvarOrc(){
     showToast('Erro ao salvar orçamento: '+_eOdont.message,'error');
     return;
   }
-  pacOdontoOrcList = [];
-  pacOdontoRenderOrcLista();
+  if(clinicaId===cid && String(selectedPatientId)===String(pacId)){
+    const saved=new Set(list);
+    pacOdontoOrcList=pacOdontoOrcList.filter(it=>!saved.has(it));
+    pacOdontoRenderOrcLista();
+  }
   showToast('Orçamento salvo! Veja em Financeiro → Vendas.');
 }
 
 
 // ── WhatsApp Confirmação ──
+function rwAgendaPhone(value){
+  const raw=String(value||'').trim();
+  if(!/^\+?[0-9() .-]+$/.test(raw))return '';
+  const digits=raw.replace(/\D/g,''),br=/^[1-9]\d(?:[2-5]\d{7}|9\d{8})$/;
+  if(!raw.startsWith('+')&&br.test(digits))return '55'+digits;
+  return digits.startsWith('55')&&br.test(digits.slice(2))?digits:'';
+}
+function rwAgendaWhatsApp(id){
+  const a=agendamentos.find(x=>x.id===id&&rwAgendaClinic(x)&&rwAgendaActive(x));
+  if(!a)return;
+  enviarConfirmacaoWpp(a.telefone,a.nome,a.data,a.horario);
+}
 function enviarConfirmacaoWpp(tel, nome, data, horario, procedimento){
-  const num = tel.replace(/\D/g,'');
-  const numBR = num.startsWith('55') ? num : '55' + num;
+  const numBR=rwAgendaPhone(tel);
+  if(!numBR||!rwAgendaDate(data)||rwAgendaMinute(horario)==null){showToast('Confira o telefone e o horário antes de abrir o WhatsApp.','warn');return;}
   const [y,m,d] = data.split('-');
   const dataFmt = `${d}/${m}/${y}`;
   const clinica = clinicaData?.nome_cli || 'nossa clínica';
@@ -10683,9 +10809,9 @@ function enviarConfirmacaoWpp(tel, nome, data, horario, procedimento){
     if(mapsLink) locPart += '\n🗺️ *Como chegar:* ' + mapsLink;
     locPart += '\n';
   }
-  const msg = `Olá, ${_primeiroNome(nome)}! 😊\n\nTudo bem? Passando para confirmar o seu horário marcado conosco ${_prepClinica(clinica)}:\n\n📅 *Data:* ${dataFmt}\n⏰ *Horário:* ${horario}\n🦷 *Procedimento:* ${procedimento}${locPart}\n\nResponda *SIM* para confirmar ou nos avise caso precise remarcar — será um prazer encontrar o melhor horário pra você! 🙏`;
+  const msg = `Olá, ${_primeiroNome(nome)}! 😊\n\nTudo bem? Passando para confirmar o seu horário marcado conosco ${_prepClinica(clinica)}:\n\n📅 *Data:* ${dataFmt}\n⏰ *Horário:* ${String(horario).slice(0,5)}${locPart}\n\nResponda *SIM* para confirmar ou nos avise caso precise remarcar — será um prazer encontrar o melhor horário pra você! 🙏`;
   const url = `https://wa.me/${numBR}?text=${encodeURIComponent(msg)}`;
-  window.open(url, '_blank');
+  window.open(url,'_blank','noopener,noreferrer');
 }
 
 // ── WhatsApp Recall (retorno atrasado) ──
@@ -10880,7 +11006,7 @@ function homeAvaliacaoAutoPrompt(a){
 // ASSINATURA DIGITAL
 // ══════════════════════════════════════════════════════
 let signCanvas = null, signCtx = null, signDrawing = false;
-let signCallback = null;
+let signCallback = null, signGeneration=0;
 let signLastX = 0, signLastY = 0, signHasStrokes = false;
 
 let _signInited = false;
@@ -10899,14 +11025,14 @@ function initSignCanvas(){
   _signInited = true;
 
   // Mouse
-  signCanvas.addEventListener('mousedown', e=>{ signDrawing=true; signHasStrokes=true; const r=signCanvas.getBoundingClientRect(); signLastX=e.clientX-r.left; signLastY=e.clientY-r.top; });
-  signCanvas.addEventListener('mousemove', e=>{ if(!signDrawing) return; const r=signCanvas.getBoundingClientRect(); const x=e.clientX-r.left,y=e.clientY-r.top; signCtx.beginPath(); signCtx.moveTo(signLastX,signLastY); signCtx.lineTo(x,y); signCtx.stroke(); signLastX=x; signLastY=y; });
+  signCanvas.addEventListener('mousedown', e=>{ signDrawing=true; const r=signCanvas.getBoundingClientRect(); signLastX=e.clientX-r.left; signLastY=e.clientY-r.top; });
+  signCanvas.addEventListener('mousemove', e=>{ if(!signDrawing) return; const r=signCanvas.getBoundingClientRect(); const x=e.clientX-r.left,y=e.clientY-r.top; if(Math.hypot(x-signLastX,y-signLastY)<1)return;signHasStrokes=true;signCtx.beginPath(); signCtx.moveTo(signLastX,signLastY); signCtx.lineTo(x,y); signCtx.stroke(); signLastX=x; signLastY=y; });
   signCanvas.addEventListener('mouseup', ()=>signDrawing=false);
   signCanvas.addEventListener('mouseleave', ()=>signDrawing=false);
 
   // Touch
-  signCanvas.addEventListener('touchstart', e=>{ e.preventDefault(); signDrawing=true; signHasStrokes=true; const r=signCanvas.getBoundingClientRect(); const t=e.touches[0]; signLastX=t.clientX-r.left; signLastY=t.clientY-r.top; },{passive:false});
-  signCanvas.addEventListener('touchmove', e=>{ e.preventDefault(); if(!signDrawing) return; const r=signCanvas.getBoundingClientRect(); const t=e.touches[0]; const x=t.clientX-r.left,y=t.clientY-r.top; signCtx.beginPath(); signCtx.moveTo(signLastX,signLastY); signCtx.lineTo(x,y); signCtx.stroke(); signLastX=x; signLastY=y; },{passive:false});
+  signCanvas.addEventListener('touchstart', e=>{ e.preventDefault(); signDrawing=true; const r=signCanvas.getBoundingClientRect(); const t=e.touches[0]; signLastX=t.clientX-r.left; signLastY=t.clientY-r.top; },{passive:false});
+  signCanvas.addEventListener('touchmove', e=>{ e.preventDefault(); if(!signDrawing) return; const r=signCanvas.getBoundingClientRect(); const t=e.touches[0]; const x=t.clientX-r.left,y=t.clientY-r.top; if(Math.hypot(x-signLastX,y-signLastY)<1)return;signHasStrokes=true;signCtx.beginPath(); signCtx.moveTo(signLastX,signLastY); signCtx.lineTo(x,y); signCtx.stroke(); signLastX=x; signLastY=y; },{passive:false});
   signCanvas.addEventListener('touchend', ()=>signDrawing=false);
 }
 
@@ -10914,14 +11040,17 @@ function openSignModal(title, callback){
   const overlay = document.getElementById('sign-overlay');
   const titleEl = document.getElementById('sign-title');
   if(titleEl) titleEl.textContent = '✍️ ' + title;
-  overlay.classList.add('open');
-  signCallback = callback;
-  setTimeout(()=>{ initSignCanvas(); signClear(); }, 100);
+  if(!overlay)return;
+  const generation=++signGeneration;
+  overlay.style.display='flex';overlay.classList.add('open');
+  signCallback=callback;signDrawing=false;signHasStrokes=false;
+  requestAnimationFrame(()=>{if(generation!==signGeneration)return;initSignCanvas();signClear();});
 }
 
 function closeSignModal(){
-  document.getElementById('sign-overlay').classList.remove('open');
-  signDrawing = false;
+  const overlay=document.getElementById('sign-overlay');
+  if(overlay){overlay.classList.remove('open');overlay.style.display='none';}
+  signGeneration++;signCallback=null;signDrawing=false;signHasStrokes=false;
 }
 
 function signClear(){
@@ -10935,80 +11064,55 @@ function signIsEmpty(){
 
 function signConfirm(){
   if(signIsEmpty()){ showToast('Por favor, faça sua assinatura antes de confirmar.','warn'); return; }
-  const dataUrl = signCanvas.toDataURL('image/png');
+  const callback=signCallback,dataUrl=signCanvas?.toDataURL('image/png');
   closeSignModal();
-  if(signCallback) signCallback(dataUrl);
+  if(callback&&dataUrl) Promise.resolve().then(()=>callback(dataUrl)).catch(()=>showToast('Não foi possível salvar a assinatura.','error'));
   // Re-render é feito pelo _refreshSignArea dentro de cada callback de assinatura
 }
 
 // Armazena assinaturas por atendimento (em memória + salva no prontuário)
 const assinaturasAtend = {}; // { atendId: { paciente: dataUrl, profissional: dataUrl } }
 
-function getSignKey(pacId, atendId){ return `${pacId}_${atendId}`; }
+function getSignKey(pacId, atendId){ return `${clinicaId}_${pacId}_${atendId}`; }
 
-function abrirAssinaturaPaciente(pacId, atendId, nomeAtend){
-  const key = getSignKey(pacId, atendId);
-  openSignModal(`Assinatura do Paciente — ${nomeAtend}`, (dataUrl)=>{
-    if(!assinaturasAtend[key]) assinaturasAtend[key] = {};
-    assinaturasAtend[key].paciente = dataUrl;
-    showToast('Assinatura do paciente salva!');
-    _refreshSignArea(pacId, atendId, nomeAtend);
-    salvarAssinaturas(pacId, atendId);
+function abrirAssinaturaPaciente(pacId, atendId){rwAbrirAssinaturaAtend(pacId,atendId,'paciente');}
+function abrirAssinaturaProfissional(pacId, atendId){rwAbrirAssinaturaAtend(pacId,atendId,'profissional');}
+function rwAbrirAssinaturaAtend(pacId,atendId,role){
+  const p=pacientes.find(x=>x.id===pacId),atend=pacProcsList.find(x=>x.id===atendId&&String(x.paciente_id)===String(pacId));
+  const cid=clinicaId,uid=currentUser?.id,t=window.RWTermo;
+  const owner=document.getElementById('pac-proc-lista');
+  if(!p||!atend||!owner||!cid||!uid||selectedPatientId!==pacId||!t)return;
+  const prof=profissionais.find(v=>String(v.id)===String(atend.profissional_id));
+  if(role==='profissional'&&!(prof?.nome||atend.profissional_nome)){showToast('Este atendimento não tem profissional identificado.','warn');return;}
+  if(role==='paciente'&&(!p.nascimento||calcIdade(p.nascimento)<18)){showToast('Confirme o paciente ou responsável pelo fluxo do termo.','warn');return;}
+  const label=role==='paciente'?p.nome:prof?.nome||atend.profissional_nome;
+  openSignModal('Assinatura '+(role==='paciente'?'do paciente':'do profissional')+' — '+label,async image=>{
+    const active=()=>owner.isConnected&&selectedPatientId===pacId&&clinicaId===cid&&currentUser?.id===uid;
+    if(!active()||!t.png(image))return;
+    const query=()=>_sb.from('atendimentos_odonto').select('id,assinaturas,rw_doc_rev').eq('clinica_id',cid).eq('paciente_id',pacId).eq('id',atendId);
+    try{
+      const result=await query().maybeSingle();
+      if(!active()||result.error||!result.data)throw Error('Registro indisponível.');
+      const raw=result.data.assinaturas??null,sigs=t.parsed(raw);
+      if(sigs[role])throw Error('Este papel já tem uma assinatura registrada. A assinatura anterior foi preservada.');
+      const merged={...sigs,[role]:image},payload=typeof raw==='object'&&raw!==null?merged:JSON.stringify(merged);
+      let q=_sb.from('atendimentos_odonto').update({assinaturas:payload}).eq('clinica_id',cid).eq('paciente_id',pacId).eq('id',atendId);
+      q=q.eq('rw_doc_rev',rwDocRevision(result.data));
+      const saved=await q.select('id,assinaturas').maybeSingle();
+      if(saved.error||!saved.data)throw Error('Gravação não confirmada. Reabra o atendimento antes de tentar novamente.');
+      const confirmed=t.parsed(saved.data.assinaturas);
+      if(confirmed[role]!==image)throw Error('A assinatura não pôde ser confirmada.');
+      atend.assinaturas=saved.data.assinaturas;
+      if(active()){assinaturasAtend[getSignKey(pacId,atendId)]=confirmed;pacRenderProcLista();showToast('Assinatura registrada.');}
+    }catch(e){if(active())showToast(e.message,'error');}
   });
-}
-
-function abrirAssinaturaProfissional(pacId, atendId, nomeAtend){
-  const key = getSignKey(pacId, atendId);
-  openSignModal(`Assinatura do Profissional — ${nomeAtend}`, (dataUrl)=>{
-    if(!assinaturasAtend[key]) assinaturasAtend[key] = {};
-    assinaturasAtend[key].profissional = dataUrl;
-    showToast('Assinatura do profissional salva!');
-    _refreshSignArea(pacId, atendId, nomeAtend);
-    salvarAssinaturas(pacId, atendId);
-  });
-}
-
-function _refreshSignArea(pacId, atendId, nomeAtend){
-  // Atualiza o HTML da área de assinatura imediatamente no DOM sem recarregar tudo
-  const atend = pacProcsList.find(a => a.id === atendId);
-  const prof = atend ? profissionais.find(p=>p.id==atend.profissional_id) : null;
-  const profNome = prof?.nome || atend?.profissional_nome || '';
-  const profCro  = prof?.cro || '';
-  const newHtml = renderSignArea(pacId, atendId, nomeAtend, profNome, profCro);
-  // Encontra o container da assinatura dentro do card correto
-  const lista = document.getElementById('pac-proc-lista');
-  if(!lista) return;
-  const cards = lista.querySelectorAll('.atend-card');
-  cards.forEach(card => {
-    // Identifica o card pelo botão de assinatura que tem o atendId
-    if(card.innerHTML.includes(`abrirAssinaturaPaciente(${pacId},${atendId},`)){
-      const signDiv = card.querySelector('[data-sign-area]');
-      if(signDiv){
-        signDiv.outerHTML = newHtml;
-      } else {
-        // Fallback: re-render full list
-        pacRenderProcLista();
-      }
-    }
-  });
-}
-
-async function salvarAssinaturas(pacId, atendId){
-  const key = getSignKey(pacId, atendId);
-  const sigs = assinaturasAtend[key] || {};
-  const sigJson = JSON.stringify(sigs);
-  showLoading(true);
-  const { error } = await _sb.from('atendimentos_odonto').update({ assinaturas: sigJson }).eq('id', atendId).eq('clinica_id', clinicaId);
-  showLoading(false);
-  if(error){ showToast('Erro ao salvar assinatura: '+error.message,'error'); console.error(error); }
-  else { showToast('Assinatura salva!'); }
 }
 
 function renderSignArea(pacId, atendId, nomeAtend, profNome, profCro, sigExist){
   const key = getSignKey(pacId, atendId);
   const sigs = assinaturasAtend[key] || sigExist || {};
-  const pacSig = sigs.paciente;
-  const profSig = sigs.profissional;
+  const pacSig = window.RWTermo?.png(sigs.paciente)?sigs.paciente:null;
+  const profSig = window.RWTermo?.png(sigs.profissional)?sigs.profissional:null;
 
   return `<div data-sign-area="1" style="border:1.5px solid var(--rose-light);border-radius:12px;padding:14px;margin-top:10px;background:#fdfaf9;">
     <div style="font-size:12px;font-weight:700;color:var(--rose-dark);margin-bottom:10px;text-transform:uppercase;letter-spacing:.5px;">✍️ Assinaturas</div>
@@ -11018,18 +11122,18 @@ function renderSignArea(pacId, atendId, nomeAtend, profNome, profCro, sigExist){
         <div class="sign-preview" style="min-height:60px;">
           ${pacSig ? `<img src="${pacSig}" style="max-height:55px;"/>` : '<span style="font-size:11px;color:var(--rose-text);">Sem assinatura</span>'}
         </div>
-        <button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaPaciente(${pacId},${atendId},'${escapeJsAttr(nomeAtend)}')">
+        ${!pacSig?`<button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaPaciente(${pacId},${atendId},'${escapeJsAttr(nomeAtend)}')">
           <i class="ti ti-signature"></i> ${pacSig ? 'Reassinar' : 'Assinar'}
-        </button>
+        </button>`:''}
       </div>
       <div>
         <div style="font-size:11px;color:var(--rose-text);margin-bottom:6px;">Profissional</div>
         <div class="sign-preview" style="min-height:60px;">
           ${profSig ? `<img src="${profSig}" style="max-height:55px;"/>` : '<span style="font-size:11px;color:var(--rose-text);">Sem assinatura</span>'}
         </div>
-        <button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaProfissional(${pacId},${atendId},'${escapeJsAttr(nomeAtend)}')">
+        ${!profSig?`<button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaProfissional(${pacId},${atendId},'${escapeJsAttr(nomeAtend)}')">
           <i class="ti ti-signature"></i> ${profSig ? 'Reassinar' : 'Assinar'}
-        </button>
+        </button>`:''}
         ${profNome ? `<div style="font-size:10px;color:var(--rose-text);margin-top:4px;text-align:center;">${escapeHtml(profNome)}${profCro?' · '+escapeHtml(profCro):''}</div>` : ''}
       </div>
     </div>
@@ -11037,59 +11141,38 @@ function renderSignArea(pacId, atendId, nomeAtend, profNome, profCro, sigExist){
 }
 
 // ── ASSINATURA DIGITAL — ANAMNESE ──
-const assinaturasAnamnese = {}; // { pacId: { paciente: dataUrl, profissional: dataUrl } }
-
-function abrirAssinaturaPacienteAnamnese(pacId, nomePaciente){
-  openSignModal(`Assinatura do Paciente — ${nomePaciente}`, (dataUrl)=>{
-    if(!assinaturasAnamnese[pacId]) assinaturasAnamnese[pacId] = {};
-    assinaturasAnamnese[pacId].paciente = dataUrl;
-    showToast('Assinatura do paciente salva!');
-    _refreshAnamneseSignArea(pacId, nomePaciente);
-    salvarAssinaturasAnamnese(pacId);
+function abrirAssinaturaPacienteAnamnese(pacId){rwAssinarAnamnese(pacId,'paciente');}
+function abrirAssinaturaProfissionalAnamnese(pacId){rwAssinarAnamnese(pacId,'profissional');}
+function rwAssinarAnamnese(pacId,role){
+  const p=pacientes.find(v=>v.id===pacId),owner=document.getElementById('pac-aba-anamnese');
+  const t=window.RWTermo,cid=clinicaId,uid=currentUser?.id;
+  if(!p||!p.anamnese||!Object.keys(p.anamnese).length||!rwTermoScope(pacId)||!owner||!t){showToast('Salve a anamnese antes de assinar.','warn');return;}
+  const prof=profissionais.find(pr=>String(pr.id)===String(p.anamnese.profissionalId));
+  if(role==='profissional'&&(!prof?.nome||!prof?.cro)){showToast('Cadastre o profissional responsável e CRO antes de assinar.','warn');return;}
+  if(role==='paciente'&&(!p.nascimento||calcIdade(p.nascimento)<18)){showToast('Confirme o paciente ou responsável pelo fluxo do termo.','warn');return;}
+  const baseline=JSON.stringify(p.anamnese);
+  openSignModal('Assinatura da anamnese — '+(role==='paciente'?p.nome:prof.nome),async image=>{
+    const active=()=>owner.isConnected&&rwTermoScope(pacId)&&cid===clinicaId&&uid===currentUser?.id;
+    if(!active()||!t.png(image))return;
+    try{
+      const read=await _sb.from('anamneses').select('dados,rw_doc_rev').eq('clinica_id',cid).eq('paciente_id',pacId).maybeSingle();
+      if(!active()||read.error||!read.data||JSON.stringify(read.data.dados)!==baseline)throw Error('A anamnese mudou ou ainda não está disponível para assinatura. Reabra o prontuário.');
+      const current=t.parsed(read.data.dados),sigs=t.parsed(current.assinaturas);
+      if(sigs[role])throw Error('Esta assinatura já existe. O registro anterior foi preservado.');
+      const dados={...current,assinaturas:{...sigs,[role]:image}};
+      const saved=await _sb.from('anamneses').update({dados}).eq('clinica_id',cid).eq('paciente_id',pacId)
+        .eq('rw_doc_rev',rwDocRevision(read.data)).select('dados').maybeSingle();
+      if(saved.error||saved.data?.dados?.assinaturas?.[role]!==image)throw Error('Não foi possível confirmar a gravação. Reabra a anamnese.');
+      p.anamnese=saved.data.dados;
+      if(active()){renderPatientDetail('anamnese');showToast('Assinatura registrada.');}
+    }catch(error){if(active())showToast(error.message,'error');}
   });
-}
-
-function abrirAssinaturaProfissionalAnamnese(pacId, nomePaciente){
-  openSignModal(`Assinatura do Profissional — ${nomePaciente}`, (dataUrl)=>{
-    if(!assinaturasAnamnese[pacId]) assinaturasAnamnese[pacId] = {};
-    assinaturasAnamnese[pacId].profissional = dataUrl;
-    showToast('Assinatura do profissional salva!');
-    _refreshAnamneseSignArea(pacId, nomePaciente);
-    salvarAssinaturasAnamnese(pacId);
-  });
-}
-
-function _refreshAnamneseSignArea(pacId, nomePaciente){
-  const p = pacientes.find(pt=>pt.id===pacId);
-  const prof = profissionais.find(pr=>pr.id==p?.anamnese?.profissionalId);
-  const newHtml = renderAnamneseSignArea(pacId, nomePaciente, prof?.nome||'', prof?.cro||'');
-  const container = document.getElementById('pac-aba-anamnese');
-  if(!container) return;
-  const signDiv = container.querySelector('[data-sign-area]');
-  if(signDiv){ signDiv.outerHTML = newHtml; }
-}
-
-async function salvarAssinaturasAnamnese(pacId){
-  const sigs = assinaturasAnamnese[pacId] || {};
-  const p = pacientes.find(pt=>pt.id===pacId);
-  if(!p) return;
-  const anamnese = { ...(p.anamnese||{}), assinaturas: sigs };
-  showLoading(true);
-  const { error: errAn } = await _sb.from('anamneses')
-    .upsert({ paciente_id: pacId, clinica_id: clinicaId, dados: anamnese }, { onConflict: 'paciente_id' });
-  if(errAn){
-    const { error: errPac } = await _sb.from('pacientes').update({ anamnese }).eq('id', pacId);
-    if(errPac){ showLoading(false); showToast('Erro ao salvar assinatura: '+errPac.message,'error'); return; }
-  }
-  showLoading(false);
-  p.anamnese = anamnese;
-  showToast('Assinatura salva!');
 }
 
 function renderAnamneseSignArea(pacId, nomePaciente, profNome, profCro, sigExist){
-  const sigs = assinaturasAnamnese[pacId] || sigExist || {};
-  const pacSig = sigs.paciente;
-  const profSig = sigs.profissional;
+  const sigs = sigExist || {};
+  const pacSig = window.RWTermo?.png(sigs.paciente)?sigs.paciente:null;
+  const profSig = window.RWTermo?.png(sigs.profissional)?sigs.profissional:null;
 
   return `<div data-sign-area="1" style="border:1.5px solid var(--rose-light);border-radius:12px;padding:14px;margin-top:14px;background:#fdfaf9;">
     <div style="font-size:12px;font-weight:700;color:var(--rose-dark);margin-bottom:10px;text-transform:uppercase;letter-spacing:.5px;">✍️ Assinaturas</div>
@@ -11099,107 +11182,160 @@ function renderAnamneseSignArea(pacId, nomePaciente, profNome, profCro, sigExist
         <div class="sign-preview" style="min-height:60px;">
           ${pacSig ? `<img src="${pacSig}" style="max-height:55px;"/>` : '<span style="font-size:11px;color:var(--rose-text);">Sem assinatura</span>'}
         </div>
-        <button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaPacienteAnamnese(${pacId},'${escapeJsAttr(nomePaciente)}')">
+        ${!pacSig?`<button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaPacienteAnamnese(${pacId},'${escapeJsAttr(nomePaciente)}')">
           <i class="ti ti-signature"></i> ${pacSig ? 'Reassinar' : 'Assinar'}
-        </button>
+        </button>`:''}
       </div>
       <div>
         <div style="font-size:11px;color:var(--rose-text);margin-bottom:6px;">Profissional</div>
         <div class="sign-preview" style="min-height:60px;">
           ${profSig ? `<img src="${profSig}" style="max-height:55px;"/>` : '<span style="font-size:11px;color:var(--rose-text);">Sem assinatura</span>'}
         </div>
-        <button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaProfissionalAnamnese(${pacId},'${escapeJsAttr(nomePaciente)}')">
+        ${!profSig?`<button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaProfissionalAnamnese(${pacId},'${escapeJsAttr(nomePaciente)}')">
           <i class="ti ti-signature"></i> ${profSig ? 'Reassinar' : 'Assinar'}
-        </button>
+        </button>`:''}
         ${profNome ? `<div style="font-size:10px;color:var(--rose-text);margin-top:4px;text-align:center;">${escapeHtml(profNome)}${profCro?' · '+escapeHtml(profCro):''}</div>` : ''}
       </div>
     </div>
   </div>`;
 }
 
-// ── ASSINATURA DIGITAL — TERMO DE CONSENTIMENTO ──
-const assinaturasTermo = {}; // { pacId: { paciente: dataUrl, profissional: dataUrl } }
-
-function abrirAssinaturaPacienteTermo(pacId, nomePaciente){
-  openSignModal(`Assinatura do Paciente — ${nomePaciente}`, (dataUrl)=>{
-    if(!assinaturasTermo[pacId]) assinaturasTermo[pacId] = {};
-    assinaturasTermo[pacId].paciente = dataUrl;
-    showToast('Assinatura do paciente salva!');
-    _refreshTermoSignArea(pacId, nomePaciente);
-    salvarAssinaturasTermo(pacId);
+// ── TERMO DE CONSENTIMENTO: versões e marcas manuscritas ──
+let rwTermoRascunho=null,rwTermoBusy=false;
+const rwTermoLabels={paciente:'Paciente',responsavel:'Responsável legal',profissional:'Profissional responsável'};
+function rwTermoScope(pacId){return selectedPatientId===pacId&&!!clinicaId&&!!currentUser?.id;}
+function rwDocRevision(row){
+ const value=row?.rw_doc_rev;
+ if(value===null||value===undefined||value===''||!Number.isSafeInteger(Number(value))||Number(value)<0)
+  throw Error('Não consegui confirmar a revisão do documento. Reabra o prontuário ou verifique a configuração do banco.');
+ return value;
+}
+function rwTermoRender(pacId){
+  const body=document.getElementById('rw-termo-versoes'),p=pacientes.find(v=>v.id===pacId),t=window.RWTermo;
+  if(!body||!p||!rwTermoScope(pacId)||!t)return;
+  let data;
+  try{data=t.parsed(p.termo_consentimento);}catch{body.textContent='Registro anterior incompatível. Nenhum dado foi alterado.';return;}
+  const versions=t.versions(data),curr=versions[versions.length-1],fresh=!curr||rwTermoRascunho===String(clinicaId)+'|'+pacId;
+  const e=escapeHtml, fmt=v=>v?new Date(v).toLocaleString('pt-BR'):'';
+  const person=s=>s&&typeof s==='object'?s:{};
+  const card=(role,sig)=>{
+    const safe=person(sig);
+    return '<div style="padding:8px;border:1px solid var(--rose-light);border-radius:8px;"><strong>'+e(rwTermoLabels[role])+'</strong> · '+e(safe.name||'Pendente')
+      +(t.png(safe.image)?'<br><img src="'+safe.image+'" alt="Traço manuscrito" style="max-height:48px;max-width:100%;background:white;"><p>'+e(fmt(safe.at))+'</p>':'')+'</div>';
+  };
+  const oldSigns=data.assinaturas||{};
+  const oldHtml=(oldSigns.paciente||oldSigns.profissional)?'<details style="margin:10px 0;"><summary>Registro anterior preservado · data '+e(data.data||'não registrada')+'</summary><p>Assinaturas antigas não estão vinculadas a uma versão congelada e não são transferidas para novos termos.</p>'
+    +['paciente','profissional'].map(role=>t.png(oldSigns[role])?card(role,{image:oldSigns[role],name:'Registro antigo'}):'').join('')+'</details>':'';
+  document.getElementById('rw-termo-modelo').hidden=!fresh;
+  let html='<div style="margin-top:12px;line-height:1.5;"><p><strong>Registro manuscrito no dispositivo.</strong> Não é certificação ICP-Brasil nem verifica, por si só, a identidade de quem assina.</p>'+oldHtml;
+  for(let i=versions.length-1;i>=0;i--){
+    const v=versions[i];if(!v?.patient||!v?.professional)continue;
+    const keys=[v.representative?'responsavel':'paciente','profissional'];
+    const signButtons=(!fresh&&i===versions.length-1)?keys.filter(role=>!v.signatures?.[role]).map(role=>'<button type="button" class="btn-secondary" data-rw-termo-sign="'+role+'">Assinar: '+rwTermoLabels[role]+'</button>').join(' '):'';
+    html+='<details style="margin:12px 0;border:1px solid var(--rose-light);border-radius:10px;padding:10px;"'+((!fresh&&v===curr)?' open':'')+'><summary>Versão '+(i+1)+' · '+e(v.date)+' · '+e(t.signatureStatus(v))+'</summary>'
+      +'<p><strong>'+e(v.patient.nome)+'</strong> · '+e(v.professional.nome)+' · CRO '+e(v.professional.cro)+'</p>'
+      +(v.representative?'<p>Responsável legal: '+e(v.representative.nome)+' · '+e(v.representative.vinculo)+'</p>':'')
+      +'<p><strong>Tratamento, riscos e alternativas apresentados</strong></p><p style="white-space:pre-wrap;overflow-wrap:anywhere;">'+e(v.plan)+'</p>'
+      +'<details><summary>Texto preservado</summary><p style="white-space:pre-wrap;overflow-wrap:anywhere;">'+e(v.text)+'</p></details>'
+      +keys.map(role=>card(role,v.signatures?.[role])).join('')
+      +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">'+signButtons
+      +'<button type="button" class="btn-secondary" data-rw-termo-pdf="'+i+'">Baixar cópia PDF</button></div></details>';
+  }
+  const idade=calcIdade(p.nascimento);
+  if(fresh){
+    const resp=ptParseNotas(p.notas).meta?.responsavel||{};
+    html+='<section id="rw-termo-draft" class="form-grid" style="margin:12px 0;">'
+      +'<div class="form-group"><label for="termo-profissional">Profissional responsável</label><select id="termo-profissional"><option value="">Selecione</option>'
+      +profissionais.map(pr=>'<option value="'+e(String(pr.id))+'">'+e(pr.nome)+(pr.cro?' · CRO '+e(pr.cro):'')+'</option>').join('')+'</select></div>'
+      +'<div class="form-group full"><label for="rw-termo-plano">Tratamento, alternativas e riscos apresentados</label><textarea id="rw-termo-plano" maxlength="5000" rows="4" placeholder="Descreva o caso e as informações explicadas ao paciente ou responsável. Não use o modelo geral sozinho."></textarea></div>'
+      +'<div class="form-group full"><label><input id="rw-termo-representado" type="checkbox" '+(idade!=null&&idade<18?'checked disabled':'')+'> Assinatura por responsável legal</label></div>'
+      +'<div id="rw-termo-representante" class="form-group full"'+(idade!=null&&idade<18?'':' hidden')+'>'
+      +'<label for="rw-termo-rep-nome">Nome do responsável legal</label><input id="rw-termo-rep-nome" maxlength="200" value="'+e(resp.nome||'')+'">'
+      +'<label for="rw-termo-rep-doc">Documento do responsável legal</label><input id="rw-termo-rep-doc" maxlength="45" value="'+e(resp.cpf||'')+'">'
+      +'<label for="rw-termo-rep-vinculo">Vínculo legal</label><input id="rw-termo-rep-vinculo" maxlength="100" value="'+e(resp.parentesco||'')+'"></div>'
+      +'<div class="form-group full"><label><input id="rw-termo-revisado" type="checkbox"> Confirmo que o texto e os detalhes deste caso foram apresentados e revisados.</label></div>'
+      +'<div class="form-group full"><button type="button" class="btn-primary" data-rw-termo-start>Registrar primeira assinatura</button></div></section>';
+  }else html+='<button type="button" class="btn-secondary" data-rw-termo-new>Preparar nova versão sem apagar anteriores</button>';
+  body.innerHTML=html+'</div>';
+  body.onchange=event=>{
+    const target=event.target;
+    if(target?.id==='rw-termo-representado')document.getElementById('rw-termo-representante').hidden=!target.checked;
+  };
+  body.onclick=event=>{
+    if(!rwTermoScope(pacId)||rwTermoBusy)return;
+    const b=event.target.closest('button');if(!b||!body.contains(b))return;
+    if(b.hasAttribute('data-rw-termo-new')){rwTermoRascunho=String(clinicaId)+'|'+pacId;rwTermoRender(pacId);return;}
+    if(b.hasAttribute('data-rw-termo-pdf')){rwTermoPdf(versions[Number(b.dataset.rwTermoPdf)]);return;}
+    if(b.dataset.rwTermoSign){rwTermoCapturar(pacId, curr,b.dataset.rwTermoSign,false);return;}
+    if(!b.hasAttribute('data-rw-termo-start'))return;
+    const get=id=>document.getElementById(id);
+    if(!p.nascimento||idade==null||!Number.isFinite(idade)){showToast('Confirme a data de nascimento do paciente antes de preparar o termo.','warn');return;}
+    if(!get('rw-termo-revisado')?.checked){showToast('Revise o documento antes de registrar a assinatura.','warn');return;}
+    const pr=profissionais.find(x=>String(x.id)===get('termo-profissional')?.value);
+    const representado=!!get('rw-termo-representado')?.checked;
+    try{
+      const version=t.newVersion({id:crypto.randomUUID(),createdAt:new Date().toISOString(),date:hoje(),text:get('rw-termo-modelo')?.innerText,
+        plan:get('rw-termo-plano')?.value,patient:p,professional:pr,clinic:{id:clinicaId,nome:clinicaData?.nome_cli},
+        representative:representado?{nome:get('rw-termo-rep-nome')?.value,doc:get('rw-termo-rep-doc')?.value,vinculo:get('rw-termo-rep-vinculo')?.value}:null});
+      rwTermoCapturar(pacId,version,representado?'responsavel':'paciente',true);
+    }catch(error){showToast(error.message,'warn');}
+  };
+}
+function rwTermoCapturar(pacId,version,role,starting){
+  if(!version||!rwTermoScope(pacId)||rwTermoBusy)return;
+  const p=pacientes.find(x=>x.id===pacId),uid=currentUser.id,cid=clinicaId,t=window.RWTermo;
+  const owner=document.getElementById('rw-termo-versoes');
+  const baseline=JSON.stringify(p?.termo_consentimento??null);
+  const label=role==='profissional'?version.professional.nome:role==='responsavel'?version.representative?.nome:version.patient.nome;
+  openSignModal(rwTermoLabels[role]+' — '+label,async image=>{
+    const active=()=>owner?.isConnected&&rwTermoScope(pacId)&&clinicaId===cid&&currentUser?.id===uid;
+    if(!active()||rwTermoBusy)return;
+    rwTermoBusy=true;
+    try{
+      const read=await _sb.from('pacientes').select('id,termo_consentimento,rw_doc_rev').eq('clinica_id',cid).eq('id',pacId).maybeSingle();
+      const before=read.data?.termo_consentimento??null;
+      if(!active()||read.error||!read.data||JSON.stringify(before)!==baseline)throw Error('O registro mudou ou não pôde ser carregado. Reabra o prontuário antes de assinar.');
+      const next=t.appendSignature(before,{version,role,image,actorId:uid,at:new Date().toISOString(),starting});
+      let q=_sb.from('pacientes').update({termo_consentimento:next}).eq('clinica_id',cid).eq('id',pacId);
+      q=q.eq('rw_doc_rev',rwDocRevision(read.data));
+      const result=await q.select('id,termo_consentimento').maybeSingle();
+      if(result.error||!result.data?.id)throw Error('Não foi possível confirmar a gravação. Nenhuma assinatura foi confirmada nesta tela.');
+      p.termo_consentimento=result.data.termo_consentimento;
+      if(!t.versions(t.parsed(result.data.termo_consentimento)).some(v=>v.id===version.id&&v.signatures?.[role]?.image===image))throw Error('A assinatura não pôde ser confirmada.');
+      if(active()){rwTermoRascunho=null;rwTermoRender(pacId);showToast('Assinatura registrada nesta versão.');}
+    }catch(error){if(active())showToast(error.message,'error');}
+    finally{rwTermoBusy=false;}
   });
 }
-
-function abrirAssinaturaProfissionalTermo(pacId, nomePaciente){
-  openSignModal(`Assinatura do Profissional — ${nomePaciente}`, (dataUrl)=>{
-    if(!assinaturasTermo[pacId]) assinaturasTermo[pacId] = {};
-    assinaturasTermo[pacId].profissional = dataUrl;
-    showToast('Assinatura do profissional salva!');
-    _refreshTermoSignArea(pacId, nomePaciente);
-    salvarAssinaturasTermo(pacId);
-  });
+function rwTermoPdf(version){
+  const Pdf=window.jspdf?.jsPDF,t=window.RWTermo;
+  if(!version||!Pdf){showToast('Gerador de PDF indisponível.','warn');return;}
+  try{
+    const pdf=new Pdf({unit:'mm',format:'a4'});
+    let y=16;
+    const page=needed=>{if(y+needed>278){pdf.addPage();y=16;}};
+    const line=(value,size=10)=>{
+      pdf.setFontSize(size);
+      for(const text of pdf.splitTextToSize(String(value??''),178)){page(5);pdf.text(text,16,y);y+=5;}
+      y+=3;
+    };
+    line('Termo de Consentimento Livre e Esclarecido',14);
+    line('Cópia da versão registrada em '+version.date+' · '+t.signatureStatus(version));
+    line('Paciente: '+version.patient.nome+' · Nascimento: '+version.patient.nascimento+(version.patient.cpf?' · CPF: '+version.patient.cpf:''));
+    line('Profissional: '+version.professional.nome+' · CRO: '+version.professional.cro);
+    if(version.representative)line('Responsável legal: '+version.representative.nome+' · '+version.representative.vinculo+' · Documento: '+version.representative.doc);
+    line('Clínica: '+version.clinic.nome);
+    line('Tratamento, riscos e alternativas apresentados: '+version.plan);
+    line(version.text);
+    line('Registro de assinatura manuscrita no dispositivo, sem certificação ICP-Brasil.');
+    for(const role of [version.representative?'responsavel':'paciente','profissional']){
+      const mark=version.signatures?.[role];
+      page(33);line(rwTermoLabels[role]+': '+(mark?.name||'sem assinatura')+(mark?.at?' · '+new Date(mark.at).toLocaleString('pt-BR'):''));
+      if(t.png(mark?.image)){let w=55,h=18;const props=pdf.getImageProperties(mark.image);if(props.width>0&&props.height>0){const ratio=props.width/props.height;w=Math.min(w,h*ratio);h=w/ratio;}page(h+4);pdf.addImage(mark.image,'PNG',16,y,w,h);y+=h+4;}
+    }
+    pdf.save('TCLE-'+version.date+'-'+version.id.slice(0,8)+'.pdf');
+  }catch{showToast('Não foi possível gerar a cópia completa do PDF.','error');}
 }
-
-function _refreshTermoSignArea(pacId, nomePaciente){
-  const p = pacientes.find(pt=>pt.id===pacId);
-  const prof = profissionais.find(pr=>pr.id==p?.termo_consentimento?.profissionalId);
-  const newHtml = renderTermoSignArea(pacId, nomePaciente, prof?.nome||'', prof?.cro||'');
-  const container = document.getElementById('pac-aba-termo');
-  if(!container) return;
-  const signDiv = container.querySelector('[data-sign-area]');
-  if(signDiv){ signDiv.outerHTML = newHtml; }
-}
-
-async function salvarAssinaturasTermo(pacId){
-  const sigs = assinaturasTermo[pacId] || {};
-  const p = pacientes.find(pt=>pt.id===pacId);
-  if(!p) return;
-  // Pega o profissional selecionado na tela, se o campo existir (fica fora
-  // do ar quando essa função é chamada de um contexto sem o formulário
-  // renderizado) — preserva o que já tava salvo nesse caso.
-  const profSelEl = document.getElementById('termo-profissional');
-  const profissionalId = profSelEl ? (parseInt(profSelEl.value)||null) : (p.termo_consentimento?.profissionalId||null);
-  const termo = { ...(p.termo_consentimento||{}), assinaturas: sigs, data: hoje(), profissionalId };
-  showLoading(true);
-  const { error } = await _sb.from('pacientes').update({ termo_consentimento: termo }).eq('id', pacId);
-  showLoading(false);
-  if(error){ showToast('Erro ao salvar assinatura: '+error.message,'error'); return; }
-  p.termo_consentimento = termo;
-  showToast('Assinatura salva!');
-}
-
-function renderTermoSignArea(pacId, nomePaciente, profNome, profCro, sigExist){
-  const sigs = assinaturasTermo[pacId] || sigExist || {};
-  const pacSig = sigs.paciente;
-  const profSig = sigs.profissional;
-
-  return `<div data-sign-area="1" style="border:1.5px solid var(--rose-light);border-radius:12px;padding:14px;margin-top:14px;background:#fdfaf9;">
-    <div style="font-size:12px;font-weight:700;color:var(--rose-dark);margin-bottom:10px;text-transform:uppercase;letter-spacing:.5px;">✍️ Assinaturas do Termo</div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-      <div>
-        <div style="font-size:11px;color:var(--rose-text);margin-bottom:6px;">Paciente</div>
-        <div class="sign-preview" style="min-height:60px;">
-          ${pacSig ? `<img src="${pacSig}" style="max-height:55px;"/>` : '<span style="font-size:11px;color:var(--rose-text);">Sem assinatura</span>'}
-        </div>
-        <button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaPacienteTermo(${pacId},'${escapeJsAttr(nomePaciente)}')">
-          <i class="ti ti-signature"></i> ${pacSig ? 'Reassinar' : 'Assinar'}
-        </button>
-      </div>
-      <div>
-        <div style="font-size:11px;color:var(--rose-text);margin-bottom:6px;">Profissional</div>
-        <div class="sign-preview" style="min-height:60px;">
-          ${profSig ? `<img src="${profSig}" style="max-height:55px;"/>` : '<span style="font-size:11px;color:var(--rose-text);">Sem assinatura</span>'}
-        </div>
-        <button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaProfissionalTermo(${pacId},'${escapeJsAttr(nomePaciente)}')">
-          <i class="ti ti-signature"></i> ${profSig ? 'Reassinar' : 'Assinar'}
-        </button>
-        ${profNome ? `<div style="font-size:10px;color:var(--rose-text);margin-top:4px;text-align:center;">${escapeHtml(profNome)}${profCro?' · '+escapeHtml(profCro):''}</div>` : ''}
-      </div>
-    </div>
-  </div>`;
-}
-
-
 
 // ══════════════════════════════════════════════════════
 // FLUXO ODONTOGRAMA → PLANO → ORÇAMENTOS → REALIZADOS
@@ -11207,10 +11343,17 @@ function renderTermoSignArea(pacId, nomePaciente, profNome, profCro, sigExist){
 
 // Salva orçamento rápido do odontograma e vai para Plano
 async function odontogramaSalvarEIrParaPlano(pacId){
-  const pid = pacId || selectedPatientId;
+  const pid=pacId||selectedPatientId,cid=clinicaId,key=String(cid)+'|'+String(pid);
+  if(!cid||!pid||_rwOdontoQuoteBusy.has(key)) return;
+  _rwOdontoQuoteBusy.add(key);
+  try{return await _odontogramaSalvarEIrParaPlanoGuarded(pid,cid);}
+  finally{_rwOdontoQuoteBusy.delete(key);}
+}
+async function _odontogramaSalvarEIrParaPlanoGuarded(pid,cid){
   if(!pid||String(pid)!==String(selectedPatientId)||(_pacOdontoOrcPacId!=null&&String(_pacOdontoOrcPacId)!==String(pid))){ showToast('Confirme o paciente do odontograma.','warn'); return; }
 
   // Transfere itens do orçamento rápido para o Plano de tratamento (banco de dados)
+  const same=()=>clinicaId===cid&&String(selectedPatientId)===String(pid);
   if(pacOdontoOrcList.length > 0){
     showLoading(true);
     // Achado em produção: quando o insert falhava (RLS, coluna faltando, queda
@@ -11221,9 +11364,11 @@ async function odontogramaSalvarEIrParaPlano(pacId){
     // aparece, e só sai da lista o que REALMENTE salvou — o resto continua ali
     // pra poder tentar de novo.
     const salvos = [], falhas = [], jaNoPlano = [];
-    for(const it of pacOdontoOrcList){
+    const list=pacOdontoOrcList.slice();
+    for(const it of list){
+      if(!same()){showLoading(false);return;}
       if(it.fromOdonto&&it.planoId){
-        const q=await _sb.from('plano_tratamento').select('id,status').eq('id',it.planoId).eq('clinica_id',clinicaId).eq('paciente_id',pid).maybeSingle();
+        const q=await _sb.from('plano_tratamento').select('id,status').eq('id',it.planoId).eq('clinica_id',cid).eq('paciente_id',pid).maybeSingle();
         if(q.error||!q.data||q.data.status==='cancelado'){falhas.push({it,msg:'Vínculo existente não confirmado; revise o plano.'});continue;}
         jaNoPlano.push(it);continue;
       }
@@ -11244,7 +11389,7 @@ async function odontogramaSalvarEIrParaPlano(pacId){
       if(jaExiste){ jaNoPlano.push(it); continue; }
 
       const base = {
-        clinica_id: clinicaId, paciente_id: pid,
+        clinica_id: cid, paciente_id: pid,
         dente: dentesStr, face: it.faces || '–',
         procedimento: it.nome, valor: valorStr,
         descricao: '', status: 'pendente'
@@ -11252,19 +11397,22 @@ async function odontogramaSalvarEIrParaPlano(pacId){
       let { data: novo, error } = await _sb.from('plano_tratamento')
         .insert([{ ...base, valor_unit: valorUnitStr }]).select().single();
 
-      if(error){
+      if(error && ['PGRST204','42703'].includes(error.code) && /valor_unit/i.test(error.message||'')){
         // Fallback: base sem valor_unit, caso a coluna não exista nesta tabela
         ({ data: novo, error } = await _sb.from('plano_tratamento')
           .insert([base]).select().single());
       }
 
+      if(!same()){showLoading(false);return;}
       if(!error && novo){ pacPlanoList.unshift(novo); salvos.push(it); }
       else { falhas.push({ it, msg: error?.message || 'erro desconhecido' }); }
     }
     showLoading(false);
 
     // Mantém na lista só o que não conseguiu salvar, pro usuário poder repetir
-    pacOdontoOrcList = falhas.map(f=>f.it);
+    if(!same()) return;
+    const saved=new Set([...salvos,...jaNoPlano]);
+    pacOdontoOrcList=pacOdontoOrcList.filter(it=>!saved.has(it));
 
     if(falhas.length){
       showToast(`Não consegui salvar ${falhas.length} procedimento(s) no plano: ${falhas[0].msg}. Eles continuam no orçamento rápido — tente de novo.`,'error');
@@ -11278,7 +11426,7 @@ async function odontogramaSalvarEIrParaPlano(pacId){
   }
 
   // Força seleção do paciente correto
-  selectedPatientId = pid;
+  if(!same()) return;
 
   // Vai para aba plano e ESPERA o plano carregar de fato do banco antes de
   // liberar a tela — antes havia um setTimeout fixo de 200ms que, em conexões
@@ -11288,6 +11436,7 @@ async function odontogramaSalvarEIrParaPlano(pacId){
   // orçamento recém-aprovado desaparecer.
   renderPatientDetail('plano');
   await pacCarregarPlano(pid);
+  if(!same()) return;
   const lista = document.getElementById('pac-plano-lista');
   if(lista) lista.scrollIntoView({behavior:'smooth',block:'start'});
 }
@@ -11704,13 +11853,20 @@ async function pacFinalizarVendaLista(vendaId, pacId){
 const _orcamentosFinalizando = new Set();
 async function pacFinalizarItensSelecionados(vendaId, pacId){
   if(_orcamentosFinalizando.has(vendaId)) return;
-  _orcamentosFinalizando.add(vendaId);
-  try { await _pacFinalizarItensSelecionados(vendaId, pacId); }
-  finally { _orcamentosFinalizando.delete(vendaId); }
+  return _rwFinSaleAction(vendaId,async()=>{
+    _orcamentosFinalizando.add(vendaId);
+    try { await _pacFinalizarItensSelecionados(vendaId, pacId); }
+    finally { _orcamentosFinalizando.delete(vendaId); }
+  });
 }
 async function _pacFinalizarItensSelecionados(vendaId, pacId){
   const v = vendas.find(x=>x.id===vendaId);
   if(!v || v.status!=='orcamento' || String(v.pacienteId)!==String(pacId)) return;
+  const cid=clinicaId;
+  if(!cid||String(pacId)!==String(selectedPatientId)) return;
+  if((v.pagamentos||[]).some(p=>Number(p?.valor)>0)){
+    showToast('Já há recebimento registrado neste orçamento. Revise os pagamentos antes de finalizar itens para não registrar em duplicidade.','warn'); return;
+  }
   if((v.itens||[]).some(orcSemPrecoUnit)){
     showToast('Este orçamento tem item sem valor unitário salvo. Confira o valor original antes de finalizar.','warn');
     return;
@@ -11740,6 +11896,8 @@ async function _pacFinalizarItensSelecionados(vendaId, pacId){
   const msgEntrada = temEntrada ? `\nEntrada: ${fmtBRL(entradaVal)} — Restante: ${fmtBRL(totalFinal-entradaVal)} (vai para aba Financeiro)` : '';
   if(!confirm(`Finalizar ${itensSel.length} item(ns) por ${fmtBRL(totalFinal)}?${msgEntrada}\n${itensRest.length>0?itensRest.length+' item(ns) ficará(ão) pendente(s) para a próxima visita.':''}`)) return;
 
+  const before={...v}, prevSel=_orcSel[vendaId], prevDesc=_orcDesc[vendaId];
+  let novaVenda=null;
   showLoading(true);
 
   // 2. Marca planoIds dos itens selecionados como 'realizado'
@@ -11753,12 +11911,6 @@ async function _pacFinalizarItensSelecionados(vendaId, pacId){
   // planoItemId (singular) em vez de planoIds — sem isso o item ficava
   // "aprovado" pra sempre no Plano mesmo após a venda ser finalizada.
   if(v.planoItemId && !planoIdsSel.includes(v.planoItemId)) planoIdsSel.push(v.planoItemId);
-  for(const pid of planoIdsSel){
-    const {error:_ePSel}=await _sb.from('plano_tratamento').update({status:'realizado'}).eq('id',pid);
-    if(_ePSel){ showLoading(false); showToast('Erro ao marcar item do plano: '+_ePSel.message,'error'); return; }
-    const pl = pacPlanoList.find(p=>p.id===pid);
-    if(pl) pl.status='realizado';
-  }
 
   const itensProc = itensSel.filter(i=>i.procId).map(i=>({procId:i.procId,qtd:i.qtd||1}));
   const consumo   = computeConsumo(itensProc);
@@ -11791,7 +11943,7 @@ async function _pacFinalizarItensSelecionados(vendaId, pacId){
     delete _orcDesc[vendaId];
   } else {
     // Cria nova venda finalizada só com os itens selecionados
-    const novaVenda = {
+    novaVenda = {
       id: nextVendaId++, status:'finalizada', origem: v.origem||'orcamento',
       formaPagamento: v.formaPagamento||'',
       pacienteId: pacId, pacienteNome: v.pacienteNome||'',
@@ -11826,7 +11978,26 @@ async function _pacFinalizarItensSelecionados(vendaId, pacId){
   }
 
   const _eFinSel=await saveFinanceiro();
-  if(_eFinSel){ showLoading(false); showToast('Erro ao finalizar itens: '+_eFinSel.message,'error'); return; }
+  if(_eFinSel){
+    if(novaVenda) vendas=vendas.filter(row=>row!==novaVenda);
+    devolverEstoque(aplicado);
+    _rwFinRestoreSale(v,before);
+    if(prevSel) _orcSel[vendaId]=prevSel;
+    if(prevDesc) _orcDesc[vendaId]=prevDesc;
+    showLoading(false);
+    showToast('Erro ao finalizar itens. Nenhum atendimento foi registrado: '+_eFinSel.message,'error');
+    return;
+  }
+  // Uma venda confirmada não é revertida silenciosamente se outro registro
+  // falhar. Escopo explícito e alerta para reconciliar o plano, sem repetir venda.
+  let falhaPlano = false;
+  for(const pid of new Set(planoIdsSel)){
+    const res=await _sb.from('plano_tratamento').update({status:'realizado'})
+      .eq('id',pid).eq('clinica_id',cid).eq('paciente_id',pacId).select('id').maybeSingle();
+    if(res.error||!res.data){ falhaPlano=true; continue; }
+    const pl=pacPlanoList.find(p=>p.id===pid);
+    if(pl&&clinicaId===cid&&String(selectedPatientId)===String(pacId)) pl.status='realizado';
+  }
 
   // 3. Cria atendimento para os itens finalizados
   const descProcs = itensSel.map(i=>{
@@ -11837,21 +12008,24 @@ async function _pacFinalizarItensSelecionados(vendaId, pacId){
     itensSel.flatMap(i=>(i.dente||'').split(',').filter(Boolean).map(d=>({dente:parseInt(d),procedimento:i.nome,...(i.faces?{faces:i.faces}:{})})))
   );
   const {data:novoAtend,error:eAtend} = await _sb.from('atendimentos_odonto').insert([{
-    clinica_id:clinicaId, paciente_id:pacId,
+    clinica_id:cid, paciente_id:pacId,
     data:hoje(), procedimentos:descProcs||'Procedimentos realizados', obs:'',
     profissional_id:profId||null, profissional_nome:profNome,
     dentes_tratados:dentesTratados
   }]).select().single();
-  if(!eAtend && novoAtend) pacProcsList.unshift(novoAtend);
+  if(!eAtend && novoAtend && clinicaId===cid && String(selectedPatientId)===String(pacId)) pacProcsList.unshift(novoAtend);
 
   if(typeof pacRenderPlanoResumo==='function') pacRenderPlanoResumo();
   if(typeof pacRenderPlanoLista==='function') pacRenderPlanoLista();
 
   showLoading(false);
-  showToast(itensRest.length>0 ? `${itensSel.length} item(ns) finalizado(s)! ${itensRest.length} ficou(aram) pendente(s).` : 'Venda finalizada!');
-  pacRenderOrcamentos(pacId);
-  renderPatientDetail('procs');
-  setTimeout(()=>{ showToast('Colete as assinaturas do procedimento realizado.','warn'); },800);
+  if(falhaPlano || eAtend) showToast('Venda registrada. Confira o plano e o histórico: nem todos os registros clínicos foram atualizados. Não repita a venda.','warn');
+  else showToast(itensRest.length>0 ? `${itensSel.length} item(ns) finalizado(s)! ${itensRest.length} ficou(aram) pendente(s).` : 'Venda finalizada!');
+  if(clinicaId===cid&&String(selectedPatientId)===String(pacId)){
+    pacRenderOrcamentos(pacId);
+    renderPatientDetail('procs');
+    if(!falhaPlano&&!eAtend) setTimeout(()=>{ showToast('Colete as assinaturas do procedimento realizado.','warn'); },800);
+  }
 }
 
 // ══════════════════════════════════════════════════════
@@ -12401,30 +12575,14 @@ function gerarPdfOrcamento(vendaId, pacId){
 // ══════════════════════════════════════════════════════
 
 async function histSalvarEIrOdonto(pacId){
-  await histSalvar(pacId);
-  // Transfere dentes do histórico para o odontograma
-  const dentes = Object.keys(histDentesProc).map(Number);
-  if(dentes.length){
-    // Salva cada dente no odontograma
-    for(const dente of dentes){
-      const denteProcs = histDentesProc[dente]||[];
-      const cond = denteProcs[0]?.cond||'restaurado';
-      const proc = document.getElementById('hist-proc')?.value||'';
-      const {data:_exRows}=await _sb.from('procedimentos_dentes').select('id').eq('clinica_id',clinicaId).eq('paciente_id',pacId).eq('dente',dente).limit(1);
-      const ex = _exRows && _exRows[0];
-      if(ex){ const {error:_eU}=await _sb.from('procedimentos_dentes').update({condicao:cond,procedimento:proc}).eq('id',ex.id); if(_eU) console.error('Erro odontograma:',_eU.message); }
-      else   { const {error:_eI}=await _sb.from('procedimentos_dentes').insert([{clinica_id:clinicaId,paciente_id:pacId,dente,condicao:cond,procedimento:proc,obs:'',data:document.getElementById('hist-data')?.value||hoje()}]); if(_eI) console.error('Erro odontograma:',_eI.message); }
-    }
-    await pacCarregarOdonto(pacId);
-  }
-  renderPatientDetail('odonto');
-  setTimeout(()=>showToast('Dentes transferidos para o Odontograma!'),300);
+  if(await histSalvar(pacId) && String(selectedPatientId)===String(pacId)) renderPatientDetail('odonto');
 }
 
 async function histCarregar(pacId){
-  // Carrega atendimentos existentes
+  const cid=clinicaId, uid=currentUser?.id;
+  histLimpar();
   await pacCarregarProcs(pacId);
-  histRenderLista(pacId);
+  if(clinicaId===cid&&currentUser?.id===uid&&String(selectedPatientId)===String(pacId))histRenderLista(pacId);
 }
 
 
@@ -12594,8 +12752,9 @@ function histConfirmarDente(){
 
   // Atualiza badges e hidden input
   histAtualizarResumo();
+  const num=histDenteAtual;
   histFecharDente();
-  showToast('Dente '+histDenteAtual+' registrado!');
+  showToast('Dente '+num+' registrado!');
 }
 
 function histFecharDente(){
@@ -12714,6 +12873,8 @@ function histLimparDentes(){
 }
 
 function histLimpar(){
+  histLimparDentes();histCondSel=[];histCondQtds={};
+  const pane=document.getElementById('hist-dente-painel');if(pane)pane.style.display='none';
   histDentesSel=[];
   histProcsLista=[];
   document.querySelectorAll('.hist-dente-btn.sel').forEach(b=>b.classList.remove('sel'));
@@ -12726,47 +12887,39 @@ function histLimpar(){
   const tags=document.getElementById('hist-procs-tags'); if(tags) tags.innerHTML='';
 }
 
+let _rwHistSaving=false;
 async function histSalvar(pacId){
-  const data   = document.getElementById('hist-data')?.value || hoje();
-  const dentesRaw = Object.keys(histDentesProc).join(',') || '';
-  const conds  = histCondSel.length ? histCondSel : ['restaurado'];
-  const cond   = conds[0];
-  const condsStr = conds.map(v=>v+':'+(histCondQtds[v]||1)).join(',');
-  const proc   = (document.getElementById('hist-procs-hidden')?.value || document.getElementById('hist-proc')?.value || '').trim();
-  const obs    = document.getElementById('hist-obs')?.value.trim() || '';
+  if(_rwHistSaving||!clinicaId||!currentUser?.id||String(selectedPatientId)!==String(pacId)) return false;
+  const cid=clinicaId, uid=currentUser.id;
+  const current=()=>clinicaId===cid&&currentUser?.id===uid&&String(selectedPatientId)===String(pacId);
+  const data = document.getElementById('hist-data')?.value || hoje();
+  const proc = (document.getElementById('hist-procs-hidden')?.value || document.getElementById('hist-proc')?.value || '').trim();
+  const obs = document.getElementById('hist-obs')?.value.trim() || '';
   const profId = document.getElementById('hist-prof')?.value || null;
-  const prof   = profissionais.find(p=>p.id==profId);
-  if(!proc){ showToast('Informe o procedimento realizado.','warn'); return; }
+  const prof = profissionais.find(p=>p.id==profId);
+  if(!proc){ showToast('Informe o procedimento realizado.','warn'); return false; }
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(data)||!Number.isFinite(Date.parse(data))||new Date(data).toISOString().slice(0,10)!==data){ showToast('Informe uma data válida.','warn'); return false; }
+  if(profId&&!prof){showToast('Selecione um profissional válido.','warn');return false;}
+  const dentesArr=Object.entries(histDentesProc).map(([dente,denteProcs])=>({
+    dente:Number(dente),procedimento:proc,condicao:denteProcs.map(x=>x.cond+':'+(x.qtd||1)).join(',')
+  }));
+  _rwHistSaving=true;
   showLoading(true);
-  const dentes = dentesRaw ? dentesRaw.split(',').map(d=>parseInt(d.trim())).filter(n=>!isNaN(n)) : [];
-  for(const dente of dentes){
-    const denteProcs = histDentesProc[dente] || [{cond,qtd:1}];
-    const condDente = denteProcs[0]?.cond || cond;
-    const {data:_exRows2,error:errSel}=await _sb.from('procedimentos_dentes').select('id').eq('clinica_id',clinicaId).eq('paciente_id',pacId).eq('dente',dente).limit(1);
-    const ex = _exRows2 && _exRows2[0];
-    if(errSel){
-      showLoading(false); showToast('Erro ao carregar dente '+dente+': '+errSel.message,'error'); return;
-    }
-    if(ex){
-      const {error:errU}=await _sb.from('procedimentos_dentes').update({condicao:condDente,procedimento:proc,obs,data}).eq('id',ex.id);
-      if(errU){ showLoading(false); showToast('Erro ao atualizar dente '+dente+': '+errU.message,'error'); return; }
-    } else {
-      const {error:errI}=await _sb.from('procedimentos_dentes').insert([{clinica_id:clinicaId,paciente_id:pacId,dente,condicao:condDente,procedimento:proc,obs,data}]);
-      if(errI){ showLoading(false); showToast('Erro ao salvar dente '+dente+': '+errI.message,'error'); return; }
-    }
-  }
-  const dentesArr=dentes.map(d=>({dente:d,procedimento:proc,condicao:condsStr}));
-  const {error}=await _sb.from('atendimentos_odonto').insert([{
-    clinica_id:clinicaId,paciente_id:pacId,data,procedimentos:proc,obs,
-    profissional_id:profId||null,profissional_nome:prof?.nome||'',
-    dentes_tratados:JSON.stringify(dentesArr)
-  }]);
-  showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  await pacCarregarProcs(pacId);
-  histLimpar();
-  histRenderLista(pacId);
-  showToast('Histórico salvo!');
+  try{
+    // O histórico é um evento: nunca substitui notas, faces ou raízes da ficha do dente.
+    const {data:row,error}=await _sb.from('atendimentos_odonto').insert([{
+      clinica_id:cid,paciente_id:pacId,data,procedimentos:proc,obs,
+      profissional_id:profId||null,profissional_nome:prof?.nome||'',
+      dentes_tratados:JSON.stringify(dentesArr)
+    }]).select('id').single();
+    if(error||!row?.id){ if(current())showToast('Não foi possível confirmar o histórico. Confira a lista antes de tentar de novo.','error'); return false; }
+    if(!current())return false;
+    await pacCarregarProcs(pacId);
+    if(!current())return false;
+    histLimpar(); histRenderLista(pacId); showToast('Histórico salvo. O odontograma não foi alterado.');
+    return true;
+  } catch(e){ if(current())showToast('Não foi possível confirmar o histórico. Confira a lista antes de tentar de novo.','error'); return false; }
+  finally{showLoading(false);_rwHistSaving=false;}
 }
 
 function histRenderLista(pacId){
@@ -12790,7 +12943,7 @@ function histRenderLista(pacId){
           ${dentes.length?`<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;">${dentes.map(d=>`<span style="background:var(--rose-lighter);color:var(--rose-dark);border-radius:6px;padding:2px 7px;font-size:11px;font-weight:700;">🦷${d.dente}</span>`).join('')}</div>`:''}
           ${a.obs?`<div style="font-size:12px;color:var(--rose-text);margin-top:4px;">${escapeHtml(a.obs)}</div>`:''}
         </div>
-        <button class="btn-danger" style="padding:4px 8px;flex-shrink:0;" onclick="pacRemoverProc(${a.id});setTimeout(()=>histRenderLista(${pacId}),300)"><i class="ti ti-trash"></i></button>
+        <button class="btn-danger" style="padding:4px 8px;flex-shrink:0;" onclick="pacRemoverProc(${a.id})"><i class="ti ti-trash"></i></button>
       </div>`;
     }).join('');
 }
@@ -13341,6 +13494,7 @@ function capBuscarContatoPorId(id){
 function capAbrirModal(id, modo){
   const c = capBuscarContatoPorId(id);
   if(!c) return;
+  _rwCapDraft=null;
   capModalId = id;
   capModalModo = modo || 'manual';
   document.getElementById('cap-modal-nome').textContent = c.nome;
@@ -13350,19 +13504,23 @@ function capAbrirModal(id, modo){
   capAtualizarProgressoBulk();
 }
 
+let _rwCapDraft=null, _rwCapRecording=false;
 function capAtualizarProgressoBulk(){
   const prog = document.getElementById('cap-modal-progresso');
   const btnTxt = document.getElementById('cap-modal-btn-txt');
+  const draft=_rwCapDraft?.id===capModalId&&_rwCapDraft?.clinic===clinicaId;
   if(!capBulkAtivo){
     if(prog) prog.style.display = 'none';
-    if(btnTxt) btnTxt.textContent = 'Enviar via WhatsApp';
+    if(btnTxt) btnTxt.textContent = draft?'Registrar envio confirmado':'Abrir rascunho no WhatsApp';
     return;
   }
   if(prog){ prog.style.display = 'inline-block'; prog.textContent = `Campanha em massa: ${capBulkPos+1} de ${capBulkFila.length}`; }
-  if(btnTxt) btnTxt.textContent = (capBulkPos < capBulkFila.length-1) ? 'Enviar e ir para o próximo' : 'Enviar (último contato)';
+  if(btnTxt) btnTxt.textContent = draft?'Registrar envio confirmado':'Abrir rascunho no WhatsApp';
 }
 
 function capFecharModal(){
+  if(_rwCapRecording)return;
+  _rwCapDraft=null;
   const bg = document.getElementById('cap-modal-bg');
   if(bg) bg.style.display = 'none';
   capModalId = null;
@@ -13375,40 +13533,38 @@ function capFecharModal(){
 }
 
 async function capEnviarWpp(){
-  const c = capBuscarContatoPorId(capModalId);
-  if(!c) return;
-  const tel = capNormalizarTel(c.telefone);
-  const num = tel.startsWith('55') ? tel : '55'+tel;
-  const msg = document.getElementById('cap-modal-msg')?.value || '';
-
-  const abrirWppEFinalizar = () => {
-    window.open(`https://wa.me/${num}?text=${encodeURIComponent(msg)}`, '_blank');
-    if(capBulkAtivo) capBulkAvancar();
-    else { showToast('WhatsApp aberto! Mensagem enviada para '+c.nome); capRenderTabela(); }
-  };
-
-  if(c._isPaciente){ abrirWppEFinalizar(); return; }
-
-  // IMPORTANTE: salva ANTES de abrir o WhatsApp. No celular, o link wa.me costuma trocar
-  // para o app do WhatsApp e suspender a aba do navegador — se o salvamento rodasse depois
-  // de abrir o link (como era antes), a gravação podia nunca terminar e o envio ficava sem
-  // registro. Salvando primeiro, o "enviado"/status já está garantido no banco antes do troca de app.
-  const btn = document.querySelector('#cap-modal-bg button[onclick="capEnviarWpp()"]');
-  if(btn){ btn.disabled = true; }
-  const statusAnterior = c.status;
-  c.enviados = (c.enviados||0) + 1;
-  if(c.status==='novo') c.status = 'contatado';
-  const ok = await capSalvar();
-  if(btn){ btn.disabled = false; }
-  if(!ok){
-    // Reverte a mudança local já que não foi possível confirmar a gravação
-    c.enviados -= 1;
-    c.status = statusAnterior;
-    showToast('Não foi possível salvar antes de abrir o WhatsApp. Tente novamente.','error');
+  if(_rwCapRecording)return;
+  const id=capModalId,cid=clinicaId,c=capBuscarContatoPorId(id);
+  if(!c||!cid)return;
+  const num=rwAgendaPhone(c.telefone),msg=document.getElementById('cap-modal-msg')?.value.trim()||'';
+  if(!num||!msg){showToast('Confira o telefone e o texto antes de abrir o WhatsApp.','warn');return;}
+  const draft=_rwCapDraft;
+  if(!draft||draft.id!==id||draft.clinic!==cid||draft.num!==num||draft.msg!==msg){
+    window.open('https://wa.me/'+num+'?text='+encodeURIComponent(msg),'_blank','noopener,noreferrer');
+    _rwCapDraft={id,clinic:cid,num,msg};
+    capAtualizarProgressoBulk();
+    showToast('Rascunho aberto. Envie no WhatsApp; só registre o envio depois de confirmar.');
     return;
   }
-  abrirWppEFinalizar();
-  // NÃO fecha o modal fora do modo em massa — permite conferir/reenviar
+  if(!confirm('Você enviou a mensagem no WhatsApp e quer registrar o contato agora?'))return;
+  _rwCapRecording=true;
+  const btn=document.querySelector('#cap-modal-bg button[onclick="capEnviarWpp()"]');
+  if(btn)btn.disabled=true;
+  const anterior=c.enviados,status=c.status;
+  try{
+    if(!c._isPaciente){
+      c.enviados=(Number(c.enviados)||0)+1;
+      if(c.status==='novo')c.status='contatado';
+      if(!await capSalvar())throw Error('save');
+    }
+    if(String(cid)!==String(clinicaId)||capModalId!==id)return;
+    _rwCapDraft=null;
+    if(capBulkAtivo){_rwCapRecording=false;capBulkAvancar();}
+    else {capAtualizarProgressoBulk();capRenderTabela();showToast('Contato registrado como enviado por você.');}
+  }catch(e){
+    c.enviados=anterior;c.status=status;
+    showToast('O registro não foi salvo. Não é necessário enviar a mensagem novamente.','error');
+  }finally{_rwCapRecording=false;if(btn)btn.disabled=false;}
 }
 
 function capSelecionarTodos(checked){
@@ -13804,37 +13960,49 @@ async function salvarConfiguracoes(){
 }
 
 function exportarEstoque(){
-  if(!estoque || Object.keys(estoque).length === 0){
-    showToast('Estoque vazio, nada para exportar.','warn'); return;
-  }
-  const dados = { estoque, exportadoEm: new Date().toISOString(), versao: 1 };
-  const blob = new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' });
-  const url  = URL.createObjectURL(blob);
-  const a    = document.createElement('a');
-  a.href     = url;
-  a.download = 'estoque_rwdent_' + hoje() + '.json';
-  a.click();
-  URL.revokeObjectURL(url);
+  if(!backupPermitido()) return;
+  const inventario=Object.fromEntries(mats.filter(m=>!m.arquivado&&estoque[m.id]).map(m=>[m.id,{
+    atual:Number(estoque[m.id].atual??0),min:Number(estoque[m.id].min??0),compra:Number(estoque[m.id].compra??0)
+  }]));
+  if(!Object.keys(inventario).length){showToast('Estoque vazio, nada para exportar.','warn');return;}
+  const dados={estoque:inventario,exportadoEm:new Date().toISOString(),versao:1,clinicaId:String(clinicaId)};
+  const url=URL.createObjectURL(new Blob([JSON.stringify(dados,null,2)],{type:'application/json'}));
+  const a=document.createElement('a');a.href=url;a.download='estoque_rwdent_'+hoje()+'.json';a.click();URL.revokeObjectURL(url);
   showToast('Estoque exportado!');
 }
 
 async function importarEstoque(input){
-  const file = input.files[0]; if(!file) return;
-  const texto = await file.text();
-  let dados;
-  try { dados = JSON.parse(texto); } catch(e){ showToast('Arquivo inválido.','error'); return; }
-  const novoEstoque = dados.estoque || dados;
-  if(typeof novoEstoque !== 'object' || Array.isArray(novoEstoque)){
-    showToast('Formato de estoque inválido.','error'); return;
-  }
-  if(!confirm('Importar estoque do arquivo? Os valores atuais serão substituídos.')) return;
-  estoque = novoEstoque;
-  showLoading(true);
-  const _eImp=await saveFinanceiro();
-  showLoading(false);
-  input.value = '';
-  if(!_eImp) showToast('Estoque importado e salvo com sucesso!');
-  else showToast('Erro ao importar estoque: '+_eImp.message,'error');
+  const file=input.files?.[0];
+  input.value='';
+  if(!file||!backupPermitido()||!window.RW_INVOICE)return;
+  if(file.size>2*1024*1024){showToast('Arquivo maior que 2 MB. Use um JSON exportado do estoque.','warn');return;}
+  const cid=clinicaId,uid=currentUser.id;
+  const current=()=>clinicaId===cid&&currentUser?.id===uid&&_financeiroCarregado;
+  let submitted=false,unlock;
+  try{
+    let dados;
+    try{dados=JSON.parse(await file.text());}catch(e){throw Error('Arquivo de estoque inválido.');}
+    if(dados?.clinicaId!=null&&String(dados.clinicaId)!==String(cid))throw Error('Este arquivo é de outra clínica.');
+    const {data,error}=await _sb.from('financeiro_config').select('id,updated_at,mats,estoque').eq('clinica_id',cid).limit(2);
+    if(!current()||error||!Array.isArray(data)||data.length!==1||!data[0].updated_at||!Number.isFinite(Date.parse(data[0].updated_at)))throw Error('Não consegui confirmar a versão atual do estoque. Recarregue antes de tentar.');
+    const row=data[0],read=value=>typeof value==='string'?JSON.parse(value):value;
+    const plan=window.RW_INVOICE.restorePlan(dados,read(row.mats),read(row.estoque)||{},unidEhInteira);
+    if(!plan.changed.length){showToast('O arquivo não muda nenhum saldo.','ok');return;}
+    const preview=plan.changed.slice(0,12).map(x=>`${x.nome} (${x.unid}): ${x.before.atual??0}/${x.before.min??0}/${x.before.compra??0} → ${x.after.atual}/${x.after.min}/${x.after.compra}`).join('\n');
+    if(!confirm(`Restaurar o saldo de ${plan.changed.length} material(is)?\nAtual / mínimo / compra: antes → depois.\n\n${preview}${plan.changed.length>12?'\n… e '+(plan.changed.length-12)+' material(is).':''}\n\nItens ausentes no arquivo, preços e custos ficam intactos.`))return;
+    if((prompt('Digite RESTAURAR para confirmar a substituição dos saldos listados:')||'').trim()!=='RESTAURAR')return;
+    while(_saveLock)await _saveLock;
+    if(!current()||!backupPermitido())return;
+    _saveLock=new Promise(r=>{unlock=r;});showLoading(true);submitted=true;
+    const {data:saved,error:failure}=await _sb.from('financeiro_config')
+      .update({estoque:JSON.stringify(plan.stock),updated_at:new Date(Math.max(Date.now(),Date.parse(row.updated_at)+1)).toISOString()})
+      .eq('clinica_id',cid).eq('id',row.id).eq('updated_at',row.updated_at).select('id,estoque');
+    if(failure||!current()||!Array.isArray(saved)||saved.length!==1)throw Error('Gravação não confirmada.');
+    const stock=read(saved[0].estoque);
+    if(!plan.changed.every(x=>['atual','min','compra'].every(k=>stock[x.id]?.[k]===x.after[k])))throw Error('Saldo não confirmado.');
+    estoque=stock;renderEstoque();renderMats();showToast('Saldos restaurados. Preços e custos preservados.');
+  }catch(e){showToast(submitted?'Não confirmei a restauração. Confira o estoque atualizado antes de repetir.':e.message,'warn');}
+  finally{if(unlock){unlock();_saveLock=null;showLoading(false);}}
 }
 
 async function alterarSenha(){
@@ -14642,10 +14810,12 @@ function wppEnviarManual(){
 }
 
 async function calSaveNewAppt(){
+  if(_rwApptSaving||!clinicaId)return;
+  const cid=clinicaId,edit=_rwApptEdit;
   const nome=document.getElementById('cn-nome').value.trim();
   const patientIdEl=document.getElementById('cn-patient-id');
   const patientId=patientIdEl?patientIdEl.value:'';
-  const paciente=patientId?pacientes.find(p=>p.id==patientId):null;
+  const paciente=patientId?pacientes.find(p=>p.id==patientId&&rwAgendaClinic(p,cid)):null;
   const phoneEl=document.getElementById('cn-phone');
   const telefone=phoneEl?phoneEl.value.trim():'';
   const profEl=document.getElementById('cn-prof');
@@ -14657,42 +14827,34 @@ async function calSaveNewAppt(){
   const procedimento=procEl?procEl.value.trim():'';
   const obs=obsEl?obsEl.value.trim():'';
   if(!nome){ showToast('Digite o nome.','warn'); document.getElementById('cn-nome').focus(); return; }
-  if(!data){ showToast('Escolha a data.','warn'); return; }
-  if(!horario){ showToast('Escolha o horário.','warn'); return; }
-  let prof=null;
-  if(profId){
-    prof=profissionais.find(p=>p.id===profId);
-    if(!prof){ showToast('Profissional inválido.','warn'); return; }
-    const conflito=agendamentos.find(a=>a.prof_id===profId&&a.data===data&&a.horario===horario);
-    if(conflito){ showToast('Conflito de horário.','error'); return; }
-  }
-  showLoading(true);
-  // Confere de novo direto no banco antes de salvar (mesma proteção do agendamento pela tela normal),
-  // só faz sentido quando tem profissional definido (senão não há como colidir).
-  if(profId){
-    const { data: conflitoBanco } = await _sb.from('agendamentos')
-      .select('id').eq('clinica_id', clinicaId).eq('prof_id', profId).eq('data', data).eq('horario', horario).limit(1);
-    if(conflitoBanco && conflitoBanco.length){
-      showLoading(false);
-      showToast('Esse horário acabou de ser ocupado por outro agendamento. Escolha outro horário.','error');
-      return;
-    }
-  }
-  const { data:novo, error } = await _sb.from('agendamentos').insert([{
-    paciente_id: paciente?paciente.id:null, nome,
-    telefone: telefone||(paciente&&paciente.telefone)||'',
-    prof_id: profId, prof_nome: prof?prof.nome:null, prof_cor: prof?prof.cor:null,
-    data, horario, procedimento, obs,
-    clinica_id: clinicaId
-  }]).select().single();
-  showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  agendamentos.push(novo);
+  if(!rwAgendaDate(data)){ showToast('Escolha uma data válida.','warn'); return; }
+  if(rwAgendaMinute(horario)==null){ showToast('Escolha um horário válido.','warn'); return; }
+  if(patientId&&!paciente){showToast('Paciente não disponível nesta clínica.','warn');return;}
+  const prof=profId?profissionais.find(p=>p.id===profId&&rwAgendaClinic(p,cid)):null;
+  if(profId&&!prof){showToast('Profissional inválido.','warn');return;}
+  const original=edit?.row;
+  if(original&&!rwAgendaClinic(original,cid))return;
+  const moved=!!original&&(data!==original.data||rwAgendaMinute(horario)!==rwAgendaMinute(original.horario)||String(profId)!==String(original.prof_id));
+  if(edit?.move&&!moved){showToast('Escolha uma nova data, horário ou profissional.','warn');return;}
+  _rwApptSaving=true;showLoading(true);
+  let novo;
+  try{
+    if((!original||moved||rwAgendaActive(original))&&!await rwAgendaCheck(cid,profId,data,horario,rwAgendaDuration(original),original?.id))return;
+    const attrs={paciente_id:paciente?.id??null,nome,telefone:telefone||paciente?.telefone||'',prof_id:profId,prof_nome:prof?.nome??null,prof_cor:prof?.cor??null,data,horario,procedimento,obs:agBuildObs(obs,moved?'':agGetStatus(original||{}))};
+    const result=original?await _sb.from('agendamentos').update(attrs).eq('clinica_id',cid).eq('id',original.id).select().maybeSingle():
+      await _sb.from('agendamentos').insert([{...attrs,clinica_id:cid}]).select().single();
+    if(result.error||!rwAgendaClinic(result.data,cid)){showToast('Não foi possível salvar o agendamento.','error');return;}
+    if(String(cid)!==String(clinicaId))return;
+    novo=result.data;
+    if(original)agendamentos=agendamentos.map(a=>a.id===original.id?novo:a);else agendamentos.push(novo);
+  }catch(e){showToast('Não foi possível salvar o agendamento.','error');return;}
+  finally{_rwApptSaving=false;showLoading(false);}
+  _rwApptEdit=null;
   agendamentos.sort((a,b)=>(a.data+a.horario).localeCompare(b.data+b.horario));
   document.getElementById('cal-new-bg').classList.remove('show');
   renderCalendario(); renderLista(); renderHomeStats();
-  logAtividade('Agendamento criado (calendário)', `${nome} — ${data} ${horario}`);
-  showToast('Agendamento salvo!');
+  logAtividade(original?(moved?'Agendamento remarcado':'Agendamento editado'):'Agendamento criado (calendário)', `${nome} — ${data} ${horario}`);
+  showToast(original?(moved?'Agendamento remarcado. Confirme o novo horário com o paciente.':'Alterações salvas.'):'Agendamento salvo!');
   // Botão Google Agenda
   mostrarBotaoGoogleAgenda(novo.nome, novo.data, novo.horario, novo.procedimento, novo.prof_nome, novo.obs);
 }
@@ -14912,7 +15074,7 @@ function pagPacRender(pacId){
   const formaClass = f => f==='pix'?'pix':(f==='credito'||f==='debito')?'cartao':'dinheiro';
   const formaLabel = f => f==='pix'?'PIX':f==='credito'?'Cartão Crédito':f==='debito'?'Cartão Débito':'Dinheiro';
 
-  const finVendas = vendas.filter(v=>v.pacienteId===pacId && v.status==='finalizada');
+  const finVendas = vendas.filter(v=>v.pacienteId!=null && String(v.pacienteId)===String(pacId) && v.status==='finalizada');
   const _vendaPago = vendaValorPago;
   const pendentes = finVendas.filter(v=> _vendaPago(v) < (v.total||0));
   const quitadas = finVendas.filter(v=> _vendaPago(v) >= (v.total||0));
@@ -14935,7 +15097,7 @@ function pagPacRender(pacId){
         </div>
         <div style="display:flex;gap:6px;align-items:center;">
           <span class="fin-pac-badge ${isQuitado?'quitado':'aberto'}">${isQuitado?'Quitado':'Em aberto'}</span>
-          <button style="border:none;background:none;cursor:pointer;color:#ccc;font-size:16px;" onclick="pagPacDelVenda(${v.id},${pacId})" title="Excluir"><i class="ti ti-trash"></i></button>
+          <button style="border:none;background:none;cursor:pointer;color:#ccc;font-size:16px;" onclick="cancelarVenda(${v.id}).then(()=>pagPacRender(${pacId}))" title="Cancelar venda e conferir baixa"><i class="ti ti-arrow-back-up"></i></button>
         </div>
       </div>
       <div class="fin-pac-valores">
@@ -14991,10 +15153,14 @@ function pagPacRender(pacId){
 }
 
 async function pagPacSetVenc(vendaId, val, pacId){
-  const v = vendas.find(x=>x.id===vendaId); if(!v) return;
+  return _rwFinSaleAction(vendaId,()=>_pagPacSetVencGuarded(vendaId, val, pacId));
+}
+async function _pagPacSetVencGuarded(vendaId, val, pacId){
+  const v = vendas.find(x=>x.id===vendaId); if(!v||String(v.pacienteId)!==String(pacId)||v.status!=='finalizada') return;
+  const before={...v};
   v.vencimento = val || null;
   const _eVc = await saveFinanceiro();
-  if(_eVc){ showToast('Erro ao salvar vencimento: '+_eVc.message,'error'); return; }
+  if(_eVc){ _rwFinRestoreSale(v,before); pagPacRender(pacId); showToast('Erro ao salvar vencimento: '+_eVc.message,'error'); return; }
   pagPacRender(pacId);
   showToast(val ? 'Vencimento salvo.' : 'Vencimento removido.');
 }
@@ -15041,49 +15207,65 @@ function pagPacFormPag(vendaId, pacId, saldoRestante){
 }
 
 async function pagPacAddPag(vendaId, pacId){
+  return _rwFinSaleAction(vendaId,()=>_pagPacAddPagGuarded(vendaId, pacId));
+}
+async function _pagPacAddPagGuarded(vendaId, pacId){
   const v = vendas.find(x=>x.id===vendaId);
-  if(!v) return;
+  if(!v||String(v.pacienteId)!==String(pacId)||v.status!=='finalizada') return;
   const valor = parseFloat(document.getElementById('fpp-valor-'+vendaId)?.value)||0;
   const forma = document.getElementById('fpp-forma-'+vendaId)?.value||'dinheiro';
   const parcelas = parseInt(document.getElementById('fpp-parc-'+vendaId)?.value)||1;
   const data = document.getElementById('fpp-data-'+vendaId)?.value||new Date().toISOString().slice(0,10);
   const obs = document.getElementById('fpp-obs-'+vendaId)?.value.trim()||'';
-  if(valor<=0){ showToast('Informe o valor.','error'); return; }
+  if(!Number.isFinite(valor)||valor<=0){ showToast('Informe o valor.','error'); return; }
 
-  v.pagamentos = v.pagamentos||[];
+  const date = new Date(data+'T12:00:00');
+  if(!Number.isFinite(date.getTime())){ showToast('Verifique a data do pagamento.','warn'); return; }
+  const before={...v};
   const _newPag = {
     id: Date.now(),
     valor,
     forma,
     parcelas_cartao: forma==='credito'?parcelas:1,
-    data: new Date(data+'T12:00:00').toISOString(),
+    data: date.toISOString(),
     obs
   };
-  v.pagamentos.push(_newPag);
+  v.pagamentos = [...(v.pagamentos||[]),_newPag];
 
   showLoading(true); const _ePagR=await saveFinanceiro(); showLoading(false);
   if(!_ePagR) showToast('Pagamento registrado!');
-  else{ v.pagamentos=v.pagamentos.filter(p=>p!==_newPag); showToast('Erro ao registrar pagamento: '+_ePagR.message,'error'); return; }
+  else{ _rwFinRestoreSale(v,before); showToast('Erro ao registrar pagamento: '+_ePagR.message,'error'); return; }
   pagPacRender(pacId);
 }
 
 async function pagPacDelPag(vendaId, pagId, pacId){
+  return _rwFinSaleAction(vendaId,()=>_pagPacDelPagGuarded(vendaId, pagId, pacId));
+}
+async function _pagPacDelPagGuarded(vendaId, pagId, pacId){
   if(!confirm('Remover este pagamento?')) return;
   const v = vendas.find(x=>x.id===vendaId);
-  if(!v) return;
+  if(!v||String(v.pacienteId)!==String(pacId)||v.status!=='finalizada') return;
+  const before={...v};
   v.pagamentos = (v.pagamentos||[]).filter(p=>p.id!==pagId);
   showLoading(true); const _ePagD=await saveFinanceiro(); showLoading(false);
   if(!_ePagD) showToast('Pagamento removido.');
-  else{ showToast('Erro ao remover pagamento: '+_ePagD.message,'error'); return; }
+  else{ _rwFinRestoreSale(v,before); showToast('Erro ao remover pagamento: '+_ePagD.message,'error'); }
   pagPacRender(pacId);
 }
 
 async function pagPacDelVenda(vendaId, pacId){
+  return _rwFinSaleAction(vendaId,()=>_pagPacDelVendaGuarded(vendaId, pacId));
+}
+async function _pagPacDelVendaGuarded(vendaId, pacId){
+  const v=vendas.find(x=>x.id===vendaId);
+  if(!v||String(v.pacienteId)!==String(pacId)) return;
+  if(v.status==='finalizada'){showToast('Cancele a venda pela aba Vendas antes de excluí-la, para conferir a devolução da baixa.','warn'); return;}
   if(!confirm('Excluir esta venda e todos os pagamentos registrados?')) return;
-  vendas = vendas.filter(x=>x.id!==vendaId);
+  const idx=vendas.indexOf(v);
+  vendas.splice(idx,1);
   showLoading(true); const _eVDel=await saveFinanceiro(); showLoading(false);
   if(!_eVDel) showToast('Venda excluída.');
-  else{ showToast('Erro ao excluir venda: '+_eVDel.message,'error'); return; }
+  else{ vendas.splice(Math.min(idx,vendas.length),0,v); showToast('Erro ao excluir venda: '+_eVDel.message,'error'); }
   pagPacRender(pacId);
 }
 
@@ -15091,65 +15273,51 @@ function _galeriaPath(pacId, filename){
   return `${clinicaId}/${pacId}/${filename}`;
 }
 
-async function galeriaCarregar(pacId){
-  _galeriaPacId = pacId;
-  const grid = document.getElementById('galeria-grid');
-  if(!grid) return;
-  grid.innerHTML = '<div class="galeria-vazia"><div class="spinner"></div>Carregando...</div>';
-
-  const ok = await _galeriaEnsureBucket();
-  if(!ok){ grid.innerHTML='<div class="galeria-vazia"><i class="ti ti-alert-triangle"></i>Não foi possível acessar o storage.</div>'; return; }
-
-  const { data: files, error: err2 } = await _sb.storage.from(GALERIA_BUCKET).list(`${clinicaId}/${pacId}`, {
-    limit: 200,
-    sortBy: { column: 'created_at', order: 'desc' }
-  });
-
-  if(err2){ grid.innerHTML=`<div class="galeria-vazia"><i class="ti ti-alert-triangle"></i>${escapeHtml(err2.message)}</div>`; return; }
-
-  const validFiles = (files||[]).filter(f=>f.name && !f.name.endsWith('/'));
-  const paths = validFiles.map(f=>`${clinicaId}/${pacId}/${f.name}`);
-  // Bucket é privado (fotos/radiografias são dado sensível de saúde) — URL
-  // assinada com expiração de 1h em vez de getPublicUrl(), que exigiria o
-  // bucket público e deixaria qualquer arquivo acessível por quem tivesse o link.
-  const { data: signedUrls, error: errSigned } = paths.length
-    ? await _sb.storage.from(GALERIA_BUCKET).createSignedUrls(paths, 3600)
-    : { data: [], error: null };
-  if(errSigned){ grid.innerHTML=`<div class="galeria-vazia"><i class="ti ti-alert-triangle"></i>${escapeHtml(errSigned.message)}</div>`; return; }
-
-  _galeriaFotos = validFiles.map((f,i)=>{
-    const parts = f.name.split('__');
-    const cat = parts.length>=2 ? parts[0] : 'foto';
-    return {
-      name: f.name,
-      categoria: cat,
-      url: signedUrls[i]?.signedUrl || '',
-      created: f.created_at || f.updated_at || '',
-      size: f.metadata?.size || 0
-    };
-  });
-
-  _galeriaRenderGrid();
+let _rwGaleriaLoad=0,_rwGaleriaGrid=null;
+function _rwGaleriaCurrent(grid,cid,uid,pacId){
+  return !!(grid&&cid&&uid&&clinicaId===cid&&currentUser?.id===uid&&String(selectedPatientId)===String(pacId)&&document.getElementById('galeria-grid')===grid&&document.getElementById('pac-aba-galeria')?.style.display!=='none'&&document.getElementById('tab-pacientes')?.style.display!=='none');
 }
-
+function _rwGaleriaHTTPS(value){
+  try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password?u.href:'';}catch(e){return '';}
+}
+async function galeriaCarregar(pacId){
+  const grid=document.getElementById('galeria-grid'),cid=clinicaId,uid=currentUser?.id;
+  if(!_rwGaleriaCurrent(grid,cid,uid,pacId))return;
+  const seq=++_rwGaleriaLoad;
+  const current=()=>seq===_rwGaleriaLoad&&_rwGaleriaCurrent(grid,cid,uid,pacId);
+  _galeriaPacId=pacId;_galeriaFotos=[];galeriaLbClose();
+  if(_rwGaleriaGrid!==grid){_galeriaFiltro='todos';_rwGaleriaGrid=grid;}
+  grid.innerHTML='<div class="galeria-vazia">Carregando...</div>';
+  try{
+    const bucket=_sb.storage.from(GALERIA_BUCKET);
+    const {data:files,error}=await bucket.list(cid+'/'+pacId,{limit:200,sortBy:{column:'created_at',order:'desc'}});
+    if(!current())return;
+    if(error)throw error;
+    const valid=(files||[]).filter(f=>typeof f.name==='string'&&f.name!=='.'&&f.name!=='..'&&!f.name.includes('/')&&f.name!=='.emptyFolderPlaceholder');
+    const paths=valid.map(f=>cid+'/'+pacId+'/'+f.name);
+    const signed=paths.length?await bucket.createSignedUrls(paths,3600):{data:[]};
+    if(!current())return;
+    if(signed.error)throw signed.error;
+    const urls=new Map((signed.data||[]).map(x=>[x.path,_rwGaleriaHTTPS(x.signedUrl)]));
+    _galeriaFotos=valid.map((f,i)=>({name:f.name,categoria:f.name.includes('__')?f.name.split('__')[0]:'foto',url:urls.get(paths[i])||'',created:f.created_at||f.updated_at||''}));
+    _galeriaRenderGrid();
+  }catch(e){if(current())grid.innerHTML='<div class="galeria-vazia">Não foi possível carregar as imagens. Abra a galeria novamente para tentar.</div>';}
+}
 function _galeriaRenderGrid(){
-  const grid = document.getElementById('galeria-grid');
-  if(!grid) return;
-  const lista = _galeriaFiltro==='todos' ? _galeriaFotos : _galeriaFotos.filter(f=>f.categoria===_galeriaFiltro);
-  if(!lista.length){
-    grid.innerHTML = `<div class="galeria-vazia" style="grid-column:1/-1;"><i class="ti ti-photo-off"></i>${_galeriaFotos.length ? 'Nenhuma imagem nesta categoria.' : 'Nenhuma imagem ainda.<br>Toque acima para adicionar.'}</div>`;
-    return;
-  }
-  const catLabel = {foto:'Foto',radiografia:'RX',antes_depois:'A/D'};
-  grid.innerHTML = lista.map((f,i)=>{
-    const dt = f.created ? new Date(f.created).toLocaleDateString('pt-BR') : '';
-    return `<div class="galeria-item" onclick="galeriaLbOpen(${i})">
-      <img src="${f.url}" alt="" loading="lazy"/>
-      <span class="galeria-tag">${catLabel[f.categoria]||f.categoria}</span>
-      <button class="galeria-del" onclick="event.stopPropagation();galeriaDel('${escapeHtml(f.name)}')" title="Excluir"><i class="ti ti-trash"></i></button>
-      ${dt?`<span class="galeria-data">${dt}</span>`:''}
-    </div>`;
+  const grid=document.getElementById('galeria-grid');
+  if(!_rwGaleriaCurrent(grid,clinicaId,currentUser?.id,_galeriaPacId))return;
+  const lista=_galeriaFiltro==='todos'?_galeriaFotos:_galeriaFotos.filter(f=>f.categoria===_galeriaFiltro);
+  if(!lista.length){grid.innerHTML='<div class="galeria-vazia">'+(_galeriaFotos.length?'Nenhuma imagem nesta categoria.':'Nenhuma imagem ainda.')+'</div>';return;}
+  const labels={foto:'Foto',radiografia:'RX',antes_depois:'A/D'};
+  grid.innerHTML=lista.map(f=>{
+    const label=labels[f.categoria]||'Imagem',dt=f.created?new Date(f.created).toLocaleDateString('pt-BR'):'';
+    return '<div class="galeria-item">'+(f.url?'<img src="'+escapeHtml(f.url)+'" alt="'+label+'" loading="lazy">':'<span>Imagem indisponível</span>')+
+      '<span class="galeria-tag">'+label+'</span><button type="button" class="galeria-del" title="Excluir" aria-label="Excluir '+label+'"><i class="ti ti-trash"></i></button>'+(dt?'<span class="galeria-data">'+escapeHtml(dt)+'</span>':'')+'</div>';
   }).join('');
+  [...grid.querySelectorAll('.galeria-item')].forEach((el,i)=>{
+    el.onclick=()=>{if(lista[i].url)galeriaLbOpen(i);};
+    el.querySelector('.galeria-del').onclick=event=>{event.stopPropagation();galeriaDel(lista[i].name);};
+  });
 }
 
 function galeriaFiltrar(cat, btn){
@@ -15168,121 +15336,45 @@ async function _fileToBase64(blob){
   });
 }
 
-async function _classificarImagemGaleria(base64){
-  try{
-    const { data: { session } } = await _sb.auth.getSession();
-    const token = session?.access_token;
-    if(!token) return 'foto';
-    const resp = await fetch('/api/classificar-imagem-galeria', {
-      method: 'POST',
-      headers: { 'Content-Type':'application/json', 'Authorization': 'Bearer '+token },
-      body: JSON.stringify({ imageBase64: base64 })
-    });
-    if(!resp.ok) return 'foto';
-    const data = await resp.json();
-    return data.categoria === 'radiografia' ? 'radiografia' : 'foto';
-  } catch(e){ return 'foto'; }
-}
-
-async function galeriaUpload(fileList, pacId){
-  if(!fileList || !fileList.length) return;
-
-  const ok = await _galeriaEnsureBucket();
-  if(!ok) return;
-
-  const arquivos = [...fileList].filter(f=>f.type.startsWith('image/'));
-  if(!arquivos.length){ showToast('Selecione arquivos de imagem.','warn'); document.getElementById('galeria-input').value=''; return; }
-  for(const f of arquivos){
-    if(f.size > 10*1024*1024){ showToast(`${f.name} excede 10 MB.`,'error'); }
-  }
-  const validos = arquivos.filter(f=>f.size <= 10*1024*1024);
-  if(!validos.length){ document.getElementById('galeria-input').value=''; return; }
-
-  // Modal de revisão com miniatura + categoria (sugerida pela IA) por imagem
-  const modal = document.createElement('div');
-  modal.className = 'modal-overlay';
-  modal.style.cssText = 'display:flex;align-items:center;justify-content:center;padding:20px;';
-  modal.innerHTML = `<div class="modal-box" style="max-width:520px;max-height:85vh;overflow-y:auto;padding:24px;">
-    <h3 style="font-size:15px;font-weight:800;color:var(--rose-dark);margin-bottom:6px;"><i class="ti ti-wand"></i> Revisar categorias</h3>
-    <p style="font-size:12px;color:var(--rose-text);margin-bottom:16px;">A IA já sugeriu a categoria de cada imagem — confira e corrija se precisar antes de enviar. "Antes/Depois" é sempre escolha manual (a IA não consegue saber essa intenção só pela foto).</p>
-    <div id="galeria-review-lista" style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px;">
-      ${validos.map((f,i)=>`
-        <div style="display:flex;align-items:center;gap:10px;border:1.5px solid var(--rose-light);border-radius:10px;padding:8px;">
-          <img id="gr-thumb-${i}" style="width:56px;height:56px;border-radius:8px;object-fit:cover;background:var(--rose-lighter);flex-shrink:0;" src="${URL.createObjectURL(f)}"/>
-          <div style="flex:1;min-width:0;">
-            <div style="font-size:11px;color:var(--rose-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:5px;">${escapeHtml(f.name)}</div>
-            <select id="gr-cat-${i}" style="width:100%;padding:6px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;">
-              <option value="foto">📷 Foto clínica</option>
-              <option value="radiografia">🦴 Radiografia</option>
-              <option value="antes_depois">🔄 Antes/Depois</option>
-            </select>
-            <div id="gr-status-${i}" style="font-size:10px;color:var(--rose-text);margin-top:3px;">Analisando...</div>
-          </div>
-        </div>
-      `).join('')}
-    </div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;">
-      <button class="btn-secondary" id="galeria-review-cancelar">Cancelar</button>
-      <button class="btn-primary" id="galeria-review-confirmar" disabled><i class="ti ti-upload"></i> Enviar</button>
-    </div>
-  </div>`;
+async function galeriaUpload(fileList,pacId){
+  const grid=document.getElementById('galeria-grid'), cid=clinicaId, uid=currentUser?.id;
+  const current=()=>_rwGaleriaCurrent(grid,cid,uid,pacId);
+  if(!fileList?.length||!current()||document.getElementById('rw-galeria-review'))return;
+  const input=document.getElementById('galeria-input');
+  const files=[...fileList];
+  const validos=files.filter(f=>['image/jpeg','image/png'].includes(f.type)&&f.size>0&&f.size<=10*1024*1024);
+  if(input)input.value='';
+  if(validos.length<files.length)showToast('Envie imagens JPG ou PNG de até 10 MB. Arquivos inválidos foram ignorados.','warn');
+  if(!validos.length)return;
+  const modal=document.createElement('div');
+  const urls=validos.map(f=>URL.createObjectURL(f));
+  modal.id='rw-galeria-review'; modal.className='modal-overlay'; modal.style.cssText='display:flex;align-items:center;justify-content:center;padding:20px;';
+  modal.innerHTML='<div class="modal-box" role="dialog" aria-modal="true" aria-label="Revisar imagens" style="max-width:520px;max-height:85vh;overflow-y:auto;padding:24px;"><h3>Revisar imagens</h3><p>Escolha a categoria de cada imagem. Nenhuma imagem será enviada antes da confirmação.</p>'+
+    validos.map((f,i)=>'<div style="display:flex;align-items:center;gap:10px;margin:10px 0;"><img alt="" style="width:56px;height:56px;object-fit:cover;border-radius:8px;" src="'+escapeHtml(urls[i])+'"><div style="flex:1;min-width:0;"><div style="overflow-wrap:anywhere;">'+escapeHtml(f.name)+'</div><select aria-label="Categoria da imagem '+(i+1)+'"><option value="foto">Foto clínica</option><option value="radiografia">Radiografia</option><option value="antes_depois">Antes/Depois</option></select></div></div>').join('')+
+    '<div style="display:flex;gap:8px;justify-content:flex-end;"><button class="btn-secondary" data-cancel>Cancelar</button><button class="btn-primary" data-confirm>Enviar para a galeria</button></div></div>';
   document.body.appendChild(modal);
-
-  const btnConfirmar = modal.querySelector('#galeria-review-confirmar');
-  const btnCancelar = modal.querySelector('#galeria-review-cancelar');
-  let cancelado = false;
-  const confirmarPromise = new Promise(resolve=>{
-    btnConfirmar.onclick = ()=>{ resolve(true); };
-    btnCancelar.onclick = ()=>{ cancelado = true; resolve(false); modal.remove(); };
+  const categories=await new Promise(resolve=>{
+    modal.querySelector('[data-cancel]').onclick=()=>resolve(null);
+    modal.querySelector('[data-confirm]').onclick=()=>resolve([...modal.querySelectorAll('select')].map(sel=>sel.value));
   });
-
-  // Classifica cada imagem em paralelo (miniatura pequena, só pra IA)
-  Promise.all(validos.map(async (f, i)=>{
-    try{
-      const thumb = await _galeriaCompress(f, 500);
-      const base64 = await _fileToBase64(thumb);
-      const categoria = await _classificarImagemGaleria(base64);
-      const sel = document.getElementById(`gr-cat-${i}`);
-      const status = document.getElementById(`gr-status-${i}`);
-      if(sel) sel.value = categoria;
-      if(status) status.textContent = categoria==='radiografia' ? '🦴 IA sugeriu: Radiografia' : '📷 IA sugeriu: Foto clínica';
-    } catch(e){
-      const status = document.getElementById(`gr-status-${i}`);
-      if(status) status.textContent = 'Não deu pra analisar — escolha manualmente';
-    }
-  })).then(()=>{ btnConfirmar.disabled = false; });
-
-  const prosseguir = await confirmarPromise;
-  if(!prosseguir || cancelado){ document.getElementById('galeria-input').value=''; return; }
-
-  const categorias = validos.map((f,i)=> document.getElementById(`gr-cat-${i}`)?.value || 'foto');
-  modal.remove();
-
+  modal.remove(); urls.forEach(url=>URL.revokeObjectURL(url));
+  if(!categories||!current())return;
+  let saved=0;
   showLoading(true);
-  let uploaded = 0;
-  for(let i=0;i<validos.length;i++){
-    const file = validos[i];
-    const cat = categorias[i];
-    try {
-      const compressed = await _galeriaCompress(file, 1600);
-      const ts = Date.now();
-      const extRaw = file.name.split('.').pop().toLowerCase().replace(/[^a-z0-9]/g,'');
-      const ext = extRaw || 'jpg';
-      const fname = `${cat}__${ts}_${Math.random().toString(36).slice(2,6)}.${ext}`;
-      const path = _galeriaPath(pacId, fname);
-
-      const { error } = await _sb.storage.from(GALERIA_BUCKET).upload(path, compressed, {
-        contentType: compressed.type || 'image/jpeg',
-        upsert: false
-      });
-      if(error){ showToast('Erro upload: '+error.message,'error'); }
-      else { uploaded++; }
-    } catch(e){ showToast('Erro: '+e.message,'error'); }
-  }
-  showLoading(false);
-  if(uploaded){ showToast(`${uploaded} imagen${uploaded>1?'s':''} adicionada${uploaded>1?'s':''}!`); }
-  document.getElementById('galeria-input').value = '';
-  galeriaCarregar(pacId);
+  try{
+    for(let i=0;i<validos.length&&current();i++){
+      const f=validos[i], cat=['foto','radiografia','antes_depois'].includes(categories[i])?categories[i]:'foto';
+      try{
+        const image=await _galeriaCompress(f,1600);
+        if(!current())break;
+        const ext=image.type==='image/png'?'png':'jpg';
+        const name=cat+'__'+Date.now()+'_'+Math.random().toString(36).slice(2,10)+'.'+ext;
+        const {error}=await _sb.storage.from(GALERIA_BUCKET).upload(cid+'/'+pacId+'/'+name,image,{contentType:image.type,upsert:false});
+        if(error){if(current())showToast('Não foi possível enviar uma imagem.','error');}else saved++;
+      }catch(e){if(current())showToast('Não foi possível enviar uma imagem.','error');}
+    }
+  }finally{showLoading(false);}
+  if(current()&&saved){showToast(saved+' imagem(ns) adicionada(s).');galeriaCarregar(pacId);}
 }
 
 function _galeriaCompress(file, maxDim){
@@ -15310,17 +15402,20 @@ function _galeriaCompress(file, maxDim){
 }
 
 async function galeriaDel(filename){
-  if(!confirm('Excluir esta imagem?')) return;
-  const path = _galeriaPath(_galeriaPacId, filename);
+  const grid=document.getElementById('galeria-grid'),cid=clinicaId,uid=currentUser?.id,pacId=_galeriaPacId;
+  const current=()=>_rwGaleriaCurrent(grid,cid,uid,pacId);
+  if(!current()||!_galeriaFotos.some(f=>f.name===filename)||!confirm('Excluir esta imagem?'))return;
   showLoading(true);
-  const { error } = await _sb.storage.from(GALERIA_BUCKET).remove([path]);
-  showLoading(false);
-  if(error){ showToast('Erro ao excluir: '+error.message,'error'); return; }
-  showToast('Imagem excluída.');
-  galeriaCarregar(_galeriaPacId);
+  try{
+    const {data,error}=await _sb.storage.from(GALERIA_BUCKET).remove([cid+'/'+pacId+'/'+filename]);
+    if(!current())return;
+    if(error||!Array.isArray(data)||!data.length){showToast('Não foi possível confirmar a exclusão.','error');return;}
+    showToast('Imagem excluída.');galeriaCarregar(pacId);
+  }finally{showLoading(false);}
 }
 
 function galeriaLbOpen(idx){
+  if(!_rwGaleriaCurrent(document.getElementById('galeria-grid'),clinicaId,currentUser?.id,_galeriaPacId))return;
   const lista = _galeriaFiltro==='todos' ? _galeriaFotos : _galeriaFotos.filter(f=>f.categoria===_galeriaFiltro);
   if(!lista[idx]) return;
   _galeriaLbIdx = idx;
@@ -15333,10 +15428,12 @@ function galeriaLbOpen(idx){
 }
 
 function galeriaLbClose(){
-  document.getElementById('galeria-lightbox').classList.remove('open');
+  document.getElementById('galeria-lightbox')?.classList.remove('open');
+  document.getElementById('galeria-lb-img')?.removeAttribute('src');
 }
 
 function galeriaLbNav(dir){
+  if(!_rwGaleriaCurrent(document.getElementById('galeria-grid'),clinicaId,currentUser?.id,_galeriaPacId)){galeriaLbClose();return;}
   const lista = _galeriaFiltro==='todos' ? _galeriaFotos : _galeriaFotos.filter(f=>f.categoria===_galeriaFiltro);
   _galeriaLbIdx = (_galeriaLbIdx + dir + lista.length) % lista.length;
   if(!lista[_galeriaLbIdx]) return;

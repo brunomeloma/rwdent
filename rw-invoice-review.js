@@ -58,6 +58,31 @@
     return {stock:next,summary};
   }
 
+
+  function restorePlan(raw,mats,stock,integer){
+    const plain=value=>value&&typeof value==='object'&&!Array.isArray(value);
+    if(!plain(raw)||!plain(stock))throw Error('Formato de estoque inválido.');
+    if(Object.prototype.hasOwnProperty.call(raw,'estoque')&&raw.versao!=null&&raw.versao!==1)throw Error('Versão de exportação não reconhecida.');
+    const input=Object.prototype.hasOwnProperty.call(raw,'estoque')?raw.estoque:raw;
+    if(!plain(input)||!Object.keys(input).length)throw Error('O arquivo não contém saldos para restaurar.');
+    const catalog=new Map((mats||[]).filter(m=>m&&!m.arquivado).map(m=>[String(m.id),m]));
+    const fields=['atual','min','compra'], changed=[], next={...stock};
+    for(const [id,row] of Object.entries(input)){
+      const m=catalog.get(id);
+      if(!/^\d+$/.test(id)||!m)throw Error('O arquivo contém material inexistente ou arquivado nesta clínica (ID '+id+').');
+      if(!plain(row)||Object.keys(row).length!==3||fields.some(k=>!Object.prototype.hasOwnProperty.call(row,k)||typeof row[k]!=='number'||!Number.isFinite(row[k])||row[k]<0||row[k]>1000000000))
+        throw Error('Quantidade inválida no material '+m.nome+'.');
+      if((integer(m.unid)||unit(m.unid)==='un')&&fields.some(k=>!Number.isSafeInteger(row[k])))
+        throw Error('O material '+m.nome+' exige valores inteiros.');
+      const before=stock[id]??{atual:0,min:0,compra:0};
+      if(fields.some(k=>Number(before[k]??0)!==row[k])){
+        next[id]={...before,atual:row.atual,min:row.min,compra:row.compra};
+        changed.push({id,nome:m.nome,unid:m.unid||'unid',before,after:next[id]});
+      }
+    }
+    return {stock:next,changed};
+  }
+
   function pendencias({agenda, vendas, mats, estoque, hoje, status, financeiro}){
     const list=Array.isArray(agenda)?agenda:null;
     const manageable=(list||[]).filter(a=>a?.data===hoje&&!['cancelado','faltou','remarcado','compareceu'].includes(status(a)));
@@ -69,5 +94,5 @@
     }
     return rows;
   }
-  return {unit,amount,plan,pendencias};
+  return {unit,amount,plan,restorePlan,pendencias};
 });
