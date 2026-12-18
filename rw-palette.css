@@ -104,3 +104,14 @@ html:not(.dark-mode) #app .rw-home-quick>button:nth-child(2){background:var(--ro
 #app .rw-brand-presets button{min-height:44px;border:1px solid var(--rw-line);background:var(--rw-paper);color:var(--rw-ink);border-radius:9px;padding:8px 10px;font-size:12px;display:flex;align-items:center;gap:6px}#app .rw-brand-presets i{width:14px;height:14px;border-radius:50%;background:var(--swatch);border:1px solid #0002;flex:none}
 
 #ai-box .ai-hd,#ai-box #ai-send{background:var(--rose-dark)!important}#ai-box .ai-chip{border-color:var(--rose-light)!important;color:var(--rose-dark)!important}#ai-box .ai-msg.bot .ai-bubble{background:var(--rose-lighter)!important;color:var(--rw-ink)!important}#ai-btn.ai-visible{border-radius:50%!important;width:52px;min-width:52px;height:52px}#ai-btn.ai-visible::before{animation:none}
+
+/* Controles pequenos: alvos de toque com 44px, sem mudar ações nem regras. */
+#ai-box .ai-chip{transition:background .15s,border-color .15s}
+#ai-box .ai-chip:hover{background:var(--rose-lighter)!important;border-color:var(--rose)!important}
+#ai-box .ai-hd-close:focus-visible,#ai-box #ai-send:focus-visible,#ai-box .ai-chip:focus-visible,.galeria-lightbox button:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+@media(max-width:768px){
+ #app .fin-table td button{min-width:44px!important;min-height:44px!important}
+ #app .mobile-reload-btn{width:44px!important;height:44px!important;min-width:44px;min-height:44px}
+ .galeria-lightbox .lb-close,.galeria-lightbox .lb-nav,#ai-box .ai-hd-close,#ai-box #ai-send{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+ #ai-box .ai-chip{min-height:36px;line-height:1.2;white-space:normal}
+}

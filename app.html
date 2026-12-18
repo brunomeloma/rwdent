@@ -2251,9 +2251,9 @@
 
 <!-- Galeria Lightbox -->
 <div class="galeria-lightbox" id="galeria-lightbox">
-  <button class="lb-close" onclick="galeriaLbClose()"><i class="ti ti-x"></i></button>
-  <button class="lb-nav lb-prev" onclick="galeriaLbNav(-1)"><i class="ti ti-chevron-left"></i></button>
-  <button class="lb-nav lb-next" onclick="galeriaLbNav(1)"><i class="ti ti-chevron-right"></i></button>
+  <button type="button" class="lb-close" aria-label="Fechar imagem" title="Fechar imagem" onclick="galeriaLbClose()"><i class="ti ti-x"></i></button>
+  <button type="button" class="lb-nav lb-prev" aria-label="Imagem anterior" title="Imagem anterior" onclick="galeriaLbNav(-1)"><i class="ti ti-chevron-left"></i></button>
+  <button type="button" class="lb-nav lb-next" aria-label="Próxima imagem" title="Próxima imagem" onclick="galeriaLbNav(1)"><i class="ti ti-chevron-right"></i></button>
   <img id="galeria-lb-img" src="" alt=""/>
   <div class="lb-info" id="galeria-lb-info"></div>
 </div>
@@ -2508,7 +2508,7 @@ Pode deixar em branco e imprimir só com o cabeçalho, pra escrever à mão depo
       <div style="display:flex;gap:8px;">
         <input type="text" id="mi-mat-search" placeholder="🔍 Buscar material por nome..." autocomplete="off" oninput="miFiltrarMats()" onfocus="miFiltrarMats()" onblur="setTimeout(()=>{const d=document.getElementById('mi-mat-dropdown');if(d)d.style.display='none'},250)" style="flex:1;padding:9px 12px;border:1.5px solid var(--rose-light);border-radius:10px;font-size:13px;box-sizing:border-box;"/>
         <input type="number" id="mi-qtd-add" value="1" min="0.001" step="0.001" style="width:70px;" placeholder="Qtde"/>
-        <button class="btn-primary" onclick="addInsumoRow()"><i class="ti ti-plus"></i></button>
+        <button type="button" class="btn-primary" aria-label="Adicionar insumo" title="Adicionar insumo" onclick="addInsumoRow()"><i class="ti ti-plus"></i></button>
       </div>
       <input type="hidden" id="mi-mat-sel-id" value=""/>
       <div id="mi-mat-dropdown" style="display:none;position:fixed;background:#fff;border:1.5px solid var(--rose-light);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.2);z-index:1200;overflow-y:auto;"></div>
