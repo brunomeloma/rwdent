@@ -18,7 +18,7 @@
    if(match)b.setAttribute('aria-label',match[1]);
   });
   // Existing clickable patient rows remain wired to their original handlers.
-  const rows=root.matches?.('#pac-dropdown [onmousedown],.appt-info[onclick]')?[root,...root.querySelectorAll('#pac-dropdown [onmousedown],.appt-info[onclick]')]:root.querySelectorAll('#pac-dropdown [onmousedown],.appt-info[onclick]');
+  const rows=root.matches?.('#pac-dropdown [onmousedown],.appt-info[onclick],#vr-dropdown>[onclick]')?[root,...root.querySelectorAll('#pac-dropdown [onmousedown],.appt-info[onclick],#vr-dropdown>[onclick]')]:root.querySelectorAll('#pac-dropdown [onmousedown],.appt-info[onclick],#vr-dropdown>[onclick]');
   rows.forEach(row=>{if(row.dataset.rwKeyboard)return;row.dataset.rwKeyboard='1';row.setAttribute('role','button');row.tabIndex=0;row.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(row.hasAttribute('onmousedown'))row.dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));else row.click();}})});
   root.querySelectorAll('.form-group').forEach(g=>{
     const label=g.querySelector('label');const control=g.querySelector('input[id],select[id],textarea[id]');
@@ -48,6 +48,9 @@
   navs.forEach(n=>new MutationObserver(syncNav).observe(n,{subtree:true,attributes:true,attributeFilter:['class']}));
   const app=document.getElementById('app');
   if(app)new MutationObserver(records=>records.forEach(r=>r.addedNodes.forEach(n=>{if(n.nodeType===1)enrich(n)}))).observe(app,{subtree:true,childList:true});
+  let fullH=window.visualViewport?.height||innerHeight,lastW=innerWidth;
+  function saleKeyboard(){const h=window.visualViewport?.height||innerHeight,editing=!!document.activeElement?.closest('.vr-mobile input,.vr-mobile textarea');if(Math.abs(innerWidth-lastW)>60){lastW=innerWidth;fullH=innerHeight;}if(!editing)fullH=Math.max(h,innerHeight);document.body.classList.toggle('rw-sale-keyboard',editing&&Math.max(fullH,innerHeight)-h>100);}
+  window.visualViewport?.addEventListener('resize',saleKeyboard);window.addEventListener('resize',saleKeyboard);document.addEventListener('focusin',saleKeyboard);document.addEventListener('focusout',()=>requestAnimationFrame(saleKeyboard));
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.querySelector('.tn-group.open')){const button=document.querySelector('.tn-group.open .tn-group-btn');if(typeof tnClose==='function')tnClose();button?.focus();}});
  }
  document.readyState==='loading'?document.addEventListener('DOMContentLoaded',init,{once:true}):init();

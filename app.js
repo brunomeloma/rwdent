@@ -8567,11 +8567,13 @@ async function devolverEstoqueVenda(id){
 }
 // ── EDITAR VENDA (equipe da clínica — correção explícita) ──
 let _editVendaId = null;
+let _evProtegida=false;
 
 function abrirEditarVenda(id){
   const v = vendas.find(x=>x.id===id); if(!v) return;
-  _editVendaId = id;
-  document.getElementById('ev-paciente').value = v.pacienteNome||'';
+  _editVendaId=id;
+  _evProtegida=v.status==='finalizada'||!!v.pacienteId||v.origem==='venda_rapida';
+  document.getElementById('ev-paciente').value=v.pacienteNome||'';
   document.getElementById('ev-data').value = (v.data||'').slice(0,10);
   document.getElementById('ev-desconto').value = v.desconto||0;
   document.getElementById('ev-obs').value = v.obs||'';
@@ -8580,6 +8582,12 @@ function abrirEditarVenda(id){
   selProf.value = v.profissional_id || '';
   _evAtualizarComissaoInfo();
   _evRenderItens(v.itens||[]);
+  const nomeEditavel=_evProtegida&&!v.pacienteId&&v.origem==='venda_rapida';
+  for(const id of ['ev-data','ev-desconto','ev-prof'])document.getElementById(id).disabled=_evProtegida;
+  document.getElementById('ev-paciente').disabled=_evProtegida&&!nomeEditavel;
+  document.querySelectorAll('#ev-itens input,#ev-itens button,[onclick="evAdicionarItem()"]').forEach(el=>el.disabled=_evProtegida);
+  const aviso=document.getElementById('ev-protegida-nota');if(aviso){aviso.hidden=!_evProtegida;aviso.textContent=nomeEditavel?'Venda concluída: somente observação e nome avulso são editáveis, sem alterar o vínculo ou valores.':'Venda vinculada/concluída: somente observações podem ser corrigidas por aqui. Valores e vínculo permanecem intactos.';}
+  if(_evProtegida)document.getElementById('ev-total-preview').textContent=fmtBRL(Number(v.total)||0);
   openModal('modal-editar-venda');
 }
 
@@ -8612,6 +8620,7 @@ function _evRenderItens(itens){
 }
 
 function evAdicionarItem(){
+  if(_evProtegida)return;
   const wrap = document.getElementById('ev-itens');
   const div = document.createElement('div');
   div.className = 'ev-item-row';
@@ -8641,6 +8650,18 @@ function _evAtualizarTotal(){
 
 async function salvarEdicaoVenda(){
   const v = vendas.find(x=>x.id===_editVendaId); if(!v){ closeModal('modal-editar-venda'); return; }
+  if(v.status==='finalizada'||v.pacienteId||v.origem==='venda_rapida'){
+    const oldObs=v.obs,oldNome=v.pacienteNome;
+    const podeNome=!v.pacienteId&&v.origem==='venda_rapida';
+    const nomeAvulso=document.getElementById('ev-paciente').value.trim();
+    if(podeNome&&!nomeAvulso){showToast('Informe um nome avulso ou Avulso.','warn');return;}
+    if(!confirm('Salvar apenas as informações editáveis? O vínculo e os valores originais serão preservados.'))return;
+    v.obs=document.getElementById('ev-obs').value.trim();
+    if(podeNome)v.pacienteNome=nomeAvulso;
+    showLoading(true);let err;try{err=await saveFinanceiro();}catch(e){err=e;}showLoading(false);
+    if(err){v.obs=oldObs;v.pacienteNome=oldNome;_financeiroCarregado=false;showToast('Não foi possível confirmar a correção. Recarregue para conferir.','warn');return;}
+    closeModal('modal-editar-venda');renderVendas();showToast('Informações atualizadas sem alterar valores ou vínculo.');return;
+  }
   const nome = document.getElementById('ev-paciente').value.trim();
   const data = document.getElementById('ev-data').value;
   const desconto = parseFloat(document.getElementById('ev-desconto').value)||0;
@@ -9434,22 +9455,24 @@ function vrFiltrarMobile(){
 }
 
 function vrAddItemMobile(procId){
+  if(_vrFechando)return;
   const proc=procs.find(p=>p.id===procId); if(!proc) return;
   const preco=parseFloat(proc.precoFinal||proc.preco||0);
   const exist=vrCarrinho.find(i=>i.procId===procId);
   if(exist){ exist.qtd++; } else { vrCarrinho.push({procId,nome:proc.nome,preco,qtd:1}); }
-  vrRenderCarrinhoMobile(); vrCalcTotalMobile();
+  vrRenderTudo();
   document.getElementById('vr-search-m').value='';
   document.getElementById('vr-dropdown').style.display='none';
 }
 
-function vrRemItemMobile(procId){ vrCarrinho=vrCarrinho.filter(i=>i.procId!==procId); vrRenderCarrinhoMobile(); vrCalcTotalMobile(); }
+function vrRemItemMobile(procId){if(_vrFechando)return;vrCarrinho=vrCarrinho.filter(i=>i.procId!==procId);vrRenderTudo();}
 
 function vrSetQtdMobile(procId,val){
+  if(_vrFechando)return;
   const item=vrCarrinho.find(i=>i.procId===procId); if(!item) return;
-  const n=parseInt(val)||1;
+  const n=Number.parseInt(val,10);if(!Number.isFinite(n))return;
   if(n<=0){ vrRemItemMobile(procId); return; }
-  item.qtd=n; vrRenderCarrinhoMobile(); vrCalcTotalMobile();
+  item.qtd=n;vrRenderTudo();
 }
 
 function vrRenderCarrinhoMobile(){
@@ -9460,13 +9483,13 @@ function vrRenderCarrinhoMobile(){
     <div style="background:#fff;border:1.5px solid var(--rose-light);border-radius:14px;padding:12px 14px;">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:8px;">
         <div style="font-size:14px;font-weight:700;color:var(--rose-dark);flex:1;">${escapeHtml(item.nome)}</div>
-        <button onclick="vrRemItemMobile(${item.procId})" style="border:none;background:none;color:#c0392b;font-size:20px;cursor:pointer;padding:0;">×</button>
+        <button aria-label="Remover procedimento" onclick="vrRemItemMobile(${item.procId})" style="border:none;background:none;color:#c0392b;font-size:20px;cursor:pointer;padding:0;">×</button>
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;">
         <div style="display:flex;align-items:center;gap:10px;">
-          <button onclick="vrSetQtdMobile(${item.procId},${item.qtd-1})" style="width:32px;height:32px;border:1.5px solid var(--rose-light);border-radius:8px;background:var(--rose-lighter);color:var(--rose-dark);font-size:18px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;">−</button>
+          <button aria-label="Diminuir quantidade" onclick="vrSetQtdMobile(${item.procId},${item.qtd-1})" style="width:32px;height:32px;border:1.5px solid var(--rose-light);border-radius:8px;background:var(--rose-lighter);color:var(--rose-dark);font-size:18px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;">−</button>
           <span style="font-size:16px;font-weight:800;color:var(--rose-dark);min-width:24px;text-align:center;">${item.qtd}</span>
-          <button onclick="vrSetQtdMobile(${item.procId},${item.qtd+1})" style="width:32px;height:32px;border:1.5px solid var(--rose-light);border-radius:8px;background:var(--rose-lighter);color:var(--rose-dark);font-size:18px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;">+</button>
+          <button aria-label="Aumentar quantidade" onclick="vrSetQtdMobile(${item.procId},${item.qtd+1})" style="width:32px;height:32px;border:1.5px solid var(--rose-light);border-radius:8px;background:var(--rose-lighter);color:var(--rose-dark);font-size:18px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;">+</button>
           <span style="font-size:11px;color:var(--rose-text);">${fmtBRL(item.preco)}/un</span>
         </div>
         <span style="font-size:15px;font-weight:900;color:var(--rose);">${fmtBRL(item.preco*item.qtd)}</span>
@@ -9492,7 +9515,7 @@ function vrCalcTotalMobile(){
   const descRow=document.getElementById('vr-desc-row-m');
   if(descRow){ descRow.style.display=descAmt>0?'flex':'none'; document.getElementById('vr-desc-txt-m').textContent='— '+fmtBRL(descAmt); }
   const taxaRow=document.getElementById('vr-taxa-row-m');
-  if(taxaRow){ taxaRow.style.display=taxaAmt>0?'flex':'none'; document.getElementById('vr-taxa-txt-m').textContent='— '+fmtBRL(taxaAmt); }
+  if(taxaRow){ taxaRow.style.display=taxaAmt>0?'flex':'none'; document.getElementById('vr-taxa-txt-m').textContent='+ '+fmtBRL(taxaAmt); }
   const entradaRow=document.getElementById('vr-entrada-row-m');
   const restanteRow=document.getElementById('vr-restante-row-m');
   if(entrada>0){
@@ -9504,14 +9527,45 @@ function vrCalcTotalMobile(){
   }
 }
 
-function vrSelPagMobile(btn,forma){
-  btn.closest('.vr-mobile')?.querySelectorAll('.vr-pag-btn').forEach(b=>b.classList.remove('active'));
-  btn.classList.add('active'); vrPagamentoMobile=forma;
-  const pw=document.getElementById('vr-parcelas-wrap-m');
-  if(pw) pw.style.display=forma==='credito'?'':'none';
-  vrCalcTotalMobile();
-}
+function vrSelPagMobile(btn,forma){if(!_vrFechando) vrPagamentoCompartilhado(forma);}
 
+// A venda é gravada antes do atendimento. Confira o registro financeiro
+// retornado pelo banco; não repita uma cobrança de resultado incerto.
+async function vrSalvarVendaVerificada(venda,vendaClinicaId,estoqueAntes){
+  let erro;
+  try{erro=await saveFinanceiro();}catch(e){erro=e;}
+  if(erro){
+    const pos=vendas.indexOf(venda);if(pos>=0)vendas.splice(pos,1);
+    estoque=estoqueAntes;
+    nextVendaId=vendas.length?Math.max(...vendas.map(v=>Number(v.id)||0))+1:1;
+    _financeiroCarregado=false;
+    showLoading(false);
+    showToast('Não foi possível confirmar a venda. Recarregue e confira o histórico antes de tentar novamente.','error');
+    return false;
+  }
+  try{
+    if(clinicaId!==vendaClinicaId)throw Error('Clínica alterada');
+    const {data,error}=await _sb.from('financeiro_config').select('vendas').eq('clinica_id',vendaClinicaId).order('updated_at',{ascending:false}).limit(1);
+    if(error||!data?.length)throw Error('Não foi possível conferir');
+    const lista=typeof data[0].vendas==='string'?JSON.parse(data[0].vendas):data[0].vendas;
+    if(!Array.isArray(lista)||!lista.some(v=>JSON.stringify(v)===JSON.stringify(venda)))throw Error('Registro não confirmado');
+  }catch(e){
+    _financeiroCarregado=false;showLoading(false);
+    showToast('A gravação pode ter ocorrido, mas não consegui conferir o registro. Não repita a venda antes de recarregar e verificar o histórico.','warn');
+    return false;
+  }
+  return true;
+}
+async function vrRegistrarHistoricoVenda(venda,vendaClinicaId){
+  if(!venda.pacienteId)return '';
+  try{
+    if(clinicaId!==vendaClinicaId)throw Error('Clínica alterada');
+    const desc=venda.itens.map(i=>i.nome+(i.qtd>1?' (×'+i.qtd+')':'')).join(', ');
+    const {error}=await _sb.from('atendimentos_odonto').insert([{clinica_id:vendaClinicaId,paciente_id:venda.pacienteId,data:hoje(),procedimentos:desc,obs:venda.obs||'Venda rápida',profissional_id:venda.profissional_id||null,profissional_nome:venda.profissional_nome||'',dentes_tratados:'[]'}]);
+    if(error)throw error;
+    return '';
+  }catch(e){return ' A venda foi registrada, mas o histórico do paciente não foi atualizado. Registre o atendimento manualmente; não repita a venda.';}
+}
 let _vrFechando = false;
 async function vrFinalizarMobile(){
   if(_vrFechando) return;
@@ -9541,12 +9595,17 @@ async function _vrFinalizarMobile(){
   const restante=parseFloat(Math.max(0,total-entrada).toFixed(2));
   const obs=document.getElementById('vr-obs-m')?.value?.trim()||'';
 
+  if(pacId && (!pac?.nome?.trim()||pac.arquivado)){showToast("Selecione um paciente ativo novamente.","warn");return;}
+  if(profId && !profNome.trim()){showToast("Selecione novamente o profissional.","warn");return;}
+  if(!Number.isFinite(total)||descVal<0||(descTipo==="pct"&&descVal>100)||!vrCarrinho.every(i=>Number.isFinite(i.preco)&&i.preco>=0&&Number.isSafeInteger(i.qtd)&&i.qtd>0)){showToast("Confira o desconto, os preços e as quantidades.","warn");return;}
+  const vendaClinicaId=clinicaId;
   const msgConf=entrada>0?`Finalizar venda de ${fmtBRL(total)} (entrada ${fmtBRL(entrada)}, restante ${fmtBRL(restante)}) via ${vrPagamentoMobile}?`:`Finalizar venda de ${fmtBRL(total)} via ${vrPagamentoMobile}?`;
-  if(!confirm(msgConf)) return;
+  if(!confirm(msgConf+"\nPaciente: "+(pac?.nome||"Avulso (sem vínculo)")+"\nProfissional: "+(profNome||"Não informado"))) return;
   showLoading(true);
 
   nextVendaId = vendas.length ? Math.max(...vendas.map(v=>Number(v.id)||0)) + 1 : 1;
 
+  const estoqueAntes=JSON.parse(JSON.stringify(estoque));
   const consumo = computeConsumo(vrCarrinho.map(i=>({procId:i.procId,qtd:i.qtd})));
   const consumoAplicado = aplicarBaixaEstoque(consumo);
 
@@ -9563,7 +9622,7 @@ async function _vrFinalizarMobile(){
     total:total,
     profissional_id:profId||null, profissional_nome:profNome,
     data:new Date().toISOString(), dataFinal:new Date().toISOString(),
-    consumo:consumoAplicado,
+    consumo:consumoAplicado, taxaMaquina:parseFloat((total-aposDesc).toFixed(2)),
     // Extrato de pagamento: entrada parcial ou pagamento integral no ato
     pagamentos:[{
       id:Date.now(),
@@ -9575,47 +9634,11 @@ async function _vrFinalizarMobile(){
     }],
   };
   vendas.push(venda);
-
-  let avisoAtendimentoMobile = '';
-  if(pacId){
-    const descProcs = vrCarrinho.map(i=>`${i.nome}${i.qtd>1?' (×'+i.qtd+')':''}`).join(', ');
-    const { error: errAt } = await _sb.from('atendimentos_odonto').insert([{
-      clinica_id:clinicaId, paciente_id:pacId, data:hoje(),
-      procedimentos:descProcs, obs:obs||'Venda rápida',
-      profissional_id:profId||null, profissional_nome:profNome, dentes_tratados:'[]'
-    }]);
-    if(errAt){
-      console.warn('Aviso atendimento:', errAt.message);
-      avisoAtendimentoMobile = ' (mas o histórico do paciente não foi atualizado — registre manualmente)';
-    }
-  }
-
-  // Usa o saveFinanceiro() central (mesmo lock/proteção contra corrida das
-  // outras telas) em vez de reimplementar o upsert aqui — essa cópia usava
-  // .select(...).single() pra decidir update-ou-insert, o que quebra (e
-  // silenciosamente recomeça do zero) se por qualquer motivo já existirem
-  // duas linhas de financeiro_config pra mesma clínica.
-  const saveErr = await saveFinanceiro();
-
-  if(saveErr){
-    vendas.pop();
-    devolverEstoque(consumoAplicado);
-    nextVendaId--;
-    showLoading(false);
-    showToast('Erro ao finalizar venda: '+saveErr.message,'error');
-    return;
-  }
-
+  if(!await vrSalvarVendaVerificada(venda,vendaClinicaId,estoqueAntes)) return;
+  const aviso=await vrRegistrarHistoricoVenda(venda,vendaClinicaId);
   showLoading(false);
-  vrCarrinho=[];
-  vrRenderCarrinhoMobile();
-  if(document.getElementById('vr-desc-val-m')) document.getElementById('vr-desc-val-m').value=0;
-  if(document.getElementById('vr-desc-tipo-m')) document.getElementById('vr-desc-tipo-m').value='nenhum';
-  if(document.getElementById('vr-entrada-m')) document.getElementById('vr-entrada-m').value=0;
-  if(document.getElementById('vr-obs-m')) document.getElementById('vr-obs-m').value='';
-  vrCalcTotalMobile();
-  if(avisoAtendimentoMobile) showToast('✅ Venda finalizada e salva'+avisoAtendimentoMobile+'.', 'warn');
-  else showToast('✅ Venda finalizada e salva!');
+  vrLimparRascunho();
+  showToast(aviso?'Venda finalizada e salva.'+aviso:'✅ Venda finalizada e salva!',aviso?'warn':undefined);
 }
 
 function vendasSubTab(tab){
@@ -9675,32 +9698,55 @@ function clareamentoAdicionarCarrinho(nomeProc){
   showToast(proc.nome+' adicionado à Venda Rápida!');
 }
 
-function vrInitMobile(){
-  const selPac=document.getElementById('vr-paciente-m');
-  if(selPac) selPac.innerHTML='<option value="">— Paciente (opcional) —</option>'+pacientes.map(p=>`<option value="${p.id}">${escapeHtml(p.nome)}</option>`).join('');
-  const selProf=document.getElementById('vr-prof-m');
-  if(selProf) selProf.innerHTML='<option value="">— Quem atendeu —</option>'+profissionais.map(p=>`<option value="${p.id}">${escapeHtml(p.nome)}</option>`).join('');
-  vrConvenioCheckMobile();
+const _vrSyncBound=new WeakSet();
+function vrSyncPair(desktopId,mobileId,onChange){
+  const desktop=document.getElementById(desktopId), mobile=document.getElementById(mobileId);
+  if(!desktop||!mobile) return;
+  for(const [el,peer] of [[desktop,mobile],[mobile,desktop]]){
+    if(_vrSyncBound.has(el)) continue;
+    _vrSyncBound.add(el);
+    const change=()=>{peer.value=el.value;onChange?.();};
+    el.addEventListener('input',change);el.addEventListener('change',change);
+  }
 }
-
+function vrSyncIdentidade(desktopId,mobileId,rows,label){
+  const desktop=document.getElementById(desktopId),mobile=document.getElementById(mobileId);
+  if(!desktop||!mobile) return;
+  const selected=(desktop.offsetParent!==null?desktop:mobile.offsetParent!==null?mobile:null)?.value || desktop.value || mobile.value || '';
+  const options=rows.filter(p=>p&&p.id!=null&&String(p.nome||'').trim());
+  for(const el of [desktop,mobile]){
+    el.replaceChildren(new Option(label,''),...options.map(p=>new Option(p.nome,String(p.id))));
+    el.value=options.some(p=>String(p.id)===selected)?selected:'';
+  }
+  vrSyncPair(desktopId,mobileId,()=>{vrConvenioCheck();vrConvenioCheckMobile();});
+}
+function vrSyncCampos(){
+  for(const id of ['vr-desc-tipo','vr-desc-val','vr-entrada','vr-obs','vr-parcelas'])vrSyncPair(id,id+'-m',()=>{vrCalcTotal();vrCalcTotalMobile();});
+}
+function vrPagamentoCompartilhado(forma){
+  if(!['pix','dinheiro','debito','credito'].includes(forma))return;
+  vrPagamento=vrPagamentoMobile=forma;
+  document.querySelectorAll('#vendas-sub-vr .vr-pag-btn').forEach(b=>b.classList.toggle('active',b.dataset.forma===forma));
+  for(const id of ['vr-parcelas-wrap','vr-parcelas-wrap-m']){const el=document.getElementById(id);if(el)el.style.display=forma==='credito'?'':'none';}
+  vrCalcTotal();vrCalcTotalMobile();
+}
+function vrRenderTudo(){vrRenderCarrinho();vrRenderCarrinhoMobile();vrCalcTotal();vrCalcTotalMobile();}
+function vrLimparRascunho(){
+  vrCarrinho=[];
+  for(const id of ['vr-paciente','vr-prof','vr-paciente-m','vr-prof-m','vr-obs','vr-obs-m','vr-search','vr-search-m']){const el=document.getElementById(id);if(el)el.value='';}
+  for(const id of ['vr-desc-val','vr-desc-val-m','vr-entrada','vr-entrada-m']){const el=document.getElementById(id);if(el)el.value='0';}
+  for(const id of ['vr-desc-tipo','vr-desc-tipo-m']){const el=document.getElementById(id);if(el)el.value='nenhum';}
+  for(const id of ['vr-parcelas','vr-parcelas-m']){const el=document.getElementById(id);if(el)el.value='1';}
+  const drop=document.getElementById('vr-dropdown');if(drop)drop.style.display='none';
+  vrConvenioCheck();vrConvenioCheckMobile();vrPagamentoCompartilhado('pix');vrRenderTudo();
+}
+function vrInitMobile(){
+  vrSyncIdentidade('vr-paciente','vr-paciente-m',pacientes.filter(p=>!p.arquivado),'— Sem vínculo (avulso) —');
+  vrSyncIdentidade('vr-prof','vr-prof-m',profissionais,'— Profissional não informado —');
+  vrSyncCampos();vrConvenioCheck();vrConvenioCheckMobile();vrRenderCarrinhoMobile();vrCalcTotalMobile();
+}
 function vrInit(){
-  // Popula select de pacientes
-  const selPac = document.getElementById('vr-paciente');
-  if(selPac){
-    selPac.innerHTML = '<option value="">— Sem vínculo —</option>' +
-      pacientes.map(p=>`<option value="${p.id}">${escapeHtml(p.nome)}</option>`).join('');
-  }
-  // Popula select de profissionais
-  const selProf = document.getElementById('vr-prof');
-  if(selProf){
-    selProf.innerHTML = '<option value="">— Selecionar —</option>' +
-      profissionais.map(p=>`<option value="${p.id}">${escapeHtml(p.nome)}</option>`).join('');
-  }
-  vrRenderCats();
-  vrFiltrar();
-  vrRenderCarrinho();
-  vrConvenioCheck();
-  vrInitMobile();
+  vrInitMobile();vrRenderCats();vrRenderCarrinho();vrCalcTotal();
 }
 
 function vrRenderCats(){
@@ -9750,28 +9796,25 @@ function vrFiltrar(){
 }
 
 function vrAddItem(procId){
+  if(_vrFechando)return;
   const proc = procs.find(p=>p.id===procId); if(!proc) return;
   const preco = parseFloat(proc.precoFinal||proc.preco||0);
   const exist = vrCarrinho.find(i=>i.procId===procId);
   if(exist){ exist.qtd++; }
   else { vrCarrinho.push({procId, nome:proc.nome, preco, qtd:1}); }
-  vrRenderCarrinho(); // já chama vrFiltrar internamente
-  vrCalcTotal();
+  vrRenderTudo();
 }
 
 function vrRemItem(procId){
-  vrCarrinho = vrCarrinho.filter(i=>i.procId!==procId);
-  vrRenderCarrinho();
-  vrCalcTotal();
+  if(_vrFechando)return;vrCarrinho=vrCarrinho.filter(i=>i.procId!==procId);vrRenderTudo();
 }
 
 function vrSetQtd(procId, val){
+  if(_vrFechando)return;
   const item = vrCarrinho.find(i=>i.procId===procId); if(!item) return;
-  const n = parseInt(val)||1;
+  const n=Number.parseInt(val,10);if(!Number.isFinite(n))return;
   if(n<=0){ vrRemItem(procId); return; }
-  item.qtd = n;
-  vrRenderCarrinho();
-  vrCalcTotal();
+  item.qtd=n;vrRenderTudo();
 }
 
 function vrRenderCarrinho(){
@@ -9818,14 +9861,7 @@ function vrCalcTaxaAmt(base, forma, parcelas){
   return parseFloat((brutoComTaxa(base,taxa)-base).toFixed(2));
 }
 
-function vrSelPag(btn, forma){
-  btn.closest('.vr-desktop,.card')?.querySelectorAll('.vr-pag-btn').forEach(b=>b.classList.remove('active'));
-  if(!btn.classList.contains('active')) btn.classList.add('active');
-  vrPagamento = forma;
-  const pw = document.getElementById('vr-parcelas-wrap');
-  if(pw) pw.style.display = forma==='credito' ? '' : 'none';
-  vrCalcTotal();
-}
+function vrSelPag(btn, forma){if(!_vrFechando) vrPagamentoCompartilhado(forma);}
 
 // Convênio Mege na Venda Rápida: mostra os botões de desconto rápido quando o
 // paciente selecionado tem "Mege" no campo Plano/Convênio — só na clínica Rhaiza.
@@ -9846,7 +9882,7 @@ function vrAplicarConvenio(pct){
   const valEl  = document.getElementById('vr-desc-val');
   if(tipoEl) tipoEl.value = 'pct';
   if(valEl)  valEl.value  = pct;
-  vrCalcTotal();
+  const t2=document.getElementById('vr-desc-tipo-m'),v2=document.getElementById('vr-desc-val-m');if(t2)t2.value='pct';if(v2)v2.value=pct;vrCalcTotal();vrCalcTotalMobile();
   showToast(`Desconto de ${pct}% (Convênio Mege) aplicado.`);
 }
 function vrAplicarConvenioMobile(pct){
@@ -9854,7 +9890,7 @@ function vrAplicarConvenioMobile(pct){
   const valEl  = document.getElementById('vr-desc-val-m');
   if(tipoEl) tipoEl.value = 'pct';
   if(valEl)  valEl.value  = pct;
-  vrCalcTotalMobile();
+  const t2=document.getElementById('vr-desc-tipo'),v2=document.getElementById('vr-desc-val');if(t2)t2.value='pct';if(v2)v2.value=pct;vrCalcTotal();vrCalcTotalMobile();
   showToast(`Desconto de ${pct}% (Convênio Mege) aplicado.`);
 }
 
@@ -9873,7 +9909,7 @@ function vrCalcTotal(){
   const restante = Math.max(0, total - entrada);
   document.getElementById('vr-subtotal').textContent    = fmtBRL(subtotal);
   document.getElementById('vr-desconto-txt').textContent = '— '+fmtBRL(descAmt);
-  document.getElementById('vr-taxa-txt').textContent     = '— '+fmtBRL(taxaAmt);
+  document.getElementById('vr-taxa-txt').textContent     = '+ '+fmtBRL(taxaAmt);
   document.getElementById('vr-total').textContent        = fmtBRL(total);
   const entradaRow = document.getElementById('vr-entrada-row');
   const restanteRow = document.getElementById('vr-restante-row');
@@ -9913,13 +9949,18 @@ async function _vrFinalizar(){
   const profId  = document.getElementById('vr-prof')?.value||'';
   const profNome = profId ? (profissionais.find(p=>p.id==profId)?.nome||'') : '';
 
+  if(pacId && (!pac?.nome?.trim()||pac.arquivado)){showToast("Selecione um paciente ativo novamente.","warn");return;}
+  if(profId && !profNome.trim()){showToast("Selecione novamente o profissional.","warn");return;}
+  if(!Number.isFinite(total)||descVal<0||(descTipo==="pct"&&descVal>100)||!vrCarrinho.every(i=>Number.isFinite(i.preco)&&i.preco>=0&&Number.isSafeInteger(i.qtd)&&i.qtd>0)){showToast("Confira o desconto, os preços e as quantidades.","warn");return;}
+  const vendaClinicaId=clinicaId;
   const msgConf = entrada>0 ? `Finalizar venda de ${fmtBRL(total)} (entrada ${fmtBRL(entrada)}, restante ${fmtBRL(restante)}) via ${vrPagamento}?` : `Finalizar venda de ${fmtBRL(total)} via ${vrPagamento}?`;
-  if(!confirm(msgConf)) return;
+  if(!confirm(msgConf+"\nPaciente: "+(pac?.nome||"Avulso (sem vínculo)")+"\nProfissional: "+(profNome||"Não informado"))) return;
   showLoading(true);
 
   // Garante nextVendaId sempre correto antes de usar
   nextVendaId = vendas.length ? Math.max(...vendas.map(v=>Number(v.id)||0)) + 1 : 1;
 
+  const estoqueAntes=JSON.parse(JSON.stringify(estoque));
   const consumo = computeConsumo(vrCarrinho.map(i=>({procId:i.procId,qtd:i.qtd})));
   const consumoAplicado = aplicarBaixaEstoque(consumo); // desconta memória
 
@@ -9942,7 +9983,7 @@ async function _vrFinalizar(){
     profissional_nome: profNome,
     data: new Date().toISOString(),
     dataFinal: new Date().toISOString(),
-    consumo: consumoAplicado,
+    consumo: consumoAplicado, taxaMaquina:parseFloat((total-aposDesc).toFixed(2)),
     // Extrato de pagamento: entrada parcial ou pagamento integral no ato
     pagamentos: [{
       id: Date.now(),
@@ -9954,55 +9995,11 @@ async function _vrFinalizar(){
     }],
   };
   vendas.push(venda);
-
-  // Registra atendimento no histórico do paciente (se vinculado)
-  let avisoAtendimento = '';
-  if(pacId){
-    const descProcs = vrCarrinho.map(i=>`${i.nome}${i.qtd>1?' (×'+i.qtd+')':''}`).join(', ');
-    const { error: errAt } = await _sb.from('atendimentos_odonto').insert([{
-      clinica_id:clinicaId, paciente_id:pacId,
-      data:hoje(), procedimentos:descProcs, obs:'Venda rápida',
-      profissional_id:profId||null, profissional_nome:profNome,
-      dentes_tratados:'[]'
-    }]);
-    if(errAt){
-      console.warn('Aviso: não foi possível registrar atendimento:', errAt.message);
-      avisoAtendimento = ' (mas o histórico do paciente não foi atualizado — registre manualmente)';
-    }
-  }
-
-  // Salva tudo (estoque + venda) atomicamente. Usa o saveFinanceiro()
-  // central (mesmo lock/proteção contra corrida das outras telas) em vez de
-  // reimplementar o upsert aqui — essa cópia usava .select(...).single()
-  // pra decidir update-ou-insert, o que quebra (e silenciosamente recomeça
-  // do zero) se por qualquer motivo já existirem duas linhas de
-  // financeiro_config pra mesma clínica.
-  const saveErr = await saveFinanceiro();
-
-  if(saveErr){
-    // ROLLBACK: desfaz venda e estoque na memória para não ficar inconsistente
-    vendas.pop();
-    devolverEstoque(consumoAplicado);
-    nextVendaId--;
-    showLoading(false);
-    showToast('Erro ao finalizar venda: '+saveErr.message,'error');
-    return;
-  }
-
+  if(!await vrSalvarVendaVerificada(venda,vendaClinicaId,estoqueAntes)) return;
+  const aviso=await vrRegistrarHistoricoVenda(venda,vendaClinicaId);
   showLoading(false);
-
-  vrCarrinho = [];
-  vrRenderCarrinho();
-  if(document.getElementById('vr-desc-val')) document.getElementById('vr-desc-val').value = 0;
-  if(document.getElementById('vr-desc-tipo')) document.getElementById('vr-desc-tipo').value = 'nenhum';
-  if(document.getElementById('vr-entrada')) document.getElementById('vr-entrada').value = 0;
-  if(document.getElementById('vr-obs')) document.getElementById('vr-obs').value = '';
-  if(document.getElementById('vr-search')) document.getElementById('vr-search').value = '';
-  vrCalcTotal();
-  vrFiltrar();
-
-  if(avisoAtendimento) showToast('✅ Venda finalizada e salva com sucesso'+avisoAtendimento+'.', 'warn');
-  else showToast('✅ Venda finalizada e salva com sucesso!');
+  vrLimparRascunho();
+  showToast(aviso?'Venda finalizada e salva.'+aviso:'✅ Venda finalizada e salva!',aviso?'warn':undefined);
 }
 
 
