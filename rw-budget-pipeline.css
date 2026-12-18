@@ -1,0 +1,27 @@
+.rw-budget-panel{border:1px solid var(--rose-light,#dfd6d0);border-radius:14px;padding:clamp(12px,2.2vw,22px);margin-block:14px;background:var(--surface,#fffdf9);color:var(--rose-dark,#302824);min-width:0}
+.rw-budget-panel h3{font-size:clamp(17px,2.3vw,22px);margin:0 0 6px}
+.rw-budget-panel p{font-size:13px;line-height:1.45;margin:0 0 10px}
+.rw-budget-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-block:12px}
+.rw-budget-metrics span{display:grid;gap:3px;padding:10px;background:var(--rose-lighter,#f6eeea);border-radius:9px;line-height:1.2;font-size:12px;overflow-wrap:anywhere}
+.rw-budget-metrics strong{font-size:19px}
+.rw-budget-panel details{font-size:12px;margin-bottom:12px}
+.rw-budget-panel details summary{cursor:pointer;min-height:30px}
+.rw-budget-controls{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.rw-budget-controls label{display:grid;gap:4px;min-width:0;font-size:12px;font-weight:650}
+.rw-budget-controls :is(input,select){width:100%;min-width:0;min-height:42px}
+.rw-budget-rows{list-style:none;padding:0;margin:0}
+.rw-budget-entry{padding-block:12px;border-top:1px solid var(--rose-light,#dfd6d0);display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,.8fr) minmax(0,1fr);gap:10px;font-size:13px;align-items:start;overflow-wrap:anywhere}
+.rw-budget-entry small{display:block;margin-top:3px;font-size:11px}
+.rw-budget-entry .rw-budget-tag{width:fit-content;background:var(--rose-lighter,#f6eeea);padding:3px 7px;border-radius:7px}
+.rw-budget-tag[data-state="vencido"]{background:#fbe6e2;color:#75251c}
+.rw-budget-tag[data-state="vence"]{background:#ffedcf;color:#603900}
+.rw-budget-actions{display:flex;flex-wrap:wrap;gap:5px;min-width:0}
+.rw-budget-actions button{min-height:40px;white-space:normal;max-width:100%;padding:5px 8px}
+.rw-budget-panel [hidden]{display:none!important}
+@media(max-width:650px){.rw-budget-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.rw-budget-controls{grid-template-columns:1fr}.rw-budget-entry{grid-template-columns:1fr 1fr}.rw-budget-actions{grid-column:1/-1}}
+#rw-budget-followup-dialog{margin:auto;width:min(92vw,450px);max-height:90vh;overflow:auto;border:1px solid var(--rose-light,#dfd6d0);border-radius:14px;background:var(--surface,#fffdf9);color:var(--rose-dark,#302824);padding:20px}
+#rw-budget-followup-dialog::backdrop{background:#231b1780}
+#rw-budget-followup-dialog :is(p,label){font-size:13px;line-height:1.45}
+#rw-budget-followup-dialog form{display:grid;gap:10px}
+#rw-budget-followup-dialog label{display:grid;gap:4px}
+#rw-budget-followup-dialog :is(select,input,button){min-height:42px}

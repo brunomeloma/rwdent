@@ -1,0 +1,21 @@
+/* Setup card is scoped to Configurações and obeys the original palette. */
+#app .rw-setup{padding:18px;margin:4px 0 20px;border:1px solid var(--rose-light);border-radius:16px;background:var(--rose-lighter);color:var(--rose-dark);min-width:0}
+#app .rw-setup[hidden],#app .rw-setup-preview[hidden]{display:none!important}
+#app .rw-setup .rw-setup-head span{font-size:11px;letter-spacing:.12em;font-weight:700}
+#app .rw-setup h3{font-size:22px;margin:3px 0}
+#app .rw-setup p{font-size:13px;line-height:1.45;margin:6px 0 12px}
+#app .rw-setup-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0 16px}
+#app .rw-setup-steps button{flex-direction:column;align-items:flex-start;justify-content:center;min-height:57px;text-align:left;white-space:normal}
+#app .rw-setup-steps span{font-size:11px;font-weight:400}
+#app .rw-setup-import{border-top:1px solid var(--rose-light);padding-top:12px}
+#app .rw-setup-import summary{min-height:44px;line-height:1.5;cursor:pointer;font-weight:700}
+#app .rw-setup-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#app .rw-setup-actions label{min-height:44px;cursor:pointer}
+#app #rw-setup-file{width:100%;padding:8px;min-height:44px}
+#app .rw-setup-preview{overflow:auto;max-height:260px;border:1px solid var(--rose-light);border-radius:10px;margin:10px 0}
+#app .rw-setup-preview table{width:100%;min-width:480px;border-collapse:collapse}
+#app .rw-setup-preview th,#app .rw-setup-preview td{font-size:12px;text-align:left;padding:8px;border-bottom:1px solid var(--rose-light);overflow-wrap:anywhere}
+#app .rw-setup-confirm{display:flex;gap:8px;align-items:flex-start;min-height:44px;cursor:pointer;margin:8px 0;font-size:13px}
+#app .rw-setup-confirm input{margin-top:2px}
+#app .rw-setup button:disabled{opacity:.55;cursor:not-allowed}
+@media(max-width:450px){#app .rw-setup{padding:12px}#app .rw-setup-steps{grid-template-columns:1fr}#app .rw-setup-steps button{min-height:44px}#app .rw-setup-preview table{min-width:0}#app .rw-setup-preview thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}#app .rw-setup-preview tr{display:grid;grid-template-columns:minmax(0,1fr);padding:4px;border-bottom:1px solid var(--rose-light)}#app .rw-setup-preview td{display:flex;gap:6px;border:0;padding:4px}#app .rw-setup-preview td::before{content:attr(data-label) ": ";font-weight:bold;flex:none}}

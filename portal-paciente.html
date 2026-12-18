@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="pt-BR"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow,noarchive">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<title>Portal do paciente | RWDent</title><link rel="stylesheet" href="/rw-patient-portal.css?v=1">
+<script defer src="/rw-patient-portal-core.js?v=1"></script><script defer src="/rw-patient-portal.js?v=1"></script>
+</head><body class="rwp-page"><main class="rwp-main">
+<header class="rwp-cover"><strong>RWDent</strong><h1>Portal do paciente</h1><p>Consulte somente o que sua clínica compartilhou.</p></header>
+<p id="rwp-status" role="status" aria-live="polite"></p>
+<form id="rwp-entry" class="rwp-card"><label for="rwp-code">Código de acesso</label><p>Use o código de uso único da clínica. Nunca informe senha ou dados de cartão.</p>
+<input type="password" required minlength="43" maxlength="43" id="rwp-code" autocomplete="off" autocapitalize="none" spellcheck="false"><button type="submit" class="rwp-primary">Acessar</button></form>
+<section id="rwp-session" hidden><div class="rwp-actions"><p id="rwp-clinic"></p><button id="rwp-logout" type="button" class="rwp-secondary">Encerrar acesso</button></div><div id="rwp-data"></div><p>Cópia compartilhada pela clínica, somente para consulta. Para dúvidas ou documentos oficiais, procure a clínica.</p></section>
+</main></body></html>

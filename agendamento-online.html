@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>Agendamento online · RWDent</title><link rel="stylesheet" href="rw-online-booking.css?v=1"><script src="rw-online-booking.js?v=1" defer></script></head>
+<body class="rw-book-page"><main class="rw-book-card"><header class="rw-book-head"><strong>RWDENT</strong><span>AGENDA ONLINE</span></header>
+<h1 id="bk-clinica">Solicite um horário</h1><p>Selecione uma opção para avaliação inicial. A consulta só é marcada após a confirmação da clínica.</p>
+<p id="bk-info" role="status" aria-live="polite">Consultando horários…</p>
+<form id="bk-form" hidden><label for="bk-slot">Horário de Brasília · 30 minutos</label><select id="bk-slot" required></select>
+<label for="bk-name">Seu nome</label><input id="bk-name" autocomplete="name" minlength="2" maxlength="80" required>
+<label for="bk-phone">Telefone com DDD</label><input id="bk-phone" type="tel" autocomplete="tel-national" maxlength="24" required>
+<p>A clínica usa estes dados somente para avaliar o pedido. Não inclua informações de saúde.</p><button id="bk-submit" type="submit" class="rw-book-primary">Solicitar horário</button></form>
+<div id="bk-pedido" class="rw-book-actions" hidden><button id="bk-status" type="button" class="rw-book-primary">Consultar situação</button></div>
+<button id="bk-refresh" type="button" class="rw-book-secondary" hidden>Atualizar horários</button>
+</main></body></html>

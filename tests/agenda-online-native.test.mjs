@@ -1,0 +1,78 @@
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+const u=new URL(process.env.RW_BOOK_PG_URL||'postgres://127.0.0.1/rwdent_booking_test');
+if(u.protocol!=='postgres:'||u.hostname!=='127.0.0.1'||!/^\/rwdent_booking_test(?:_[a-z0-9]+)?$/.test(u.pathname))
+ throw Error('Use somente PostgreSQL local, DB descartável rwdent_booking_test.');
+const pg=(await import(process.env.RW_BOOK_PG_MODULE||'pg')).default;
+const options={connectionString:u.href,statement_timeout:8000};
+const db=new pg.Client(options), x=new pg.Client(options), y=new pg.Client(options);
+const A='00000000-0000-0000-0000-000000000001', B='00000000-0000-0000-0000-000000000002';
+const U='00000000-0000-0000-0000-000000000010', V='00000000-0000-0000-0000-000000000011',M='00000000-0000-0000-0000-000000000012';
+const h=s=>createHash('sha256').update(s).digest('hex');
+const qp=async(c,s,p=[])=>(await c.query(s,p)).rows[0];
+const st=async(c,actor,tenant,act,prof=null,day=null,hour=null,id=null)=>
+ (await qp(c,'select public.rwdent_booking_staff_v1($1,$2,$3,$4,$5,$6,$7) b',[actor,tenant,act,prof,day,hour,id])).b;
+const pu=async(c,act,link,net,slot=null,key=null,name=null,phone=null)=>
+ (await qp(c,'select public.rwdent_booking_public_v1($1,$2,$3,$4,$5,$6,$7,$8) b',
+ [act,link,h('network:'+act+':'+net),h('clinic:'+link),slot,key===null?null:h(key),name,phone])).b;
+try{
+ await Promise.all([db.connect(),x.connect(),y.connect()]);
+ assert.equal((await qp(db,"select to_regclass('public.agendamentos') r")).r,null,'Banco sintético deve estar vazio.');
+ await db.query("do $$ begin if not exists(select 1 from pg_roles where rolname='anon') then create role anon; end if; if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated; end if; if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role; end if; end $$");
+ await db.query("create table public.clinicas(id uuid primary key,nome_cli text,user_id uuid,status text,expira_em timestamptz);create table public.clinica_membros(clinica_id uuid,user_id uuid,papel text);create table public.profissionais(id bigint primary key,clinica_id uuid,nome text,cor text);create table public.agendamentos(id bigint generated always as identity primary key,clinica_id uuid not null,prof_id bigint,prof_nome text,prof_cor text,data date not null,horario time not null,obs text,duracao int,nome text,telefone text,procedimento text,paciente_id bigint)");
+ await db.query("insert into public.clinicas values($1,'Clínica sintética A',$3,'aprovado',null),($2,'Clínica B',$4,'aprovado',null)",[A,B,U,V]);
+ await db.query("insert into public.profissionais values(1,$1,'Profissional A','#abcdef'),(2,$2,'Profissional B','#123456')",[A,B]);
+ await db.query("insert into public.clinica_membros values($1,$2,'secretaria')",[A,M]);
+ await db.query(readFileSync(new URL('../supabase/agenda-concorrencia-candidato.sql',import.meta.url),'utf8'));
+ const migration=readFileSync(new URL('../supabase/agenda-online-candidato.sql',import.meta.url),'utf8');await db.query(migration);await db.query(migration);
+ const testrole=(role,sig)=>qp(db,'select has_function_privilege($1,$2,$3) allowed',[role,sig,'EXECUTE']).then(a=>a.allowed);
+ assert.equal(await testrole('anon','public.rwdent_booking_public_v1(text,uuid,text,text,uuid,text,text,text)'),false);
+ assert.equal(await testrole('authenticated','public.rwdent_booking_staff_v1(uuid,uuid,text,bigint,date,time,uuid)'),false);
+ assert.equal((await qp(db,"select relrowsecurity r from pg_class where oid='rwdent_booking.requests'::regclass")).r,true);
+ await x.query('set role service_role');await y.query('set role service_role');
+ await assert.rejects(()=>x.query('select * from rwdent_booking.requests'),e=>e.code==='42501');
+ const day=(await qp(db,"select to_char(timezone('America/Fortaleza',now())::date+2,'YYYY-MM-DD') as booking_day")).booking_day;
+ assert.equal((await st(x,V,A,'listar')).code,'forbidden');
+ assert.equal((await st(x,M,A,'ativar')).code,'forbidden');
+ assert.equal((await st(x,U,A,'ativar')).code,'ok');
+ const link=(await st(x,U,A,'listar')).link;
+ assert.equal((await st(x,M,A,'listar')).link,null);
+ assert.equal((await st(x,U,A,'publicar',2,day,'09:00')).code,'conflict');
+ for(const time of ['09:00','09:30','10:00','10:30'])assert.equal((await st(x,U,A,'publicar',1,day,time)).code,'ok');
+ const list=async()=> (await pu(x,'listar',link,'list')).slots;
+ const opens=await list();assert.equal(opens.length,4);
+ for(const o of opens)assert.deepEqual(Object.keys(o).sort(),['date','id','time']);
+ const left=['one','Pessoa fictícia A','11900000001'],right=['two','Pessoa fictícia B','11900000002'];
+ const pair=await Promise.all([pu(x,'solicitar',link,'left',opens[0].id,...left),pu(y,'solicitar',link,'right',opens[0].id,...right)]);
+ assert.deepEqual(pair.map(z=>z.code).sort(),['conflict','ok']);
+ const winner=pair[0].code==='ok'?left:right;
+ assert.equal((await pu(x,'solicitar',link,'idem',opens[0].id,...winner)).status,'pendente');
+ assert.equal((await pu(x,'solicitar',link,'idem',opens[0].id,winner[0],'Outro nome',winner[2])).code,'conflict');
+ assert.equal((await pu(x,'estado',link,'state',null,'unknown')).code,'unavailable');
+ assert.equal((await list()).length,3);
+ const req=(await st(x,M,A,'listar')).requests[0];assert.equal(req.name,winner[1]);
+ const confirm=(c,user,clinic,item)=>st(c,user,clinic,'confirmar',null,null,null,item);
+ assert.equal((await confirm(x,V,A,req.id)).code,'forbidden');
+ const good=await Promise.all([confirm(x,M,A,req.id),confirm(y,U,A,req.id)]);
+ assert.equal(good[0].code,'ok');assert.equal(good[0].appointment,good[1].appointment);
+ assert.deepEqual(await qp(db,'select count(*)::int n,min(duracao) d,bool_and(paciente_id is null) no_patient from public.agendamentos'),{n:1,d:30,no_patient:true});
+ assert.equal((await pu(x,'estado',link,'state',null,winner[0])).status,'confirmado');
+ const spare=(await list())[0];
+ assert.equal((await pu(x,'solicitar',link,'later',spare.id,'later','Pessoa fictícia C','11900000003')).code,'ok');
+ const later=(await st(x,M,A,'listar')).requests[0];
+ await db.query('begin');
+ await db.query("insert into public.agendamentos(clinica_id,prof_id,data,horario,duracao,nome) values($1,1,$2,'09:30',45,'Manual sintético')",[A,day]);
+ const conflict=confirm(x,M,A,later.id);
+ await new Promise(r=>setTimeout(r,90));await db.query('commit');assert.equal((await conflict).code,'conflict');
+ assert.equal((await list()).some(z=>z.time==='10:00'),false);
+ await db.query("update rwdent_booking.requests set expires=now()-interval '1 minute' where id=$1",[later.id]);
+ assert.equal((await pu(x,'estado',link,'state',null,'later')).status,'expirado');
+ assert.equal((await confirm(x,M,A,later.id)).code,'conflict');
+ for(let i=0;i<8;i++)assert.equal((await pu(x,'solicitar',link,'rate')).code,'invalid');
+ assert.equal((await pu(x,'solicitar',link,'rate')).code,'rate');
+ assert.equal((await st(x,U,A,'pausar')).code,'ok');assert.equal((await pu(x,'listar',link,'list')).code,'unavailable');
+ assert.equal((await st(x,U,A,'ativar')).code,'ok');assert.notEqual((await st(x,U,A,'listar')).link,link);
+ assert.equal((await qp(db,'select count(*)::int n from public.agendamentos')).n,2);
+ console.log('PASS PostgreSQL: concorrência, idempotência, expiração, RLS/tenant, limite e revogação.');
+}finally{await Promise.allSettled([db.end(),x.end(),y.end()]);}
