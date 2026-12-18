@@ -272,7 +272,8 @@ async function checkClinicaApproval(){
   }
   if(cli.status !== 'aprovado'){
     await _sb.auth.signOut(); currentUser=null;
-    window.location.replace('index.html?msg=pendente');
+    const motivo = cli.status==='pendente' ? 'pendente' : 'clinica_revogada';
+    window.location.replace('index.html?msg='+motivo);
     return false;
   }
   // Secretária + clínica vencida: ela não paga, então é bloqueada com aviso (não
@@ -742,6 +743,7 @@ function _sessionStartTimer(){
     if(session){
       currentUser=session.user;
       const ok = await checkClinicaApproval();
+      if(!ok) return; // a função já redirecionou com o motivo de bloqueio
       if(ok){
         // Verifica expiração da conta (trial/assinatura)
         if(clinicaData.expira_em){

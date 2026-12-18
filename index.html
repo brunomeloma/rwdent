@@ -410,6 +410,10 @@ async function checkAndRedirect(user) {
         return;
       }
       showPanel('pending');
+      const suspenso = perfil.status !== 'pendente';
+      const titulo = document.querySelector('#panel-pending h2'), texto = document.querySelector('#panel-pending p');
+      if(titulo) titulo.textContent = suspenso ? 'Acesso suspenso' : 'Cadastro em análise';
+      if(texto) texto.textContent = suspenso ? 'Fale com o responsável para verificar a situação da conta.' : 'Seu pedido de acesso está aguardando aprovação.';
       return;
     }
 
@@ -586,7 +590,8 @@ document.addEventListener('keydown', e => {
     const msgs = {
       sem_clinica: 'Clínica não encontrada. Faça seu cadastro.',
       pendente: 'Seu cadastro ainda está aguardando aprovação.',
-      clinica_vencida: 'O acesso da clínica venceu. Fale com o responsável para renovar.'
+      clinica_vencida: 'O acesso da clínica venceu. Fale com o responsável para renovar.',
+      clinica_revogada: 'O acesso à clínica foi suspenso. Fale com o responsável.'
     };
     if(msgs[msg] && errEl){ errEl.textContent = msgs[msg]; errEl.classList.add('show'); }
     history.replaceState(null, '', 'index.html');
