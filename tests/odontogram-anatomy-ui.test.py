@@ -40,7 +40,7 @@ with sync_playwright() as pw:
  assert p.evaluate("pacDenteProcs[0].procId===25&&pacDenteProcs[0].preco===987.65&&pacDenteProcs[0].regions.length===3")
  p.locator('#pac-dente-panel').evaluate("(e)=>e.scrollIntoView({behavior:'instant',block:'start'})")
  p.wait_for_timeout(200);p.screenshot(path='/tmp/RWDent_raizes_procedimento_PC.png')
- p.locator('#pac-dente-panel button',has_text='Salvar dentes e plano').click()
+ p.locator('#rw-odonto-save-budget').click()
  p.wait_for_function("!_rwOdontoSaving && pacPlanoList.length===1",timeout=10000)
  log('plan',p.evaluate('pacPlanoList'));log('quick',p.evaluate('pacOdontoOrcList'));log('writes',p.evaluate('rwFixtureAudit.writes'))
  assert p.evaluate("pacPlanoList[0].dente==='16' && pacPlanoList[0].face.includes('Raiz distovestibular') && pacPlanoList[0].face.includes('Raiz mesiovestibular') && Number(pacPlanoList[0].valor.replace(',','.'))===987.65")
@@ -51,7 +51,7 @@ with sync_playwright() as pw:
  n=p.evaluate('rwFixtureAudit.writes.length')
  p.evaluate("pacOdontoAbrirDente(16)")
  assert p.evaluate("pacFaceStatus['Raiz distovestibular']==='untreated' && pacDenteProcs[0]._jaRegistrado")
- p.evaluate("pacSalvarDente(1)");p.wait_for_timeout(150)
+ p.evaluate("pacSalvarDente(1,'plano')");p.wait_for_timeout(150)
  assert p.evaluate('rwFixtureAudit.writes.length')==n
  # Link exact plan row to budget without repeating inserts.
  p.evaluate("pacFecharDente();odontogramaSalvarEIrParaPlano(1)")
@@ -90,10 +90,10 @@ with sync_playwright() as pw:
  # Simulate a plan write failure. The clinical record may save, but the draft
  # stays and the finance snapshot does not change. Retry against scoped mock.
  p.evaluate("""window.__origFrom=_sb.from;_sb.from=function(table){const q=window.__origFrom.call(this,table);if(table==='plano_tratamento'){q.insert=function(){return {select(){return this},single(){return Promise.resolve({data:null,error:{message:'FALHA DE TESTE'}})}}};}return q;};""")
- p.evaluate("pacSalvarDente(2)");p.wait_for_timeout(150)
+ p.evaluate("pacSalvarDente(2,'plano')");p.wait_for_timeout(150)
  assert p.evaluate("!!pacDentesRascunho[16] && pacDentesMap[16]?.id && JSON.parse(rwFixtureAudit.current.vendas).length===1")
  assert p.evaluate("rwFixtureAudit.writes.filter(w=>w.table==='plano_tratamento'&&w.operation==='insert').length===1")
- p.evaluate("_sb.from=window.__origFrom;pacSalvarDente(2)")
+ p.evaluate("_sb.from=window.__origFrom;pacSalvarDente(2,'plano')")
  assert p.evaluate("Object.keys(pacDentesRascunho).length===0 && pacPlanoList.length===1 && pacPlanoList[0].paciente_id===2")
  assert p.evaluate("rwFixtureAudit.writes.filter(w=>w.table==='plano_tratamento'&&w.operation==='insert').length===2")
  log('PASS failure keeps remaining draft; retry creates only the intended plan row')
@@ -111,7 +111,7 @@ with sync_playwright() as pw:
  assert p.evaluate("JSON.parse(rwFixtureAudit.current.vendas).length===2")
  log('PASS failed financial save leaves plan pending; individual retry creates exactly one quoted item')
  p.evaluate("renderPatientDetail('odonto')");p.wait_for_function("document.querySelector('[data-dente=\"11\"]')")
- p.evaluate("pacOdontoAbrirDente(11);pacToggleFace('Incisal');pacToggleFace('Raiz adicional');pacSalvarDente(2)")
+ p.evaluate("pacOdontoAbrirDente(11);pacToggleFace('Incisal');pacToggleFace('Raiz adicional');pacSalvarDente(2,'historico')")
  assert p.evaluate("pacDentesMap[11].obs.includes('Incisal') && pacDentesMap[11].obs.includes('Raiz adicional')")
  assert p.evaluate("JSON.parse(rwFixtureAudit.current.vendas).length===2 && rwFixtureAudit.writes.filter(w=>w.table==='plano_tratamento'&&w.operation==='insert').length===2")
  assert p.evaluate("['procs','mats','proc_insumos','estoque','taxas_cfg'].every(k=>rwFixtureAudit.initial[k]===rwFixtureAudit.current[k])")

@@ -34,3 +34,7 @@ Referências complementares:
 - Translating sensory input into motor output: https://pmc.ncbi.nlm.nih.gov/articles/PMC12569855/
 
 Verificar o ajuste visual e nomenclatura com a dentista antes de uso clínico. O desenho representa as formas mais comuns, não variantes individuais.
+
+### Separação do registro clínico e do orçamento
+
+Cada dente tem duas ações explícitas distintas. **Registrar no histórico** grava as marcações, condição, procedimentos selecionados e observações no próprio registro clínico; não cria plano, venda, orçamento ou movimentação de estoque. O nome e a região, quando escolhidos no catálogo, ficam documentados com a data do registro, não a data presumida do tratamento. A ação **Adicionar ao orçamento** exige seleção de procedimento e validação do preço cadastrado, e só vincula o dente em edição ao plano. Rascunhos de outros dentes permanecem separados e precisam da sua própria confirmação. Marcas já existentes não entram automaticamente em um novo procedimento; a dentista pode vincular todas as regiões marcadas de propósito. Foi retirada a sugestão automática a partir de registros históricos. Nenhum valor pré-existente é recalculado.

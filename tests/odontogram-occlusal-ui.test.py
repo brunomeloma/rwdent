@@ -29,7 +29,7 @@ with sync_playwright() as pw:
  p.locator('#pac-d-proc-search').fill('Restauração Resina Composta Posterior');p.locator('[data-dpid="5"]').click()
  assert p.evaluate("pacDenteProcs[0].regions.length===1 && pacDenteProcs[0].regions[0]==='Oclusal mesiovestibular' && pacDenteProcs[0].preco===749.18")
  p.locator('#rw-odonto-detail').scroll_into_view_if_needed();p.wait_for_timeout(250);p.screenshot(path='/tmp/RWDent_oclusal_ponto_PC.png')
- p.locator('#pac-dente-panel button',has_text='Salvar dentes e plano').click()
+ p.locator('#rw-odonto-save-budget').click()
  p.wait_for_function("!_rwOdontoSaving && pacPlanoList.length===1")
  assert p.evaluate("pacPlanoList[0].face==='Oclusal mesiovestibular' && pacDentesMap[16].obs.includes('Oclusal mesiovestibular=Tratado')")
  assert p.evaluate("pacOdontoOrcList[0].total===749.18 && pacOdontoOrcList[0].qtd===1")
