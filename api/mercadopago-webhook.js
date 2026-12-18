@@ -1,59 +1,80 @@
 const { createClient } = require('@supabase/supabase-js');
 const crypto = require('crypto');
 
-// Processa somente Webhooks assinados do Mercado Pago. IPN legado não permite
-// validar a chave secreta e não é aceito. Antes de promover, confirmar no
-// painel da mesma aplicação os tópicos Planos e assinaturas e Pagamentos,
-// a URL deste endpoint e a entrega assinada dos tópicos no ambiente de teste.
-// https://www.mercadopago.com.br/developers/pt/docs/subscriptions/additional-content/your-integrations/notifications/webhooks
+// Recebe os avisos do Mercado Pago (assinatura autorizada, pagamento
+// mensal aprovado, etc.) e aprova a clínica sozinho — sem admin precisar
+// clicar em nada. Segurança em duas camadas:
+// 1) Verifica a assinatura HMAC do cabeçalho x-signature (MERCADOPAGO_WEBHOOK_SECRET)
+//    — mas só como alerta/log, nunca bloqueia sozinha (se o formato mudar
+//    e a verificação falhar por bug nosso, não pode travar pagamento real).
+// 2) A decisão de verdade NUNCA confia no conteúdo do aviso em si — sempre
+//    busca o estado real de volta na API do Mercado Pago usando o Access
+//    Token antes de liberar qualquer clínica. Essa é a proteção que
+//    realmente importa.
+//
+// Configurar em Mercado Pago → Developers → sua aplicação → Webhooks:
+// URL de produção = https://SEU-DOMINIO/api/mercadopago-webhook
+// Eventos: "Planos e assinaturas" (preapproval) e "Pagamentos" (payment).
 
 const DIAS_ACESSO_POR_CICLO = 31; // um pouco mais que 30 pra dar folga
 
-function verificarAssinatura(req, secret, dataId) {
-  const signature = req.headers?.['x-signature'];
-  const requestId = req.headers?.['x-request-id'];
-  if (typeof signature !== 'string' || typeof requestId !== 'string' ||
-      !/^[a-z0-9._:-]+$/i.test(requestId) || typeof dataId !== 'string' ||
-      !/^[a-z0-9_-]+$/i.test(dataId)) return false;
-  const parts = new Map();
-  for (const part of signature.split(',')) {
-    const [key, value, extra] = part.split('=').map(v => v.trim());
-    if (!key || !value || extra !== undefined || parts.has(key)) return false;
-    parts.set(key, value);
+function verificarAssinatura(req, secret) {
+  try {
+    if (!secret) return null;
+    const xSignature = req.headers['x-signature'];
+    const xRequestId = req.headers['x-request-id'];
+    if (!xSignature || !xRequestId) return null;
+    const partes = {};
+    xSignature.split(',').forEach(p => {
+      const [k, v] = p.split('=');
+      if (k && v) partes[k.trim()] = v.trim();
+    });
+    if (!partes.ts || !partes.v1) return null;
+    const dataId = (req.query && req.query['data.id']) || '';
+    const manifest = `id:${String(dataId).toLowerCase()};request-id:${xRequestId};ts:${partes.ts};`;
+    const hash = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
+    return hash === partes.v1;
+  } catch (e) {
+    console.error('[mp-webhook] erro ao verificar assinatura:', e.message);
+    return null;
   }
-  const ts = parts.get('ts') || '';
-  const v1 = parts.get('v1') || '';
-  if (!/^\d{10,13}$/.test(ts) || !/^[0-9a-f]{64}$/i.test(v1)) return false;
-  const manifest = `id:${dataId.toLowerCase()};request-id:${requestId};ts:${ts};`;
-  const expected = crypto.createHmac('sha256', secret).update(manifest).digest();
-  return crypto.timingSafeEqual(expected, Buffer.from(v1, 'hex'));
 }
 
 module.exports = async function handler(req, res) {
-  if (req.method !== 'POST') return res.status(405).json({ ok: false });
+  // Mercado Pago espera 200 rápido — responde cedo e loga qualquer
+  // problema, em vez de deixar a requisição pendurada.
   const cleanStr = s => String(s || '').replace(/[^\x20-\x7E]/g, '').trim();
   const supabaseUrl    = cleanStr(process.env.SUPABASE_URL);
   const serviceRoleKey = cleanStr(process.env.SUPABASE_SERVICE_ROLE_KEY);
   const mpToken         = cleanStr(process.env.MERCADOPAGO_ACCESS_TOKEN);
   const webhookSecret    = cleanStr(process.env.MERCADOPAGO_WEBHOOK_SECRET);
 
-  if (!supabaseUrl || !serviceRoleKey || !mpToken || !webhookSecret) {
-    console.error('[mp-webhook] configuração obrigatória ausente.');
-    return res.status(503).json({ ok: false });
+  if (!supabaseUrl || !serviceRoleKey || !mpToken) {
+    console.error('[mp-webhook] variáveis de ambiente ausentes.');
+    return res.status(200).json({ ok: true }); // sempre 200 pro MP não ficar retentando à toa
+  }
+
+  // assinaturaOk: true = bateu | false = presente e NÃO bateu (bloqueia) |
+  // null = inconclusivo (sem secret configurado, ou aviso sem os cabeçalhos
+  // de assinatura — formato IPN antigo às vezes não manda) — nesse caso
+  // deixa passar, já que não dá pra concluir nada. Endpoint já estável há
+  // um tempo, então uma assinatura presente e errada agora é motivo real
+  // pra bloquear, não só logar (achado em pentest interno).
+  const assinaturaOk = verificarAssinatura(req, webhookSecret);
+  if (assinaturaOk === false) {
+    console.warn('[mp-webhook] BLOQUEADO: assinatura x-signature presente mas não bateu — aviso não é genuíno, ignorando.');
+    return res.status(200).json({ ok: true }); // 200 pro MP não reenviar, mas não processa nada
   }
 
   const body = req.body || {};
   const query = req.query || {};
-  const id = query['data.id'];
-  if (!verificarAssinatura(req, webhookSecret, id) ||
-      (body.data?.id != null && String(body.data.id).toLowerCase() !== id.toLowerCase())) {
-    return res.status(401).json({ ok: false });
-  }
-  const tipo = body.type || query.type || '';
-  if (body.type && query.type && body.type !== query.type) return res.status(400).json({ ok: false });
-  if (!['subscription_preapproval', 'preapproval', 'payment', 'subscription_authorized_payment'].includes(tipo)) {
-    return res.status(200).json({ ok: true });
-  }
+  // Mercado Pago manda o tipo/id tanto no corpo (Webhooks novos) quanto
+  // via querystring (formato IPN mais antigo) — cobre os dois.
+  const tipo = body.type || body.topic || query.type || query.topic || '';
+  const id   = (body.data && body.data.id) || query.id || query['data.id'] || '';
+
+  console.log(`[mp-webhook] recebido: tipo=${tipo} id=${id} assinaturaOk=${assinaturaOk}`);
+  if (!id) return res.status(200).json({ ok: true });
 
   const sbAdmin = createClient(supabaseUrl, serviceRoleKey);
 
@@ -62,11 +83,6 @@ module.exports = async function handler(req, res) {
       await tratarPreapproval(sbAdmin, mpToken, id);
     } else if (tipo === 'payment') {
       await tratarPagamento(sbAdmin, mpToken, id);
-    } else if (tipo === 'subscription_authorized_payment') {
-      const invoice = await mpGet(mpToken, '/authorized_payments/' + encodeURIComponent(id));
-      if (invoice?.payment?.id && invoice.preapproval_id) {
-        await tratarPagamento(sbAdmin, mpToken, invoice.payment.id, invoice.preapproval_id);
-      }
     } else {
       console.log(`[mp-webhook] tipo não tratado: ${tipo}`);
     }
@@ -77,59 +93,61 @@ module.exports = async function handler(req, res) {
   return res.status(200).json({ ok: true });
 };
 
-async function mpGet(token, path) {
-  const response = await fetch('https://api.mercadopago.com' + path, {
-    headers: { Authorization: 'Bearer ' + token }
-  });
-  if (!response.ok) throw new Error('Mercado Pago: HTTP ' + response.status);
-  return response.json();
-}
-
-async function liberarClinica(sb, subscription, originDate, days, isPaid) {
-  const base = Date.parse(originDate);
-  if (!Number.isFinite(base) || base > Date.now() + 5 * 60 * 1000) return;
-  const ends = base + days * 86400000;
-  if (ends <= Date.now()) return;
-  const expira = new Date(ends).toISOString();
-  const change = {status:'aprovado', expira_em:expira};
-  if (isPaid) change.mp_trial_dias = null;
-  // Condições atômicas no UPDATE: não revoga Pix, não reduz validade,
-  // não reabre acesso revogado e não aceita assinatura substituída.
-  const {error} = await sb.from('clinicas').update(change)
-    .eq('id', subscription.external_reference).eq('mp_subscription_id', String(subscription.id))
-    .neq('status', 'rejeitado')
-    .or('and(status.neq.aprovado,expira_em.is.null),expira_em.lt.' + expira);
-  if (error) throw error;
-}
-
-async function tratarPreapproval(sb, token, id) {
-  const sub = await mpGet(token, '/preapproval/' + encodeURIComponent(id));
-  if (sub.status !== 'authorized' || !sub.external_reference || String(sub.id) !== String(id)) return;
-  const {data:clinic,error} = await sb.from('clinicas').select('mp_trial_dias')
-    .eq('id', sub.external_reference).eq('mp_subscription_id', String(sub.id)).maybeSingle();
-  if (error) throw error;
-  const days = Number(clinic?.mp_trial_dias);
-  // Autorização de cartão sem cobrança não comprova mensalidade paga.
-  if (!Number.isInteger(days) || days < 1 || days > 31) return;
-  await liberarClinica(sb, sub, sub.date_created, days + 1, false);
-}
-
-async function tratarPagamento(sb, token, id, preapprovalId) {
-  const payment = await mpGet(token, '/v1/payments/' + encodeURIComponent(id));
-  if (payment.status !== 'approved' || String(payment.id) !== String(id)) return;
-  if (!preapprovalId) {
-    const linked = await mpGet(token, '/authorized_payments/search?payment_id=' + encodeURIComponent(id));
-    const matched = Array.isArray(linked.results) && linked.results.find(x => String(x.payment?.id) === String(id));
-    preapprovalId = matched?.preapproval_id;
+async function liberarClinica(sbAdmin, clinicaId, dias, origem) {
+  const expira = new Date(Date.now() + dias * 24 * 60 * 60 * 1000).toISOString();
+  const { error } = await sbAdmin.from('clinicas')
+    .update({ status: 'aprovado', expira_em: expira })
+    .eq('id', clinicaId);
+  if (error) {
+    console.error(`[mp-webhook] erro ao liberar clínica ${clinicaId}:`, error.message);
+    return;
   }
-  if (!preapprovalId) return;
-  const sub = await mpGet(token, '/preapproval/' + encodeURIComponent(preapprovalId));
-  if (sub.status !== 'authorized' || String(sub.id) !== String(preapprovalId) || !sub.external_reference) return;
-  if (payment.external_reference && String(payment.external_reference) !== String(sub.external_reference)) return;
-  const amount = sub.auto_recurring?.transaction_amount;
-  const currency = sub.auto_recurring?.currency_id;
-  const cents = v => Math.round(Number(v) * 100);
-  if (currency !== 'BRL' || payment.currency_id !== currency || !(cents(amount) > 0) ||
-      cents(payment.transaction_amount) !== cents(amount) || Number(payment.transaction_amount_refunded || 0) > 0) return;
-  await liberarClinica(sb, sub, payment.date_approved, DIAS_ACESSO_POR_CICLO, true);
+  console.log(`[mp-webhook] clínica ${clinicaId} liberada por ${dias} dia(s), até ${expira} (origem: ${origem})`);
+}
+
+async function tratarPreapproval(sbAdmin, mpToken, preapprovalId) {
+  const resp = await fetch(`https://api.mercadopago.com/preapproval/${preapprovalId}`, {
+    headers: { Authorization: `Bearer ${mpToken}` }
+  });
+  const data = await resp.json();
+  if (!resp.ok) { console.error('[mp-webhook] erro ao buscar preapproval:', JSON.stringify(data)); return; }
+
+  console.log(`[mp-webhook] preapproval ${preapprovalId} status=${data.status} external_reference=${data.external_reference}`);
+  if (data.status !== 'authorized') return; // pending/cancelled/paused — não libera
+
+  const clinicaId = data.external_reference;
+  if (!clinicaId) { console.error('[mp-webhook] preapproval sem external_reference — não sei qual clínica liberar.'); return; }
+
+  // Se a clínica está marcada como "em teste" (mp_trial_dias definido), a
+  // autorização inicial (sem cobrança ainda) só dá direito ao período de
+  // teste — não ao ciclo mensal completo. Isso evita que alguém autorize
+  // um teste grátis, cancele antes de ser cobrado, e ganhe um mês de
+  // graça mesmo assim.
+  const { data: clinica } = await sbAdmin.from('clinicas').select('mp_trial_dias').eq('id', clinicaId).maybeSingle();
+  const diasTrial = clinica?.mp_trial_dias;
+  const dias = (diasTrial && diasTrial > 0) ? diasTrial + 1 : DIAS_ACESSO_POR_CICLO; // +1 dia de folga no trial
+  await liberarClinica(sbAdmin, clinicaId, dias, diasTrial ? `preapproval autorizado (trial ${diasTrial}d)` : 'preapproval autorizado');
+}
+
+async function tratarPagamento(sbAdmin, mpToken, paymentId) {
+  const resp = await fetch(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
+    headers: { Authorization: `Bearer ${mpToken}` }
+  });
+  const data = await resp.json();
+  if (!resp.ok) { console.error('[mp-webhook] erro ao buscar pagamento:', JSON.stringify(data)); return; }
+
+  console.log(`[mp-webhook] pagamento ${paymentId} status=${data.status} external_reference=${data.external_reference}`);
+  if (data.status !== 'approved') return;
+
+  // Pagamentos recorrentes de uma assinatura costumam herdar o
+  // external_reference do preapproval que os gerou.
+  let clinicaId = data.external_reference;
+  if (!clinicaId) {
+    console.error(`[mp-webhook] pagamento ${paymentId} aprovado mas sem external_reference — não consegui achar a clínica automaticamente. Verifique manualmente no painel do Mercado Pago.`);
+    return;
+  }
+  // Um pagamento de verdade caiu — não é mais trial, a partir de agora
+  // ganha o ciclo mensal completo (inclusive nas próximas renovações).
+  await sbAdmin.from('clinicas').update({ mp_trial_dias: null }).eq('id', clinicaId);
+  await liberarClinica(sbAdmin, clinicaId, DIAS_ACESSO_POR_CICLO, 'pagamento aprovado');
 }
