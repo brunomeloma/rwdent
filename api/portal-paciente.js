@@ -1,4 +1,5 @@
-const {createHash,randomBytes}=require('node:crypto');
+const {createHash,createHmac,randomBytes}=require('node:crypto');
+const {isIP}=require('node:net');
 const codeRE=/^[A-Za-z0-9_-]{43}$/;
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const idRE=/^[1-9]\d{0,15}$/;
@@ -27,7 +28,9 @@ function fromCookie(header){
  const found=String(header||'').split(';').map(q=>q.trim()).filter(q=>q.startsWith(cookieName+'='));
  return found.length===1?found[0].slice(cookieName.length+1):'';
 }
-function makeHandler(db,clock=()=>Date.now()){
+function makeHandler(db,clock=()=>Date.now(),guard=null){
+ // guard is required for the production export, injectable only for local tests.
+
  return async(req,res)=>{
   for(const [k,v] of Object.entries({'Cache-Control':'private, no-store, max-age=0','Content-Type':'application/json; charset=utf-8','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow','X-Content-Type-Options':'nosniff'}))res.setHeader(k,v);
   const send=(status,val)=>res.status(status).json(val);
@@ -36,8 +39,17 @@ function makeHandler(db,clock=()=>Date.now()){
   const h=req.headers||{};
   if(h['x-rwdent-portal']!=='1'||!/^application\/json(?:;|$)/i.test(h['content-type']||'')||(h['sec-fetch-site']&&h['sec-fetch-site']!=='same-origin'))return send(403,{error:'Origem não permitida.'});
   if(!req.body||typeof req.body!=='object'||Array.isArray(req.body)||Number(h['content-length']||0)>4096)return send(400,{error:'Solicitação inválida.'});
-  const {action,clinicId,patientId,selected,review,code}=req.body;
   try{
+   if(Buffer.byteLength(JSON.stringify(req.body),'utf8')>4096)return send(400,{error:'Solicitação inválida.'});
+   if(guard){
+    if(h.origin!==guard.origin)return send(403,{error:'Origem não permitida.'});
+    const ip=h['x-vercel-forwarded-for'];
+    if(!guard.vercel||typeof ip!=='string'||!isIP(ip))return send(503,{error:'Proteção do portal indisponível.'});
+    const digest=v=>createHmac('sha256',guard.secret).update('rwdent-portal-limit:'+v).digest('hex');
+    const allowed=await db.rate(digest('global'),digest('network:'+ip));
+    if(allowed!==true){if(allowed===false){res.setHeader('Retry-After','60');return send(429,{error:'Muitas tentativas. Aguarde um minuto.'});}return send(503,{error:'Proteção do portal indisponível.'});}
+   }
+   const {action,clinicId,patientId,selected,review,code}=req.body;
    const now=clock();
    if(action==='redeem'){
     if(typeof code!=='string'||!codeRE.test(code))return send(401,invalid);
@@ -80,15 +92,23 @@ function adapter(create,env){
  const options={auth:{persistSession:false,autoRefreshToken:false}};
  const admin=create(env.SUPABASE_URL,env.SUPABASE_SERVICE_ROLE_KEY,options),auth=create(env.SUPABASE_URL,env.SUPABASE_ANON_KEY,options),table=()=>admin.from('rw_patient_portal_shares');
  const result=async q=>{const r=await q;if(r.error)throw Error('not confirmed');return r.data;};
- const clinic=id=>result(admin.from('clinicas').select('id,user_id,status,expira_em,nome_cli').eq('id',id).maybeSingle());
+ async function uniqueOwner(uid,cid,now){
+  // Match the principal application's fail-closed tenant resolution even
+  // when this service uses a privileged server connection.
+  const member=await result(admin.from('clinica_membros').select('clinica_id').eq('user_id',uid).limit(2));
+  if(!Array.isArray(member)||member.length!==0)return null;
+  const owned=await result(admin.from('clinicas').select('id,user_id,status,expira_em,nome_cli').eq('user_id',uid).limit(2));
+  const c=Array.isArray(owned)&&owned.length===1?owned[0]:null;
+  return active(c,now)&&c.id===cid&&c.user_id===uid?c:null;
+ }
  const patient=(cid,pid,terms)=>result(admin.from('pacientes').select(terms?'id,nome,arquivado,termo_consentimento':'id,nome,arquivado').eq('clinica_id',cid).eq('id',pid).maybeSingle()).then(p=>p&&!p.arquivado?p:null);
  return {
   async owner(header,cid,now){
    if(typeof header!=='string'||header.length>4096||!/^Bearer [A-Za-z0-9._-]+$/.test(header))return null;
    const a=await auth.auth.getUser(header.slice(7));if(a.error||!a.data?.user?.id)return null;
-   const c=await clinic(cid);return active(c,now)&&a.data.user.id===c.user_id?c:null;
+   return uniqueOwner(a.data.user.id,cid,now);
   },
-  async allowed(r,now){const c=await clinic(r.clinic_id);return active(c,now)&&c.user_id===r.created_by&&!!await patient(r.clinic_id,r.patient_id,false);},
+  async allowed(r,now){return !!await uniqueOwner(r.created_by,r.clinic_id,now)&&!!await patient(r.clinic_id,r.patient_id,false);},
   async inputs(cid,pid,chosen,now){
    const p=await patient(cid,pid,chosen.includes('termos'));if(!p)return null;
    const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now));
@@ -104,12 +124,15 @@ function adapter(create,env){
   },
   redeem:(code,session,now,expiry)=>result(table().update({redeemed_at:now,session_hash:session,session_expires_at:expiry}).eq('code_hash',code).is('redeemed_at',null).gt('expires_at',now).select('clinic_id,patient_id,created_by,snapshot,expires_at').maybeSingle()),
   read:(session,now)=>result(table().select('clinic_id,patient_id,created_by,snapshot,expires_at,session_expires_at').eq('session_hash',session).gt('expires_at',now).gt('session_expires_at',now).maybeSingle()),
-  end:session=>result(table().update({session_hash:null,session_expires_at:null}).eq('session_hash',session))
+  end:session=>result(table().delete().eq('session_hash',session)),
+  rate:(g,n)=>result(admin.rpc('rwdent_portal_rate_v1',{p_global:g,p_network:n}))
  };
 }
 module.exports=async(req,res)=>{
- const {SUPABASE_URL:u,SUPABASE_SERVICE_ROLE_KEY:s,SUPABASE_ANON_KEY:a,RWDENT_PATIENT_PORTAL_ENABLED:on}=process.env;
- if(on!=='1'||!u||!s||!a){res.setHeader('Cache-Control','private, no-store');return res.status(503).json({error:'Portal indisponível.'});}
- return makeHandler(adapter(require('@supabase/supabase-js').createClient,process.env))(req,res);
+ const env=process.env,{SUPABASE_URL:u,SUPABASE_SERVICE_ROLE_KEY:s,SUPABASE_ANON_KEY:a,RWDENT_PATIENT_PORTAL_ENABLED:on,RWDENT_PATIENT_PORTAL_ORIGIN:origin,RWDENT_PATIENT_PORTAL_RATE_SECRET:secret}=env;
+ res.setHeader('Cache-Control','private, no-store, max-age=0');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Content-Type-Options','nosniff');
+ let configured=false;try{const url=new URL(origin);configured=url.origin===origin&&url.protocol==='https:';}catch{}
+ if(on!=='1'||!u||!s||!a||!configured||typeof secret!=='string'||secret.length<32||env.VERCEL!=='1'){return res.status(503).json({error:'Portal indisponível.'});}
+ return makeHandler(adapter(require('@supabase/supabase-js').createClient,env),()=>Date.now(),{origin,secret,vercel:true})(req,res);
 };
-module.exports.makeHandler=makeHandler;module.exports.buildSnapshot=buildSnapshot;
+module.exports.makeHandler=makeHandler;module.exports.buildSnapshot=buildSnapshot;module.exports.adapter=adapter;

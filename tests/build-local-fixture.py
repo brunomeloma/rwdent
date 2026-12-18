@@ -3,7 +3,7 @@ Run from repo: python3 tests/build-local-fixture.py /tmp/rwdent-test [--jspdf PA
 Destination must be a new directory outside the repo. Only fake records are seeded.
 """
 import argparse, pathlib, re, shutil
-p=argparse.ArgumentParser();p.add_argument('destination',type=pathlib.Path);p.add_argument('--jspdf',type=pathlib.Path);args=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('destination',type=pathlib.Path);p.add_argument('--jspdf',type=pathlib.Path);p.add_argument('--pdfjs',type=pathlib.Path,help='Diretório legacy/build da versão exata do leitor PDF');args=p.parse_args()
 src=pathlib.Path(__file__).resolve().parents[1];dst=args.destination.resolve()
 if dst.exists() or dst==src or src in dst.parents:raise SystemExit('Escolha um diretório novo fora do repositório.')
 shutil.copytree(src,dst,ignore=shutil.ignore_patterns('.git','node_modules','__pycache__'))
@@ -19,5 +19,9 @@ for name in ('app.html','index.html','admin.html','anamnese.html'):
 (dst/'painel-tv-config.js').write_text("window.RWDENT_TV_CONFIG = Object.freeze({url:'https://fixture.invalid',anonKey:'fixture-only'});\n")
 f=dst/'rw-fixture-db.js';s=f.read_text();s=s.replace('const fixed=prices.find(p=>p.id===5);','const endo=prices.find(p=>p.id===25);endo.precoFinal=987.65;endo._precoManual=true;\n   const fixed=prices.find(p=>p.id===5);');f.write_text(s)
 if args.jspdf:
- shutil.copyfile(args.jspdf,dst/'fixture-jspdf.js');f=dst/'app.html';s=f.read_text().replace('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js','fixture-jspdf.js');f.write_text(s)
+ shutil.copyfile(args.jspdf,dst/'fixture-jspdf.js');f=dst/'app.html';s=f.read_text();s=re.sub(r'<script src="https://(?:cdnjs\.cloudflare\.com/ajax/libs/jspdf/[^/]+|cdn\.jsdelivr\.net/npm/jspdf@[^/]+/dist)/jspdf\.umd\.min\.js"[^>]*></script>','<script src="fixture-jspdf.js"></script>',s);f.write_text(s)
+if args.pdfjs:
+ for name in ('pdf.min.mjs','pdf.worker.min.mjs'):
+  shutil.copyfile(args.pdfjs/name,dst/('fixture-'+name))
+ f=dst/'app.html';s=f.read_text().replace('https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/legacy/build/pdf.min.mjs','./fixture-pdf.min.mjs').replace('https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/legacy/build/pdf.worker.min.mjs','./fixture-pdf.worker.min.mjs').replace("worker-src 'none'","worker-src 'self' blob:");f.write_text(s)
 print(f'Fixture isolada: {dst}. Os testes Playwright bloqueiam também todas as requisições externas e /api, salvo mocks locais explícitos.')

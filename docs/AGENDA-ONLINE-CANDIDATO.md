@@ -15,3 +15,5 @@
 - Playwright: CHROMIUM_PATH=/tmp/chromium python3 tests/agenda-online-ui.test.py (intercepta toda chamada, somente fixture; não valida Supabase/Auth ou proxy Vercel reais).
 
 Referências de plataforma: [RLS Supabase](https://supabase.com/docs/guides/database/postgres/row-level-security), [Proteção da Data API](https://supabase.com/docs/guides/api/securing-your-api), [Cabeçalhos Vercel](https://vercel.com/docs/headers/request-headers).
+
+Reforço posterior: escopo de staff exige vínculo não ambíguo (uma única associação, ou uma única clínica titular sem associação), limites globais para tráfego público e por operador autenticado. Não substitui rate limiting na borda.

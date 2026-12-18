@@ -77,6 +77,9 @@ declare c uuid; label text; t timestamp:=timezone('America/Fortaleza',now()); e 
  h rwdent_booking.slots%rowtype; r rwdent_booking.requests%rowtype;
 begin
  if action is null or action not in ('listar','solicitar','estado') then return '{"code":"invalid"}'; end if;
+ -- Aggregate cap before looking up public links; changing identifiers or
+ -- changing network does not bypass the overall budget.
+ if not rwdent_booking.cap(repeat('0',64),300) then return '{"code":"rate"}'; end if;
  if not rwdent_booking.cap(network,case action when 'solicitar' then 8 else 36 end) then return '{"code":"rate"}'; end if;
  select q.clinic,g.nome_cli into c,label from rwdent_booking.config q join public.clinicas g on g.id=q.clinic
  where q.code=link and q.enabled and g.status='aprovado' and (g.expira_em is null or g.expira_em>now()) for share of q,g;
@@ -127,8 +130,17 @@ begin
  if actor is null or tenant is null then return '{"code":"forbidden"}'; end if;
  select c.user_id=actor into owner_ok from public.clinicas c where c.id=tenant and c.status='aprovado'
  and (c.expira_em is null or c.expira_em>now()) for share of c;
- if not found or (owner_ok is not true and not exists(select 1 from public.clinica_membros m where m.clinica_id=tenant and m.user_id=actor and m.papel='secretaria'))
- then return '{"code":"forbidden"}'; end if;
+ if not found then return '{"code":"forbidden"}'; end if;
+ -- Match the application: one membership takes precedence; multiple
+ -- memberships or ownerships are ambiguous, not selectable by body ID.
+ if exists(select 1 from public.clinica_membros m where m.user_id=actor) then
+  if (select count(*) from public.clinica_membros m where m.user_id=actor)<>1
+  or not exists(select 1 from public.clinica_membros m where m.clinica_id=tenant and m.user_id=actor and m.papel='secretaria')
+  then return '{"code":"forbidden"}'; end if;
+  owner_ok:=false;
+ elsif owner_ok is not true or (select count(*) from public.clinicas c where c.user_id=actor)<>1 then return '{"code":"forbidden"}';
+ end if;
+ if not rwdent_booking.cap(encode(sha256(convert_to('staff:'||actor::text,'UTF8')),'hex'),90) then return '{"code":"rate"}'; end if;
  if action in ('ativar','pausar','publicar','retirar') and owner_ok is not true then return '{"code":"forbidden"}'; end if;
  if action='ativar' then
   insert into rwdent_booking.config as dest(clinic) values(tenant)

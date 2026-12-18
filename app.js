@@ -154,13 +154,6 @@ function showToast(msg, type='success'){
   rwToastTimer=setTimeout(()=>{ t.className='toast'; }, (type==='error'||type==='warn')?6500:3800);
 }
 function escapeHtml(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
-// Pra texto livre inserido dentro de onclick="funcao('...')" (nome de
-// procedimento vindo de um <textarea>, por exemplo): uma quebra de linha no
-// meio do texto quebra o literal JS do atributo (a string nunca fecha) e o
-// clique simplesmente não faz NADA, sem erro nenhum visível pro usuário —
-// então tira quebra de linha/barra invertida ANTES de fazer o escape de
-// HTML de sempre.
-function escapeJsAttr(s){ return escapeHtml(String(s||'').replace(/\\/g,'\\\\').replace(/\r?\n/g,' ')); }
 
 // ── MÁSCARAS DE INPUT ──
 function maskTel(el){
@@ -7776,8 +7769,12 @@ function _pdfLinhasTexto(content){
 // cabeçalho — a nota real tinha produto em 4 das 8) ficam de fora.
 async function _pdfLer(file, maxPaginas){
   if(!window.pdfjsLib) throw new Error('Leitor de PDF não carregou — recarregue a página e tente de novo.');
-  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
-  const n = Math.min(pdf.numPages, maxPaginas);
+  if(!file||file.size>20*1024*1024||!Number.isSafeInteger(maxPaginas)||maxPaginas<1||maxPaginas>12)throw Error('PDF acima do limite seguro de leitura.');
+  const task=pdfjsLib.getDocument({data:await file.arrayBuffer(),isEvalSupported:false,enableScripting:false,stopAtErrors:true,maxImageSize:16000000,disableFontFace:true});
+  try{
+  const pdf=await task.promise;
+  if(pdf.numPages>maxPaginas)throw Error('O PDF tem mais de '+maxPaginas+' páginas. Divida a nota antes de importar.');
+  const n=pdf.numPages;
   const paginas = [];
   for(let p=1; p<=n; p++){
     const page = await pdf.getPage(p);
@@ -7796,14 +7793,16 @@ async function _pdfLer(file, maxPaginas){
   }
   const imagens = [];
   for(const { p, page } of paginas.slice(0, 8)){
-    const viewport = page.getViewport({ scale: 2 }); // resolução alta — letra miúda de nota fiscal
+    const viewport = page.getViewport({scale:2});
+    if(!Number.isFinite(viewport.width)||!Number.isFinite(viewport.height)||viewport.width<=0||viewport.height<=0||viewport.width*viewport.height>16000000||Math.max(viewport.width,viewport.height)>10000)throw Error('Dimensões de página fora do limite seguro.');
     const canvas = document.createElement('canvas');
     canvas.width = viewport.width; canvas.height = viewport.height;
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+    await page.render({ canvas,canvasContext: canvas.getContext('2d'), viewport }).promise;
     const blob = await new Promise(res=>canvas.toBlob(res,'image/jpeg',0.9));
     if(blob) imagens.push(new File([blob], file.name.replace(/\.pdf$/i,'')+`_p${p}.jpg`, {type:'image/jpeg'}));
   }
   return { imagens, texto: '', chaves };
+  }finally{try{await task.destroy()}catch(_){}}
 }
 
 async function nfLerArquivos(fileList){
@@ -7813,6 +7812,9 @@ async function nfLerArquivos(fileList){
   const inputEl = document.getElementById('nf-input');
   if(inputEl) inputEl.value = '';
   if(!brutos.length) return;
+  if(brutos.length>8||brutos.some(f=>!Number.isFinite(f.size)||f.size>20*1024*1024)||brutos.reduce((n,f)=>n+f.size,0)>30*1024*1024){
+    showToast('Envie até 8 arquivos, com no máximo 20 MB cada e 30 MB no total.','warn');return;
+  }
   if(!confirm('A leitura usa o serviço de IA para processar o PDF ou as imagens da nota. Envie só o documento necessário, sem prontuários ou dados de pacientes. Deseja continuar?')) return;
 
   showLoading(true);
@@ -11284,7 +11286,7 @@ function renderSignArea(pacId, atendId, nomeAtend, profNome, profCro, sigExist){
           ${pacSig ? `<img src="${pacSig}" style="max-height:55px;"/>` : '<span style="font-size:11px;color:var(--rose-text);">Sem assinatura</span>'}
         </div>
         ${pacSig?rwAssinaturaMetaHtml(sigs,'paciente'):''}
-        ${!pacSig?`<button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaPaciente(${pacId},${atendId},'${escapeJsAttr(nomeAtend)}')">
+        ${!pacSig?`<button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" data-rw-sign-name="${escapeHtml(nomeAtend)}" onclick="abrirAssinaturaPaciente(${pacId},${atendId},this.dataset.rwSignName)">
           <i class="ti ti-signature"></i> ${pacSig ? 'Reassinar' : 'Assinar'}
         </button>`:''}
       </div>
@@ -11294,7 +11296,7 @@ function renderSignArea(pacId, atendId, nomeAtend, profNome, profCro, sigExist){
           ${profSig ? `<img src="${profSig}" style="max-height:55px;"/>` : '<span style="font-size:11px;color:var(--rose-text);">Sem assinatura</span>'}
         </div>
         ${profSig?rwAssinaturaMetaHtml(sigs,'profissional'):''}
-        ${!profSig?`<button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaProfissional(${pacId},${atendId},'${escapeJsAttr(nomeAtend)}')">
+        ${!profSig?`<button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" data-rw-sign-name="${escapeHtml(nomeAtend)}" onclick="abrirAssinaturaProfissional(${pacId},${atendId},this.dataset.rwSignName)">
           <i class="ti ti-signature"></i> ${profSig ? 'Reassinar' : 'Assinar'}
         </button>`:''}
         ${profNome ? `<div style="font-size:10px;color:var(--rose-text);margin-top:4px;text-align:center;">${escapeHtml(profNome)}${profCro?' · '+escapeHtml(profCro):''}</div>` : ''}
@@ -11351,7 +11353,7 @@ function renderAnamneseSignArea(pacId, nomePaciente, profNome, profCro, sigExist
           ${pacSig ? `<img src="${pacSig}" style="max-height:55px;"/>` : '<span style="font-size:11px;color:var(--rose-text);">Sem assinatura</span>'}
         </div>
         ${pacSig?rwAssinaturaMetaHtml(sigs,'paciente'):''}
-        ${!pacSig?`<button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaPacienteAnamnese(${pacId},'${escapeJsAttr(nomePaciente)}')">
+        ${!pacSig?`<button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" data-rw-sign-name="${escapeHtml(nomePaciente)}" onclick="abrirAssinaturaPacienteAnamnese(${pacId},this.dataset.rwSignName)">
           <i class="ti ti-signature"></i> ${pacSig ? 'Reassinar' : 'Assinar'}
         </button>`:''}
       </div>
@@ -11361,7 +11363,7 @@ function renderAnamneseSignArea(pacId, nomePaciente, profNome, profCro, sigExist
           ${profSig ? `<img src="${profSig}" style="max-height:55px;"/>` : '<span style="font-size:11px;color:var(--rose-text);">Sem assinatura</span>'}
         </div>
         ${profSig?rwAssinaturaMetaHtml(sigs,'profissional'):''}
-        ${!profSig?`<button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" onclick="abrirAssinaturaProfissionalAnamnese(${pacId},'${escapeJsAttr(nomePaciente)}')">
+        ${!profSig?`<button class="btn-secondary" style="width:100%;margin-top:6px;font-size:11px;" data-rw-sign-name="${escapeHtml(nomePaciente)}" onclick="abrirAssinaturaProfissionalAnamnese(${pacId},this.dataset.rwSignName)">
           <i class="ti ti-signature"></i> ${profSig ? 'Reassinar' : 'Assinar'}
         </button>`:''}
         ${profNome ? `<div style="font-size:10px;color:var(--rose-text);margin-top:4px;text-align:center;">${escapeHtml(profNome)}${profCro?' · '+escapeHtml(profCro):''}</div>` : ''}

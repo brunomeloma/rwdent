@@ -3,7 +3,7 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from functools import partial
 from pathlib import Path
 import json, os, threading
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 root=Path(__file__).resolve().parents[1]
 sid='00000000-0000-0000-0000-000000000010'
 code='00000000-0000-0000-0000-000000000020'
@@ -31,13 +31,13 @@ with sync_playwright() as pw:
     assert p.evaluate('document.documentElement.scrollWidth<=innerWidth')
     p.locator('#bk-slot').select_option(sid);p.locator('#bk-name').fill('Pessoa fictícia');p.locator('#bk-phone').fill('11900000001')
     p.locator('#bk-submit').click()
-    p.wait_for_function("document.querySelector('#bk-info').textContent.includes('Envio não confirmado')")
+    expect(p.locator("#bk-info")).to_contain_text("Envio não confirmado")
     p.locator('#bk-submit').click()
     p.wait_for_selector('#bk-status:visible')
     assert calls[1]==calls[2]
     assert 'Ainda não' in p.locator('#bk-info').inner_text()
     p.locator('#bk-status').click()
-    p.wait_for_function("document.querySelector('#bk-info').textContent.includes('confirmou')")
+    expect(p.locator("#bk-info")).to_contain_text("confirmou")
     assert calls[3]['key']==calls[2]['key']
     assert p.evaluate('localStorage.length')==0 and p.evaluate('sessionStorage.length')==0
     p.close();b.close()

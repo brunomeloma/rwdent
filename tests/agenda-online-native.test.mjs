@@ -74,5 +74,14 @@ try{
  assert.equal((await st(x,U,A,'pausar')).code,'ok');assert.equal((await pu(x,'listar',link,'list')).code,'unavailable');
  assert.equal((await st(x,U,A,'ativar')).code,'ok');assert.notEqual((await st(x,U,A,'listar')).link,link);
  assert.equal((await qp(db,'select count(*)::int n from public.agendamentos')).n,2);
+ await db.query('insert into public.clinica_membros values($1,$2,$3)',[B,M,'secretaria']);
+ assert.equal((await st(x,M,A,'listar')).code,'forbidden');
+ assert.equal((await st(x,M,B,'listar')).code,'forbidden');
+ await db.query('delete from public.clinica_membros where clinica_id=$1 and user_id=$2',[B,M]);
+ await db.query("update public.clinicas set user_id=$1 where id=$2",[U,B]);
+ assert.equal((await st(x,U,A,'listar')).code,'forbidden');
+ await db.query("insert into rwdent_booking.rate values(repeat('0',64),floor(extract(epoch from clock_timestamp())/60),300) on conflict(key_hash,bucket) do update set n=300");
+ assert.equal((await pu(x,'listar',link,'new-network')).code,'rate');
+
  console.log('PASS PostgreSQL: concorrência, idempotência, expiração, RLS/tenant, limite e revogação.');
 }finally{await Promise.allSettled([db.end(),x.end(),y.end()]);}
