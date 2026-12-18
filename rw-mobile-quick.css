@@ -1,0 +1,37 @@
+/* Desktop: identical navigation and four existing home shortcuts. */
+#app .rw-mobile-price,#app .rw-patient-advanced-toggle{display:none!important}
+@media(max-width:768px){
+ #app .rw-home-quick>.rw-mobile-price:not([style*="display:none"]):not([style*="display: none"]){
+  display:flex!important;order:1;grid-column:1/-1;
+  color:var(--rose-dark)!important;background:var(--rose-lighter)!important;
+  border-color:var(--rose-light)!important;min-height:44px
+ }
+ #app .rw-home-quick>button:not(.rw-mobile-price):nth-child(n+3){order:2}
+ #app .pac-tabs[data-rw-quick-ready="true"]{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;
+  overflow:visible;padding:5px;margin-bottom:14px;border-bottom:0;
+ }
+ #app .pac-tabs[data-rw-quick-ready="true"]>.pac-tab{
+  min-width:0;min-height:44px;padding:9px 7px;font-size:12px;
+  white-space:normal;line-height:1.25;text-align:center;overflow-wrap:anywhere
+ }
+ #app .pac-tabs[data-rw-quick-ready="true"]>[data-rw-quick="true"]{order:0}
+ #app .pac-tabs[data-rw-quick-ready="true"]>.rw-patient-advanced-toggle{
+  display:flex!important;order:1;grid-column:1/-1;gap:8px;
+  border:1px solid var(--rose-light);background:var(--rw-paper,var(--rose-lighter));
+  color:var(--rose-dark);font-size:13px;justify-content:flex-start;padding-inline:12px
+ }
+ #app .rw-patient-advanced-toggle .ti-chevron-down{margin-left:auto;transition:transform .16s}
+ #app .rw-patient-advanced-toggle[aria-expanded="true"] .ti-chevron-down{transform:rotate(180deg)}
+ #app .pac-tabs[data-rw-quick-ready="true"]>[data-rw-advanced="true"]{order:2}
+ #app .pac-tabs[data-rw-expanded="false"]>[data-rw-advanced="true"]{display:none!important}
+ @media(prefers-reduced-motion:reduce){#app .rw-patient-advanced-toggle .ti-chevron-down{transition:none}}
+}
+/* Hide the redundant search/cadastro card only while a patient is open and
+   no edit form is showing. Existing Voltar and Editar reveal it immediately;
+   browsers without :has simply retain the original layout. */
+@media(max-width:768px){
+ #app #tab-pacientes:has(#painel-paciente:not([style*="display:none"]):not([style*="display: none"])):has(#form-paciente:is([style*="display:none"],[style*="display: none"]))>.rw-patient-list-card{
+  display:none!important
+ }
+}

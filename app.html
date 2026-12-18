@@ -44,6 +44,7 @@
 </script>
 
 <link rel="stylesheet" href="app.css?v=14"/>
+<link rel="stylesheet" href="rw-mobile-quick.css?v=1"/>
 <link rel="stylesheet" href="premium-design.css"/>
 <link rel="stylesheet" href="sections-premium.css"/>
 <link rel="stylesheet" href="layout-fixes.css"/>
@@ -312,6 +313,7 @@
         <button class="btn-secondary" onclick="relProdutividade()" style="font-size:13px;font-weight:600;padding:10px 18px;display:flex;align-items:center;gap:7px;margin-left:auto;border-radius:11px;transition:all .2s cubic-bezier(.4,0,.2,1);">
           <i class="ti ti-chart-dots-3" style="font-size:16px;"></i> Relatórios
         </button>
+        <button type="button" class="btn-secondary rw-mobile-price clinica-nav" onclick="switchTab('procedimentos_fin')"><i class="ti ti-list-check"></i> Consultar preços</button>
       </div>
 
       <!-- ── SECTION 1: PRÓXIMAS CONSULTAS (Medical UX) ── -->
@@ -518,7 +520,7 @@
 
     <!-- PACIENTES -->
     <div id="tab-pacientes" class="content" style="display:none;">
-      <div class="card">
+      <div class="card rw-patient-list-card">
         <div class="section-header">
           <h2><i class="ti ti-users"></i> Pacientes</h2>
           <button class="btn-secondary" onclick="togglePatientForm()"><i class="ti ti-plus"></i> Novo paciente</button>
@@ -2247,7 +2249,7 @@
         <button onclick="switchTab('lista');toggleMobileMore()"><i class="ti ti-calendar-event"></i>Agenda em lista</button>
         <button onclick="switchTab('financeiro');toggleMobileMore()"><i class="ti ti-chart-bar"></i>Financeiro</button>
         <button onclick="switchTab('vendas_fin');toggleMobileMore()"><i class="ti ti-receipt"></i>Vendas</button>
-        <button onclick="switchTab('procedimentos_fin');toggleMobileMore()"><i class="ti ti-list-check"></i>Procedimentos</button>
+        <button onclick="switchTab('procedimentos_fin');toggleMobileMore()"><i class="ti ti-list-check"></i>Preços e procedimentos</button>
         <button onclick="switchTab('materiais_fin');toggleMobileMore()"><i class="ti ti-box"></i>Materiais</button>
         <button onclick="switchTab('estoque_fin');toggleMobileMore()"><i class="ti ti-package"></i>Estoque</button>
         <button onclick="switchTab('profissionais');toggleMobileMore()"><i class="ti ti-stethoscope"></i>Equipe</button>
@@ -2288,6 +2290,7 @@
 <script src="app.js?v=112"></script>
 <script src="rw-calendar.js?v=4"></script>
 <script src="rw-shell.js?v=3" defer></script>
+<script src="rw-mobile-quick.js?v=1" defer></script>
 
 <!-- ══ MODAL RELATÓRIO MENSAL ══ -->
 <div class="modal-overlay" id="modal-relatorio" onclick="if(event.target===this)closeModal('modal-relatorio')" style="align-items:flex-start;padding-top:40px;overflow-y:auto;">
