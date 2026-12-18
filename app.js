@@ -2133,6 +2133,7 @@ function voltarListaPacientes(){
 function selectPatient(id){ abrirPacienteDetalhe(id); }
 
 function renderPatientDetail(abaAtiva){
+  if(typeof _rwOdontoScope!=='undefined'&&pacDenteSel&&document.getElementById('pac-dente-panel')?.style.display!== 'none'&&_rwOdontoScope===rwOdontoScope()&&!_rwOdontoSaving)pacSalvarRascunhoDenteAtual();
   abaAtiva = abaAtiva || 'info';
   const panel=document.getElementById('painel-paciente');
   const p=pacientes.find(pt=>pt.id===selectedPatientId);
@@ -2521,60 +2522,43 @@ function renderPatientDetail(abaAtiva){
           <button type="button" class="odonto-subtab" data-pac-odonto-subtab="tecidos" onclick="pacOdontoSubtab('tecidos')">Tecidos moles e duros</button>
         </div>
         <div id="pac-odonto-sub-odontograma" data-pac-odonto-sub style="margin-top:14px;">
-          <div style="overflow-x:auto;padding:8px 0;">
-            ${calcIdade(p.nascimento)!==null && calcIdade(p.nascimento)<13 ? `
-            <div style="text-align:center;font-size:11px;font-weight:700;color:var(--rose-text);text-transform:uppercase;margin-bottom:6px;">Superior — Decíduos</div>
-            <div class="odonto-arcada" id="pac-arc-dec-sup"></div>
-            <div style="height:8px;"></div>
-            ` : ''}
-            <div style="text-align:center;font-size:11px;font-weight:700;color:var(--rose-text);text-transform:uppercase;margin-bottom:6px;">Superior — Permanentes</div>
-            <div class="odonto-arcada" id="pac-arc-sup"></div>
-            <div style="display:flex;align-items:center;gap:8px;margin:6px 0;">
-              <div style="flex:1;height:1px;background:var(--rose-light);"></div>
-              <span style="font-size:10px;color:var(--rose-text);font-weight:700;">DIR ←→ ESQ</span>
-              <div style="flex:1;height:1px;background:var(--rose-light);"></div>
+          <section class="rw-odonto-shell" aria-label="Odontograma anatômico">
+            <div class="rw-odonto-head">
+              <div><h3>Mapa dental · FDI</h3><p>Toque no dente, na face ou na raiz. Detalhe ampliado com nomes anatômicos e vistas esquemáticas.</p></div>
+              <div class="rw-odonto-quads" aria-label="Quadrante dental">
+                ${[['all','Todos'],['1','Sup. direito'],['2','Sup. esquerdo'],['4','Inf. direito'],['3','Inf. esquerdo']].map(([q,l])=>`<button type="button" data-rw-quad="${q}" onclick="pacOdontoQuadrante('${q}')">${l}</button>`).join('')}
+                <button type="button" id="rw-deciduos-toggle" aria-pressed="false" onclick="pacOdontoToggleDeciduos()">Decíduos</button>
+              </div>
             </div>
-            <div class="odonto-arcada" id="pac-arc-inf"></div>
-            <div style="text-align:center;font-size:11px;font-weight:700;color:var(--rose-text);text-transform:uppercase;margin-top:6px;">Inferior — Permanentes</div>
-            ${calcIdade(p.nascimento)!==null && calcIdade(p.nascimento)<13 ? `
-            <div style="height:8px;"></div>
-            <div class="odonto-arcada" id="pac-arc-dec-inf"></div>
-            <div style="text-align:center;font-size:11px;font-weight:700;color:var(--rose-text);text-transform:uppercase;margin-top:6px;">Inferior — Decíduos</div>
-            ` : ''}
-          </div>
-          <!-- legenda -->
-          <div style="display:flex;flex-wrap:wrap;gap:12px;margin:10px 0;justify-content:center;align-items:center;" id="pac-odonto-legenda"></div>
+            <div id="rw-odonto-upper">
+              <div id="rw-dec-upper" hidden><div class="rw-odonto-arch-label">Superior — Decíduos</div><div class="odonto-arcada" id="pac-arc-dec-sup"></div></div>
+              <div class="rw-odonto-arch-label">Maxila · permanentes</div><div class="odonto-arcada" id="pac-arc-sup"></div>
+            </div>
+            <div id="rw-odonto-mid" class="rw-odonto-axis">DIR ↔ ESQ</div>
+            <div id="rw-odonto-lower">
+              <div class="odonto-arcada" id="pac-arc-inf"></div><div class="rw-odonto-arch-label">Mandíbula · permanentes</div>
+              <div id="rw-dec-lower" hidden><div class="odonto-arcada" id="pac-arc-dec-inf"></div><div class="rw-odonto-arch-label">Inferior — Decíduos</div></div>
+            </div>
+            <div class="rw-odonto-legend" id="pac-odonto-legenda"></div><div id="rw-odonto-draft-bar" hidden class="rw-odonto-draft-bar"></div>
+            <p class="rw-dental-schematic">Raízes e cúspides são esquemas de referência, não diagnóstico. Siso, raízes fusionadas e canais podem variar. Use as raízes extras e observações conforme o exame clínico/radiográfico. Marcar região não gera cobrança.</p>
+          </section>
           <!-- painel dente selecionado -->
           <div id="pac-dente-panel" style="display:none;border:2px solid var(--rose);border-radius:14px;padding:14px;margin-top:10px;">
-            <h2 style="font-size:14px;margin-bottom:12px;"><i class="ti ti-tooth"></i> Dente <span id="pac-dente-num"></span> — <span id="pac-dente-nome" style="font-weight:400;"></span></h2>
+            <h2 style="font-size:16px;margin-bottom:12px;"><i class="ti ti-tooth"></i> Dente <span id="pac-dente-num"></span> — <span id="pac-dente-nome" style="font-weight:400;"></span></h2>
+            <div id="rw-odonto-detail"></div>
 
             <!-- CONDIÇÃO -->
             <div style="margin-bottom:12px;">
-              <div style="font-size:11px;font-weight:700;color:var(--rose-text);text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px;">Condição</div>
-              <div style="display:flex;flex-wrap:wrap;gap:6px;" id="odonto-cond-btns">
-                ${[['higido','⚪','Hígido'],['carie','🔴','Cárie'],['restaurado','🔵','Restaurado'],['extraido','⬜','Extraído'],['canal','🟡','Canal'],['coroa','🔷','Coroa'],['implante','🟣','Implante'],['fratura','🟠','Fratura'],['selante','🩵','Selante'],['outro','⚫','Outro']].map(([v,ic,l])=>`
-                  <div data-ocond-wrap="${v}" style="display:inline-flex;align-items:center;border:2px solid var(--rose-light);border-radius:10px;overflow:hidden;background:#fff;transition:all .15s;">
-                    <button type="button" onclick="odontoToggleCond('${v}')" style="display:flex;align-items:center;gap:5px;padding:6px 10px;border:none;background:transparent;cursor:pointer;font-size:12px;font-weight:600;color:#3a2020;">${ic} ${l}</button>
-                    <div data-ocond-qtd-wrap="${v}" style="display:none;align-items:center;gap:2px;padding-right:6px;">
-                      <button type="button" onclick="odontoCondQtd('${v}',-1)" style="border:none;background:var(--rose-lighter);border-radius:4px;width:20px;height:20px;cursor:pointer;font-size:13px;font-weight:700;color:var(--rose-dark);">−</button>
-                      <span data-ocond-num="${v}" style="min-width:18px;text-align:center;font-size:12px;font-weight:800;color:var(--rose-dark);">1</span>
-                      <button type="button" onclick="odontoCondQtd('${v}',+1)" style="border:none;background:var(--rose-lighter);border-radius:4px;width:20px;height:20px;cursor:pointer;font-size:13px;font-weight:700;color:var(--rose-dark);">+</button>
-                    </div>
-                  </div>`).join('')}
+              <div style="font-size:11px;font-weight:700;color:var(--rose-text);text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px;">Condição principal do dente</div>
+              <div class="rw-odonto-conditions" id="odonto-cond-btns">
+                ${[['higido','Hígido'],['carie','Cárie'],['restaurado','Restaurado'],['extraido','Extraído'],['canal','Canal'],['coroa','Coroa'],['implante','Implante'],['fratura','Fratura'],['selante','Selante'],['outro','Outro']].map(([v,l])=>`
+                  <button type="button" class="btn-secondary rw-condition-button" data-ocond-wrap="${v}" onclick="odontoToggleCond('${v}')"><i style="--cond-color:${TOOTH_COND_COLORS[v]?.fill||'#fff'}"></i>${l}</button>`).join('')}
               </div>
               <input type="hidden" id="pac-d-cond" value="higido"/>
             </div>
 
-            <!-- FACES -->
-            <div style="margin-bottom:12px;">
-              <div style="font-size:11px;font-weight:700;color:var(--rose-text);text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px;">Faces <span style="font-weight:400;font-size:10px;">(selecione uma ou mais)</span></div>
-              <div style="display:flex;flex-wrap:wrap;gap:6px;" id="pac-d-faces-btns">
-                ${['Oclusal','Vestibular','Lingual','Mesial','Distal','Incisal','Cervical'].map(f=>`
-                  <button type="button" data-face="${f}" onclick="pacToggleFace('${f}')"
-                    style="padding:5px 12px;border:2px solid var(--rose-light);border-radius:8px;background:#fff;font-size:12px;font-weight:600;color:#3a2020;cursor:pointer;transition:all .15s;">${f}</button>`).join('')}
-              </div>
-              <input type="hidden" id="pac-d-faces" value=""/>
-            </div>
+            <input type="hidden" id="pac-d-faces" value=""/>
+            <p class="rw-tooth-detail-hint">O procedimento será vinculado às regiões selecionadas no momento da inclusão. Você pode atualizar essa vinculação antes de salvar.</p>
 
             <!-- PROCEDIMENTOS -->
             <div style="margin-bottom:12px;">
@@ -2600,13 +2584,10 @@ function renderPatientDetail(abaAtiva){
               <textarea id="pac-d-obs" rows="2" placeholder="Materiais, intercorrências..." style="width:100%;padding:9px 12px;border:1.5px solid var(--rose-light);border-radius:10px;font-size:13px;background:#fff;resize:vertical;font-family:inherit;"></textarea>
             </div>
 
-            <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
-              <button class="btn-secondary" onclick="pacFecharDente()">Fechar</button>
-              <button class="btn-secondary" onclick="pacSalvarRascunhoDenteAtual();pacFecharDente();showToast('Rascunho guardado — clique em outro dente ou salve tudo.');" style="color:var(--rose-dark);border-color:var(--rose);">
-                <i class="ti ti-bookmark"></i> Guardar rascunho
-              </button>
+            <div class="rw-tooth-actions">
+              <button type="button" class="btn-secondary" onclick="pacSalvarRascunhoDenteAtual();pacFecharDente()"><i class="ti ti-bookmark"></i> Guardar e fechar</button>
               <button class="btn-primary" onclick="pacSalvarDente(${p.id})">
-                <i class="ti ti-device-floppy"></i> Salvar todos os dentes
+                <i class="ti ti-device-floppy"></i> Salvar dentes e plano
               </button>
             </div>
           </div>
@@ -2622,7 +2603,7 @@ function renderPatientDetail(abaAtiva){
               <button class="btn-secondary" style="font-size:11px;" onclick="pacOdontoToggleOrc()"><i class="ti ti-chevron-down" id="pac-odonto-orc-icon"></i> Montar orçamento</button>
             </div>
             <div id="pac-odonto-orc-panel" style="display:none;">
-              <div style="font-size:12px;color:var(--rose-text);margin-bottom:8px;">Clique nos dentes acima para marcá-los, depois adicione ao orçamento:</div>
+              <div style="font-size:12px;color:var(--rose-text);margin-bottom:8px;">Os procedimentos que você selecionar no dente entram no plano pelo preço cadastrado; marcar faces ou raízes, por si só, não adiciona cobranças.</div>
               <div style="margin-bottom:10px;">
                 <div style="position:relative;margin-bottom:6px;">
                   <input type="text" id="pac-odonto-orc-search" placeholder="🔍 Pesquisar procedimento..." oninput="pacOdontoFiltrarProcs()" onfocus="pacOdontoFiltrarProcs();document.getElementById('pac-odonto-orc-dropdown').style.display='block'" onblur="setTimeout(()=>{const d=document.getElementById('pac-odonto-orc-dropdown');if(d)d.style.display='none'},350)"
@@ -4444,6 +4425,7 @@ async function _planoSepararDentesAdiados(id){
 }
 
 async function pacAlterarStatusPlano(id, status){
+  if(status==='aprovado')return pacAprovarOrcamentoPlano(selectedPatientId,id);
   let profId = null, profNome = '';
   if(status === 'realizado'){
     const sel = document.getElementById('plano-prof-'+id);
@@ -4722,32 +4704,32 @@ let pacProcsList  = [];
 let pacDentesRascunho = {};
 let pacFaceStatus = {};
 let pacFaceColors = {};  // { dentNum: { FaceName: ''|'treated'|'untreated' } } — cicla: azul→vermelho→limpar
-let _pacOdontoOrcPacId = null; // de qual paciente é o orçamento rápido em memória
+let _pacOdontoOrcPacId = null;
+let _rwOdontoScope = null, _rwOdontoBaseline = null, _rwOdontoSeq = 0, _rwOdontoSaving = false;
+let _rwOdontoQuad = typeof window!=='undefined'&&window.innerWidth<=768?'1':'all';
+let _rwOdontoShowDecid=false;
+function pacOdontoToggleDeciduos(){_rwOdontoShowDecid=!_rwOdontoShowDecid;pacRenderArcadas();}
+function rwOdontoScope(){return String(clinicaId)+'|'+String(selectedPatientId);}
+function rwOdontoFaces(d){const status=odontoExtractFaceStatusFromObs(d?.obs);return Object.keys(status).length?status:(d?.face&&d.face!=='–'?Object.fromEntries(String(d.face).split(',').map(x=>x.trim()).filter(Boolean).map(x=>[x,'treated'])):{});}
+function pacOdontoQuadrante(q){if(!['all','1','2','3','4'].includes(q))return;_rwOdontoQuad=q;pacRenderArcadas();}
+function rwOdontoSavedProcedure(d){const name=String(d?.procedimento||'').trim();return name?[{nome:name,preco:0,global:false,_jaRegistrado:true}]:[];}
+function rwOdontoCapture(){return {condicao:document.getElementById('pac-d-cond')?.value||'higido',faces:Object.keys(pacFaceStatus),faceStatus:{...pacFaceStatus},procs:pacDenteProcs.map(p=>({...p,regions:[...(p.regions||[])]})),obs:document.getElementById('pac-d-obs')?.value||''};}
+function rwOdontoSnapshot(r){return JSON.stringify(r);}
+function rwOdontoRootRegions(n){return RW_ODONTO_ANATOMIA.regions(n);}
+ // de qual paciente é o orçamento rápido em memória
 
 async function pacCarregarOdonto(pacId){
-  const { data } = await _sb.from('procedimentos_dentes')
-    .select('*').eq('clinica_id',clinicaId).eq('paciente_id',pacId);
-  pacDentesMap = {};
-  (data||[]).forEach(d => { pacDentesMap[d.dente] = d; });
-  pacDenteSel = null;
-  pacDenteProcs = [];
-  pacFacesSel = [];
-  pacFaceStatus = {};
-  pacDentesRascunho = {};
-  pacFaceColors = {};
-  // Achado em produção: o orçamento rápido era zerado a CADA visita à aba
-  // Odontograma (renderPatientDetail chama esta função toda vez). Quem montava
-  // o orçamento e trocava de aba antes de clicar em "Ir para o Plano" perdia
-  // tudo sem aviso nenhum — parecia que o sistema tinha "esquecido" o
-  // procedimento. Agora só descarta quando é de OUTRO paciente, pra nunca
-  // misturar o orçamento de um paciente com o de outro.
-  if(_pacOdontoOrcPacId !== pacId){
-    pacOdontoOrcList = [];
-    _pacOdontoOrcPacId = pacId;
-  }
-  pacRenderArcadas();
-  pacRenderLegenda();
-  pacRenderDentesHistorico();
+  const scope=String(clinicaId)+'|'+String(pacId),seq=++_rwOdontoSeq;
+  const same=_rwOdontoScope===scope;
+  if(!same){pacDentesRascunho={};_rwOdontoBaseline=null;_rwOdontoScope=scope;pacPlanoList=[];}
+  const result=await _sb.from('procedimentos_dentes').select('*').eq('clinica_id',clinicaId).eq('paciente_id',pacId);
+  if(seq!==_rwOdontoSeq||rwOdontoScope()!==scope)return;
+  if(result.error){showToast('Não consegui carregar o odontograma.','error');return;}
+  pacDentesMap={};(result.data||[]).forEach(d=>{pacDentesMap[d.dente]=d;});
+  if(!same){const idade=calcIdade(pacientes.find(p=>p.id===pacId)?.nascimento);_rwOdontoShowDecid=(idade!==null&&idade<13)||Object.keys(pacDentesMap).some(n=>Number(n)>=51&&Number(n)<=85);}
+  pacDenteSel=null;pacDenteProcs=[];pacFacesSel=[];pacFaceStatus={};pacFaceColors={};
+  if(_pacOdontoOrcPacId!==pacId){pacOdontoOrcList=[];_pacOdontoOrcPacId=pacId;}
+  pacRenderArcadas();pacRenderLegenda();pacRenderDentesHistorico();
 }
 
 function pacOdontoSubtab(tab){
@@ -4772,44 +4754,42 @@ async function pacSalvarTecidos(pacId){
 }
 
 function pacRenderArcadas(){
-  pacRenderArcada('pac-arc-sup',     PAC_FDI_SUP);
-  pacRenderArcada('pac-arc-inf',     PAC_FDI_INF);
-  const pac = pacientes.find(p=>p.id===selectedPatientId);
-  const mostrarDeciduos = calcIdade(pac?.nascimento) !== null && calcIdade(pac?.nascimento) < 13;
-  if(mostrarDeciduos){
-    pacRenderArcada('pac-arc-dec-sup', PAC_FDI_DEC_SUP);
-    pacRenderArcada('pac-arc-dec-inf', PAC_FDI_DEC_INF);
+  const quad=_rwOdontoQuad;
+  const allowed=n=>quad==='all'||String((Math.floor(n/10)-1)%4+1)===quad;
+  document.querySelectorAll('[data-rw-quad]').forEach(b=>{b.classList.toggle('active',b.dataset.rwQuad===quad);b.setAttribute('aria-pressed',String(b.dataset.rwQuad===quad));});
+  const upper=document.getElementById('rw-odonto-upper'),lower=document.getElementById('rw-odonto-lower'),mid=document.getElementById('rw-odonto-mid');
+  if(upper)upper.hidden=quad==='3'||quad==='4';if(lower)lower.hidden=quad==='1'||quad==='2';if(mid)mid.hidden=quad!=='all';
+  pacRenderArcada('pac-arc-sup',PAC_FDI_SUP.filter(allowed));pacRenderArcada('pac-arc-inf',PAC_FDI_INF.filter(allowed));
+  const toggle=document.getElementById('rw-deciduos-toggle');if(toggle){toggle.classList.toggle('active',_rwOdontoShowDecid);toggle.setAttribute('aria-pressed',String(_rwOdontoShowDecid));}
+  ['rw-dec-upper','rw-dec-lower'].forEach(id=>{const el=document.getElementById(id);if(el)el.hidden=!_rwOdontoShowDecid;});
+  if(_rwOdontoShowDecid){
+    pacRenderArcada('pac-arc-dec-sup',PAC_FDI_DEC_SUP.filter(allowed));pacRenderArcada('pac-arc-dec-inf',PAC_FDI_DEC_INF.filter(allowed));
   }
+  const bar=document.getElementById('rw-odonto-draft-bar'),n=Object.keys(pacDentesRascunho).length;
+  if(bar){bar.hidden=!n;bar.innerHTML=n?'<strong>'+n+' dente(s) no rascunho</strong><button type="button" class="btn-primary" onclick="pacSalvarDente(selectedPatientId)">Salvar dentes e plano</button>':'';}
 }
-
-function pacRenderArcada(id, dentes){
-  const c = document.getElementById(id);
-  if(!c) return;
-  const mid = Math.floor(dentes.length / 2);
-  c.innerHTML = dentes.map((num, i) => {
-    const r    = pacDentesRascunho[num];
-    const d    = pacDentesMap[num] || {};
-    const cond = r ? r.condicao : (d.condicao || 'higido');
-    const sel  = pacDenteSel===num ? ' selected' : '';
-    const hasPending = !!r;
-    const tip  = r ? `Dente ${num}: ${r.procs.map(p=>p.nome).join(', ')||'rascunho'} (não salvo)` :
-                 d.procedimento ? `${num}: ${d.procedimento}` : `Dente ${num}`;
-    const upper = isUpperTooth(num);
-    const gap = (i === mid) ? '<div class="odonto-quadrant-gap"></div>' : '';
-    const savedFaces = r ? (r.faceStatus || Object.fromEntries((r.faces||[]).map(f=>[f,'treated']))) : (d.face && d.face!=='–' ? Object.fromEntries(d.face.split(',').map(f=>f.trim()).filter(Boolean).map(f=>[f,'treated'])) : odontoExtractFaceStatusFromObs(d.obs));
-    const faceStatus = pacDenteSel===num ? pacFaceStatus : savedFaces;
-    const pendingDot = hasPending ? '<div class="odonto-pending-dot"></div>' : '';
-    const pendingStyle = hasPending ? 'filter:drop-shadow(0 0 4px rgba(245,158,11,.7));' : '';
-    // Front SVG clickable (opens detail panel); face grid has its own click (cycles colors)
-    const type  = getToothType(num);
-    const cl    = TOOTH_COND_COLORS[cond] || TOOTH_COND_COLORS.higido;
-    const frontSVG = getFrontalSVG(type, upper, cl, cond === 'extraido', faceStatus, cond);
-    const faceGrid = getFaceGridPacHTML(num, faceStatus);
-    const numDiv = `<span class="ot-num">${num}</span>`;
-    const frontWrap = `<button type="button" class="odonto-tooth-button" aria-label="Dente ${num}: abrir detalhes" aria-pressed="${pacDenteSel===num}" onclick="pacClicarDente(${num})" style="${pendingStyle}">${upper ? numDiv+frontSVG : frontSVG+numDiv}</button>`;
-    const inner = `<div class="ot-views">${frontWrap}${faceGrid}</div>`;
-    return `${gap}<div class="odonto-dente-wrap${sel}" title="${escapeHtml(tip)}">${pendingDot}${inner}</div>`;
-  }).join('');
+function pacOdontoAbrirDente(num){if(!_rwOdontoSaving&&RW_ODONTO_ANATOMIA.valid(num)&&pacDenteSel!==num)pacClicarDente(num);}
+function pacRenderArcada(id,dentes){
+ const c=document.getElementById(id);if(!c)return;
+ c.dataset.single=String(_rwOdontoQuad!=='all');c.dataset.deciduous=String(id.includes('dec-'));
+ c.innerHTML=dentes.map((num,i)=>{
+  const r=pacDentesRascunho[num],d=pacDentesMap[num]||{};
+  const sel=pacDenteSel===num,cond=sel?(document.getElementById('pac-d-cond')?.value||'higido'):(r?.condicao||d.condicao||'higido');
+  const status=sel?pacFaceStatus:(r?.faceStatus||rwOdontoFaces(d));
+  const colors=TOOTH_COND_COLORS[cond]||TOOTH_COND_COLORS.higido;
+  const front=RW_ODONTO_ANATOMIA.frontal(num,cond,status,colors),ocl=RW_ODONTO_ANATOMIA.occlusal(num,status,colors);
+  const extraStatus=status['Raiz adicional']||status['Outra raiz adicional'];const extra=extraStatus?'<small class="rw-extra-root" data-status="'+escapeHtml(extraStatus)+'">+ raiz</small>':'';
+  const name='<button type="button" class="rw-dental-number" aria-pressed="'+sel+'" onclick="pacOdontoAbrirDente('+num+')" aria-label="Abrir dente '+num+'">'+num+(r?' •':'')+extra+'</button>';
+  const gap=_rwOdontoQuad==='all'&&i===Math.floor(dentes.length/2)?'<div class="odonto-quadrant-gap" aria-hidden="true"></div>':'';
+  return gap+'<div class="odonto-dente-wrap'+(sel?' selected':'')+'" data-dente="'+num+'" title="Dente '+num+'">'+(RW_ODONTO_ANATOMIA.isUpper(num)?name+front+ocl:ocl+front+name)+'</div>';
+ }).join('');
+}
+function pacOdontoRenderDetalhe(){
+  if(!pacDenteSel)return;const el=document.getElementById('rw-odonto-detail');if(!el)return;
+  const num=pacDenteSel,cond=document.getElementById('pac-d-cond')?.value||'higido',colors=TOOTH_COND_COLORS[cond]||TOOTH_COND_COLORS.higido;
+  const areas=rwOdontoRootRegions(num).filter(area=>cond==='implante'?(!area.startsWith('Raiz')&&area!=='Outra raiz adicional'):area!=='Região do implante');
+  el.innerHTML='<div class="rw-tooth-detail"><div class="rw-tooth-detail-art">'+RW_ODONTO_ANATOMIA.frontal(num,cond,pacFaceStatus,colors,true)+RW_ODONTO_ANATOMIA.occlusal(num,pacFaceStatus,colors,true)+'</div><div><div class="rw-tooth-detail-title">Regiões do dente '+num+' · selecione para marcar</div><div class="rw-dental-area-buttons">'+areas.map(area=>'<button type="button" class="btn-secondary" data-face="'+escapeHtml(area)+'" aria-label="'+escapeHtml(RW_ODONTO_ANATOMIA.label(num,area)+': '+RW_ODONTO_ANATOMIA.statusText(pacFaceStatus[area]))+'" onclick="pacToggleFace(&quot;'+area+'&quot;)" title="'+escapeHtml(RW_ODONTO_ANATOMIA.label(num,area))+'">'+escapeHtml(RW_ODONTO_ANATOMIA.shortArea(num,area))+'</button>').join('')+'</div><div class="rw-dental-selected-list" aria-live="polite">'+(Object.keys(pacFaceStatus).length?'Marcadas: '+escapeHtml(Object.keys(pacFaceStatus).map(f=>RW_ODONTO_ANATOMIA.label(num,f)).join(', ')):'Nenhuma região marcada')+'</div><p class="rw-tooth-detail-hint">1º toque: não tratado (vermelho). 2º: tratado (azul). 3º: limpar. Confirme o procedimento no catálogo.</p></div></div>';
+  el.querySelectorAll('[data-face]').forEach(b=>{const status=pacFaceStatus[b.dataset.face]||'none';b.dataset.status=status;b.setAttribute('aria-pressed',String(status!=='none'));pacPaintFaceButton(b,pacFaceStatus[b.dataset.face]);});
 }
 
 function pacRenderLegenda(){
@@ -4832,42 +4812,13 @@ function pacToggleFaceStatusMap(status, face){
   return next;
 }
 
-async function pacClickFace(num, face, e) {
-  if(e) e.stopPropagation();
-  if(pacDenteSel === num){
-    pacFaceStatus = pacToggleFaceStatusMap(pacFaceStatus, face);
-    pacFacesSel = Object.keys(pacFaceStatus);
-    document.querySelectorAll('[data-face]').forEach(b=>pacPaintFaceButton(b, pacFaceStatus[b.dataset.face]));
-    const input = document.getElementById('pac-d-faces');
-    if(input) input.value = pacFacesSel.join(',');
-    pacRenderArcadas();
-    return;
-  }
-  if(pacDentesRascunho[num]){
-    pacDentesRascunho[num].faceStatus = pacToggleFaceStatusMap(pacDentesRascunho[num].faceStatus, face);
-    pacDentesRascunho[num].faces = Object.keys(pacDentesRascunho[num].faceStatus);
-    pacRenderArcadas();
-    return;
-  }
-  if(!selectedPatientId){ showToast('Selecione um paciente.','warn'); return; }
-  const existing = pacDentesMap[num];
-  const obs = odontoToggleFaceInObs(existing?.obs || '', face);
-  const condicao = existing?.condicao || 'higido';
-  showLoading(true);
-  let error = null;
-  if(existing?.id){
-    ({ error } = await _sb.from('procedimentos_dentes').update({obs, condicao, data:hoje()}).eq('id', existing.id));
-    if(!error) pacDentesMap[num] = {...existing, obs, condicao, data:hoje()};
-  } else {
-    const { data: novo, error: e } = await _sb.from('procedimentos_dentes').insert([{clinica_id:clinicaId,paciente_id:selectedPatientId,dente:num,condicao,procedimento:'',obs,data:hoje()}]).select().single();
-    error = e;
-    if(!error) pacDentesMap[num] = novo;
-  }
-  showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  pacRenderArcadas();
-  pacRenderDentesHistorico();
+function pacOdontoSelecionarArea(e,num,area){
+ if(e)e.stopPropagation();
+ if(_rwOdontoSaving||!selectedPatientId||!RW_ODONTO_ANATOMIA.valid(num)||!rwOdontoRootRegions(num).includes(area))return;
+ if(pacDenteSel!==num)pacClicarDente(num);
+ if(pacDenteSel===num)pacToggleFace(area);
 }
+function pacClickFace(num,face,e){pacOdontoSelecionarArea(e,num,face);}
 
 function getFaceGridPacHTML(num, faceStatus) {
   const fc = faceStatus || {};
@@ -4894,87 +4845,33 @@ function getFaceGridPacHTML(num, faceStatus) {
 }
 
 function pacSalvarRascunhoDenteAtual(){
-  if(!pacDenteSel) return;
-  pacDentesRascunho[pacDenteSel] = {
-    condicao: odontoCondSel.length ? odontoCondSel[0] : 'higido',
-    faces: [...pacFacesSel],
-    faceStatus: {...pacFaceStatus},
-    procs: pacDenteProcs.map(p=>({...p})),
-    obs: document.getElementById('pac-d-obs')?.value || ''
-  };
-  // Atualiza visual do dente no odontograma já com a nova condição
-  const cond = pacDentesRascunho[pacDenteSel].condicao;
-  if(!pacDentesMap[pacDenteSel]) pacDentesMap[pacDenteSel] = {};
-  pacDentesMap[pacDenteSel].condicao = cond;
-  pacDentesMap[pacDenteSel].procedimento = pacDenteProcs.map(p=>p.nome).join(', ');
+ if(!pacDenteSel||_rwOdontoSaving||_rwOdontoScope!==rwOdontoScope())return;
+ const draft=rwOdontoCapture();
+ if(pacDentesRascunho[pacDenteSel]||rwOdontoSnapshot(draft)!==_rwOdontoBaseline)pacDentesRascunho[pacDenteSel]=draft;
 }
 
 function pacClicarDente(num){
-  // Salva rascunho do dente atual antes de trocar
-  pacSalvarRascunhoDenteAtual();
-
-  if(pacDenteSel === num){
-    pacDenteSel = null;
-    const panel = document.getElementById('pac-dente-panel');
-    if(panel) panel.style.display = 'none';
-    pacRenderArcadas();
-    return;
-  }
-  pacDenteSel = num;
-  pacRenderArcadas();
-  const panel = document.getElementById('pac-dente-panel');
-  if(!panel) return;
-  panel.style.display = '';
-  document.getElementById('pac-dente-num').textContent = num;
-  document.getElementById('pac-dente-nome').textContent = DENTE_NOME[num]||'';
-
-  // Carrega rascunho se existir, senão usa dado salvo
-  const rascunho = pacDentesRascunho[num];
-  const d = rascunho ? null : (pacDentesMap[num] || {});
-
-  // Condição
-  odontoCondReset();
-  const cond = rascunho ? rascunho.condicao : (d.condicao || 'higido');
-  if(cond && cond !== 'higido') odontoToggleCond(cond);
-  document.getElementById('pac-d-cond').value = cond;
-
-  // Faces
-  pacFaceStatus = rascunho ? {...(rascunho.faceStatus || Object.fromEntries((rascunho.faces||[]).map(f=>[f,'treated'])))} : odontoExtractFaceStatusFromObs(d.obs);
-  pacFacesSel = Object.keys(pacFaceStatus);
-  document.querySelectorAll('[data-face]').forEach(b=>{
-    b.style.borderColor='var(--rose-light)'; b.style.background='#fff'; b.style.color='#3a2020';
-  });
-  if(!Object.keys(pacFaceStatus).length && d.face && d.face!=='–'){
-    pacFaceStatus = Object.fromEntries(d.face.split(',').map(f=>f.trim()).filter(Boolean).map(f=>[f,'treated']));
-    pacFacesSel = Object.keys(pacFaceStatus);
-  }
-  document.querySelectorAll('[data-face]').forEach(b=>pacPaintFaceButton(b, pacFaceStatus[b.dataset.face]));
-  document.getElementById('pac-d-faces').value = pacFacesSel.join(',');
-
-  // Procs
-  if(rascunho){
-    pacDenteProcs = rascunho.procs.map(p=>({...p}));
-  } else {
-    pacDenteProcs = [];
-    if(d.procedimento){
-      // _jaRegistrado marca que já veio do histórico do dente (não foi
-      // adicionado agora) — impede que só ABRIR um dente pra conferir o que
-      // já foi feito jogue esse procedimento de novo pro orçamento/plano ao
-      // salvar (achado em produção: dente já tratado reaparecendo cobrável).
-      // Ver pacSalvarDente().
-      const found = procs.find(p=>p.nome===d.procedimento);
-      if(found) pacDenteProcs = [{nome:found.nome, preco:found.precoFinal||0, global:procIsGlobal(found.nome), _jaRegistrado:true}];
-      else pacDenteProcs = [{nome:d.procedimento, preco:0, global:false, _jaRegistrado:true}];
-    }
-  }
-  pacRenderDenteProcs();
-
-  // Obs
-  const searchEl = document.getElementById('pac-d-proc-search');
-  if(searchEl) searchEl.value = '';
-  const obsBase = rascunho ? rascunho.obs : (d.obs || '');
-  document.getElementById('pac-d-obs').value = String(obsBase).replace(/^Faces:\s*[^\n]+\n?/i,'').trim();
-  panel.scrollIntoView({behavior:'smooth',block:'nearest'});
+ if(_rwOdontoSaving||_rwOdontoScope!==rwOdontoScope()||!RW_ODONTO_ANATOMIA.valid(num))return;
+ pacSalvarRascunhoDenteAtual();
+ if(pacDenteSel===num){pacFecharDente();return;}
+ pacDenteSel=num;
+ const panel=document.getElementById('pac-dente-panel');if(!panel)return;
+ panel.style.display='';
+ document.getElementById('pac-dente-num').textContent=num;
+ document.getElementById('pac-dente-nome').textContent=RW_ODONTO_ANATOMIA.toothName(num)||DENTE_NOME[num]||'';
+ const draft=pacDentesRascunho[num],d=pacDentesMap[num]||{};
+ odontoCondReset();const cond=draft?.condicao||d.condicao||'higido';
+ odontoToggleCond(cond);document.getElementById('pac-d-cond').value=cond;
+ pacFaceStatus={...(draft?.faceStatus||rwOdontoFaces(d))};pacFacesSel=Object.keys(pacFaceStatus);
+ document.getElementById('pac-d-faces').value=pacFacesSel.join(',');
+ pacDenteProcs=draft?draft.procs.map(p=>({...p,regions:[...(p.regions||[])]})):rwOdontoSavedProcedure(d);
+ pacRenderDenteProcs();
+ document.getElementById('pac-d-proc-search').value='';
+ document.getElementById('pac-d-obs').value=draft?draft.obs:String(d.obs||'').replace(/^Faces:\s*[^\n]+\n?/i,'').trim();
+ _rwOdontoBaseline=rwOdontoSnapshot(rwOdontoCapture());
+ pacRenderArcadas();pacOdontoRenderDetalhe();
+ // O desenho ampliado permanece disponível para toques pequenos no celular.
+ panel.scrollIntoView({behavior:'smooth',block:'nearest'});
 }
 
 function pacFecharDente(){
@@ -4987,97 +4884,109 @@ function pacFecharDente(){
   pacRenderArcadas();
 }
 
-async function pacSalvarDente(pacId){
-  // Primeiro salva o rascunho do dente atual visível
-  pacSalvarRascunhoDenteAtual();
-
-  const dentesParaSalvar = Object.entries(pacDentesRascunho);
-  if(!dentesParaSalvar.length){ showToast('Nenhuma alteração para salvar.','warn'); return; }
-
-  showLoading(true);
-
-  for(const [numStr, r] of dentesParaSalvar){
-    const num = parseInt(numStr);
-    const condicao    = r.condicao || 'higido';
-    const faces       = r.faces.length ? r.faces.join(',') : '–';
-    const procedimento= r.procs.map(p=>p.nome).join(', ');
-    const obs         = r.obs || '';
-    const obsFinal    = [r.faces.length ? 'Faces: '+odontoFaceStatusText(r.faceStatus || Object.fromEntries(r.faces.map(f=>[f,'treated']))) : '', obs].filter(Boolean).join('\n');
-    const data        = hoje();
-    const existing    = pacDentesMap[num];
-
-    let error;
-    if(existing?.id){
-      ({ error } = await _sb.from('procedimentos_dentes').update({ condicao, procedimento, obs: obsFinal, data }).eq('id', existing.id));
-      if(!error) pacDentesMap[num] = { ...existing, condicao, procedimento, obs: obsFinal };
-    } else {
-      const { data: novo, error: e } = await _sb.from('procedimentos_dentes').insert([{
-        clinica_id: clinicaId, paciente_id: pacId,
-        dente: num, condicao, procedimento, obs: obsFinal, data
-      }]).select().single();
-      error = e;
-      if(!error) pacDentesMap[num] = novo;
-    }
-    if(error){ showLoading(false); showToast('Erro ao salvar dente '+num+': '+error.message,'error'); return; }
-
-    // Adiciona ao orçamento rápido e plano — só o que foi adicionado AGORA
-    // (_jaRegistrado marca o que já veio do histórico do dente, só pra
-    // exibição; sem esse filtro, só ABRIR um dente já tratado pra conferir
-    // o histórico e depois salvar jogava o procedimento antigo de volta pro
-    // orçamento/plano como se fosse novo).
-    const procsNovos = r.procs.filter(dp=>!dp._jaRegistrado);
-    if(procsNovos.length){
-      const numFaces = r.faces.length || 1;
-      for(const dp of procsNovos){
-        const procObj = pacOdontoFindProcExato(dp.nome) || procs.find(p=>p.nome===dp.nome);
-        if(procObj){
-          pacOdontoUpsertItemOrc(procObj, num, faces);
-        }
-        const valor = dp.preco ? dp.preco.toFixed(2).replace('.',',') : '0,00';
-        // Evita duplicar no plano se o procedimento já existe (realizado, pendente ou aprovado) para o mesmo dente
-        const jaExisteNoBD = await _sb.from('plano_tratamento')
-          .select('id').eq('clinica_id',clinicaId).eq('paciente_id',pacId)
-          .eq('dente',String(num)).eq('procedimento',dp.nome)
-          .in('status',['realizado','pendente','aprovado']);
-        const jaExisteLocal = pacPlanoList.some(i =>
-          String(i.dente) === String(num) && i.procedimento === dp.nome &&
-          (i.status === 'realizado' || i.status === 'pendente' || i.status === 'aprovado')
-        );
-        if(!jaExisteNoBD.data?.length && !jaExisteLocal){
-          const { error: ep } = await _sb.from('plano_tratamento').insert([{
-            clinica_id:clinicaId, paciente_id:pacId,
-            dente: String(num), face: faces,
-            procedimento: dp.nome, valor, descricao:obs||'', status:'pendente'
-          }]);
-          if(!ep){ pacPlanoList.unshift({id:Date.now(),dente:String(num),face:faces,procedimento:dp.nome,valor,descricao:obs||'',status:'pendente'}); }
-        }
+function rwOdontoValidadeProc(dp){
+  if(dp._jaRegistrado)return null;
+  const p=procs.find(x=>x.id===dp.procId&&x.ativo!==false);
+  if(!p||p.nome!==dp.nome||procs.filter(x=>x.nome===dp.nome&&x.ativo!==false).length!==1)throw Error('Procedimento não identificado de forma única: '+dp.nome+'. Confira o catálogo.');
+  if(p.precoFinal==null||p.precoFinal===''||!Number.isFinite(Number(p.precoFinal))||Number(p.precoFinal)<0||Number(p.precoFinal)!==Number(dp.preco))throw Error('O preço cadastrado de '+dp.nome+' mudou. Selecione novamente o procedimento; nenhum valor foi alterado.');
+  if(PROC_IDS_RECOLAGEM.has(p.id)||/recolagem/i.test(p.nome))throw Error('Use a tela própria de recolagem para confirmar o preço variável.');
+  return p;
+}
+function rwOdontoReviewPlan(p,row){ // usa valor SALVO no plano, não recalcula catálogo.
+  if(!row||row.status!=='pendente')return;
+  const valor=Number(String(row.valor??'').replace(',','.'));if(!Number.isFinite(valor)||valor<0)return;
+  const dentes=String(row.dente||'').split(',').filter(x=>RW_ODONTO_ANATOMIA.valid(+x)).join(',');
+  const tipo=getTipoCobranca(p.id),qtd=tipo==='global'?1:Math.max(1,dentes.split(',').filter(Boolean).length);
+  const item={procId:p.id,nome:p.nome,precoUnit:valor/qtd,qtd,dentes:tipo==='global'?'':dentes,tipo,faces:row.face==='–'?'':row.face||'',total:valor,planoId:row.id,fromOdonto:true};
+  const i=pacOdontoOrcList.findIndex(x=>x.planoId!=null&&String(x.planoId)===String(row.id));
+  if(i>=0)pacOdontoOrcList[i]=item;
+  else if(!pacOdontoOrcList.some(x=>!x.fromOdonto&&x.procId===p.id&&x.dentes===item.dentes))pacOdontoOrcList.push(item);
+}
+async function rwOdontoVincularPlano(cid,pid,num,dp,r,scope){
+  const p=rwOdontoValidadeProc(dp),tipo=getTipoCobranca(p.id);
+  const global=tipo==='global';
+  const regions=[...new Set((dp.regions||[]).filter(f=>rwOdontoRootRegions(num).includes(f)))];
+  const selectedFaces=regions.map(f=>RW_ODONTO_ANATOMIA.label(num,f)).join(', ');
+  const {data:rows,error}=await _sb.from('plano_tratamento').select('*').eq('clinica_id',cid).eq('paciente_id',pid).eq('procedimento',p.nome).in('status',['pendente','aprovado','realizado']);
+  if(error||!Array.isArray(rows))throw Error('Não consegui conferir duplicidade de '+p.nome+'.');
+  if(rwOdontoScope()!==scope)throw Error('Paciente alterado durante a gravação.');
+  const matches=rows.filter(x=>global?x.status!=='realizado':String(x.dente||'').split(',').map(t=>t.trim()).includes(String(num)));
+  if(matches.length>1)throw Error('Mais de um registro em aberto para '+p.nome+'; revise o plano antes de continuar.');
+  let row=matches[0];
+  if(row){
+    // Histórico aprovado/realizado não se reabre nem recobra automaticamente.
+    if(row.status!=='pendente')return {ja:true,row:null};
+    if(!global && String(row.dente).trim()===String(num)){
+      const old=(row.face&&row.face!=='–')?String(row.face).split(',').map(x=>x.trim()).filter(Boolean):[];
+      const merged=[...new Set([...old,...regions.map(f=>RW_ODONTO_ANATOMIA.label(num,f))])].join(', ')||'–';
+      if(merged!==row.face){
+        const q=await _sb.from('plano_tratamento').update({face:merged}).eq('id',row.id).eq('clinica_id',cid).eq('paciente_id',pid).eq('status','pendente').select().maybeSingle();
+        if(q.error||!q.data)throw Error('Não confirmei as regiões da linha existente. Revise o plano.');
+        row=q.data;
       }
     }
+    // Não alterar preço, quantidade ou pagamentos de linha existente.
+  }else{
+    const valor=Number(dp.preco).toFixed(2).replace('.',',');
+    const base={clinica_id:cid,paciente_id:pid,dente:global?'–':String(num),face:global?'–':selectedFaces||'–',procedimento:p.nome,valor,descricao:global?('Região clínica: dente '+num+(selectedFaces?' — '+selectedFaces:'')+(r.obs?'\n'+r.obs:'')):r.obs||'',status:'pendente'};
+    const q=await _sb.from('plano_tratamento').insert([base]).select().single();
+    if(q.error||!q.data)throw Error('Não confirmei a inclusão no plano de '+p.nome+': '+(q.error?.message||'sem retorno'));
+    row=q.data;
   }
-
-  // Limpa apenas o rascunho. Mantém pacOdontoOrcList com os procedimentos exatos salvos,
-  // para o orçamento rápido não voltar a sugerir um procedimento parecido pelo nome da condição.
-  pacDentesRascunho = {};
-
-  showLoading(false);
-
-  // Abre orçamento automaticamente
-  const orcPanel = document.getElementById('pac-odonto-orc-panel');
-  if(orcPanel && orcPanel.style.display==='none') pacOdontoToggleOrc();
-  pacOdontoRenderOrcLista();
-
-  pacFecharDente();
-  pacRenderArcadas();
-  pacRenderDentesHistorico();
-  pacRenderPlanoResumo();
-  pacRenderPlanoLista();
-  showToast('Todos os dentes salvos e adicionados ao orçamento!');
+  if(rwOdontoScope()!==scope)throw Error('Paciente alterado durante a gravação.');
+  pacPlanoList=pacPlanoList.filter(x=>String(x.id)!==String(row.id));pacPlanoList.unshift(row);rwOdontoReviewPlan(p,row);
+  return {ja:!!matches.length,row};
 }
-
-function pacRenderDentesHistorico(){
+async function pacSalvarDente(pacId){
+ if(_rwOdontoSaving)return;
+ const scope=rwOdontoScope(),cid=clinicaId;
+ if(!pacId||String(pacId)!==String(selectedPatientId)||scope!==_rwOdontoScope){showToast('Confirme o paciente antes de salvar.','warn');return;}
+ if(!_financeiroCarregado){showToast('Aguarde o catálogo carregar antes de salvar.','warn');return;}
+ pacSalvarRascunhoDenteAtual();
+ const entries=Object.entries(pacDentesRascunho);
+ if(!entries.length){showToast('Nenhuma alteração para salvar.','warn');return;}
+ try{for(const [num,r] of entries){if(!RW_ODONTO_ANATOMIA.valid(+num))throw Error('Dente inválido.');r.procs.forEach(rwOdontoValidadeProc);}}
+ catch(e){showToast(e.message,'warn');return;}
+ _rwOdontoSaving=true;showLoading(true);
+ let saved=0,linked=0,visited=0;
+ try{
+  for(const [numStr,r] of entries){
+   const num=Number(numStr);
+   if(rwOdontoScope()!==scope)throw Error('Paciente alterado durante a gravação.');
+   const q0=await _sb.from('procedimentos_dentes').select('*').eq('clinica_id',cid).eq('paciente_id',pacId).eq('dente',num).limit(2);
+   if(q0.error||!Array.isArray(q0.data)||q0.data.length>1)throw Error('Registro dental ambíguo ou inacessível para '+num+'.');
+   const existing=q0.data[0],loaded=pacDentesMap[num];
+   const version=x=>JSON.stringify([x?.id??null,x?.condicao??'',x?.procedimento??'',x?.obs??'']);
+   if(version(existing)!==version(loaded))throw Error('O registro do dente '+num+' mudou em outra sessão. Recarregue para conferir.');
+   const old=String(existing?.procedimento||'').trim();
+   const additions=r.procs.filter(dp=>!dp._jaRegistrado).map(dp=>dp.nome).filter((n,i,list)=>i===list.indexOf(n)&&n!==old&&!old.split(', ').includes(n));
+   const procedimento=[old,...additions].filter(Boolean).join(', ');
+   const obsFinal=[r.faces.length?'Faces: '+odontoFaceStatusText(r.faceStatus):'',r.obs||''].filter(Boolean).join('\n');
+   const payload={condicao:r.condicao||'higido',procedimento,obs:obsFinal,data:hoje()};
+   let q;
+   if(existing?.id)q=await _sb.from('procedimentos_dentes').update(payload).eq('id',existing.id).eq('clinica_id',cid).eq('paciente_id',pacId).select().maybeSingle();
+   else q=await _sb.from('procedimentos_dentes').insert([{...payload,clinica_id:cid,paciente_id:pacId,dente:num}]).select().single();
+   if(q.error||!q.data)throw Error('Não confirmei o registro do dente '+num+': '+(q.error?.message||'sem retorno'));
+   if(rwOdontoScope()!==scope)throw Error('Paciente alterado; consulte o histórico antes de repetir.');
+   pacDentesMap[num]=q.data;saved++;
+   for(const dp of r.procs.filter(x=>!x._jaRegistrado)){
+    const result=await rwOdontoVincularPlano(cid,pacId,num,dp,r,scope);visited++;if(result.row)linked++;
+   }
+   // Só libera o rascunho após confirmar cada etapa vinculada.
+   delete pacDentesRascunho[num];
+  }
+  pacFecharDente();pacRenderArcadas();pacRenderDentesHistorico();
+  if(linked){const pan=document.getElementById('pac-odonto-orc-panel');if(pan&&pan.style.display==='none')pacOdontoToggleOrc();pacOdontoRenderOrcLista();}
+  pacRenderPlanoResumo();pacRenderPlanoLista();
+  showToast(linked?'Dentes registrados e procedimentos vinculados ao plano. Revise o orçamento.':visited?'Dentes registrados; procedimentos já vinculados não foram cobrados de novo.':'Marcações clínicas salvas. Nenhuma cobrança foi adicionada.');
+ }catch(e){
+   if(rwOdontoScope()===scope){pacRenderArcadas();pacRenderDentesHistorico();pacOdontoRenderOrcLista();}
+   showToast('Não concluí todos os vínculos. '+e.message+' O rascunho restante foi mantido. Confira o histórico e o plano antes de repetir.','error');
+ }finally{showLoading(false);_rwOdontoSaving=false;}
+}function pacRenderDentesHistorico(){
   const c = document.getElementById('pac-dentes-historico');
   if(!c) return;
-  const dentes = Object.values(pacDentesMap).filter(d=>d.procedimento||d.condicao!=='higido');
+  const dentes = Object.values(pacDentesMap).filter(d=>d.procedimento||d.condicao!=='higido'||Object.keys(rwOdontoFaces(d)).length);
   if(!dentes.length){
     c.innerHTML = '<div style="text-align:center;color:var(--rose-text);font-size:13px;padding:16px;">Nenhum dente marcado ainda. Clique num dente acima para registrar.</div>';
     return;
@@ -5272,38 +5181,15 @@ function pacPaintFaceButton(btn, status){
 }
 
 function pacToggleFace(face){
-  const current = pacFaceStatus[face];
-  const btn = document.querySelector('[data-face="'+face+'"]');
-  if(!current) pacFaceStatus[face] = 'treated';
-  else if(current === 'treated') pacFaceStatus[face] = 'untreated';
-  else delete pacFaceStatus[face];
-  pacFacesSel = Object.keys(pacFaceStatus);
-  pacPaintFaceButton(btn, pacFaceStatus[face]);
-  document.getElementById('pac-d-faces').value = pacFacesSel.join(',');
-  if(pacDenteSel) pacRenderArcadas();
+ if(!pacDenteSel||_rwOdontoSaving||!rwOdontoRootRegions(pacDenteSel).includes(face))return;
+ const cond=document.getElementById('pac-d-cond')?.value;
+ if((cond==='implante'&&(face.startsWith('Raiz')||face==='Outra raiz adicional'))||(cond!=='implante'&&face==='Região do implante'))return;
+ pacFaceStatus=RW_ODONTO_ANATOMIA.cycle(pacFaceStatus,face);pacFacesSel=Object.keys(pacFaceStatus);
+ document.getElementById('pac-d-faces').value=pacFacesSel.join(',');
+ pacRenderArcadas();pacOdontoRenderDetalhe();
 }
 
-async function pacFaceGridClick(evt, num, face){
-  if(evt) evt.stopPropagation();
-  if(!selectedPatientId){ showToast('Selecione um paciente.','warn'); return; }
-  const existing = pacDentesMap[num];
-  const obs = odontoToggleFaceInObs(existing?.obs || '', face);
-  const condicao = existing?.condicao || 'higido';
-  showLoading(true);
-  let error = null;
-  if(existing?.id){
-    ({ error } = await _sb.from('procedimentos_dentes').update({obs, condicao, data:hoje()}).eq('id', existing.id));
-    if(!error) pacDentesMap[num] = {...existing, obs, condicao, data:hoje()};
-  } else {
-    const { data: novo, error: e } = await _sb.from('procedimentos_dentes').insert([{clinica_id:clinicaId,paciente_id:selectedPatientId,dente:num,condicao,procedimento:'',obs,data:hoje()}]).select().single();
-    error = e;
-    if(!error) pacDentesMap[num] = novo;
-  }
-  showLoading(false);
-  if(error){ showToast('Erro: '+error.message,'error'); return; }
-  pacRenderArcadas();
-  pacRenderDentesHistorico();
-}
+function pacFaceGridClick(evt,num,face){pacOdontoSelecionarArea(evt,num,face);}
 
 function pacDenteFiltrarProcs(){
   const q = (document.getElementById('pac-d-proc-search')?.value||'').toLowerCase().trim();
@@ -5345,41 +5231,25 @@ function pacDenteFiltrarProcs(){
 }
 
 function pacDenteAddProc(procId){
-  const p = procs.find(x=>x.id===procId);
-  if(!p) return;
-  // Não duplicar
-  if(pacDenteProcs.find(x=>x.nome===p.nome)){ showToast('Já adicionado.','warn'); return; }
-  pacDenteProcs.push({nome:p.nome, preco:p.precoFinal||0, global:procIsGlobal(p.nome)});
-  const search = document.getElementById('pac-d-proc-search');
-  if(search) search.value='';
-  const dd = document.getElementById('pac-d-proc-dd');
-  if(dd) dd.style.display='none';
-  pacRenderDenteProcs();
+ const p=procs.find(x=>x.id===procId&&x.ativo!==false);
+ if(!p||_rwOdontoSaving||!pacDenteSel)return;
+ if(p.precoFinal==null||p.precoFinal===''||!Number.isFinite(Number(p.precoFinal))||Number(p.precoFinal)<0){showToast('Procedimento sem preço cadastrado válido. Revise a tabela.','warn');return;}
+ if(pacDenteProcs.some(x=>x.procId===p.id||x.nome===p.nome)){showToast('Já adicionado ou registrado neste dente.','warn');return;}
+ pacDenteProcs.push({procId:p.id,nome:p.nome,preco:Number(p.precoFinal),global:getTipoCobranca(p.id)==='global',regions:Object.keys(pacFaceStatus)});
+ const search=document.getElementById('pac-d-proc-search');if(search)search.value='';
+ const dd=document.getElementById('pac-d-proc-dd');if(dd)dd.style.display='none';
+ pacRenderDenteProcs();
 }
-
+function pacDenteAssignRegions(idx){
+ const dp=pacDenteProcs[idx];if(!dp||dp._jaRegistrado||_rwOdontoSaving)return;
+ dp.regions=Object.keys(pacFaceStatus);pacRenderDenteProcs();
+}
 function pacRenderDenteProcs(){
-  const c = document.getElementById('pac-d-proc-lista');
-  if(!c) return;
-  if(!pacDenteProcs.length){
-    c.innerHTML = '<div style="font-size:12px;color:var(--rose-text);padding:4px 0;">Nenhum procedimento adicionado.</div>';
-    return;
-  }
-  c.innerHTML = pacDenteProcs.map((dp,i)=>{
-    const tag = dp.global
-      ? '<span style="font-size:10px;background:#e3f2fd;color:#0c5460;border-radius:4px;padding:1px 6px;">Global</span>'
-      : '<span style="font-size:10px;background:#e8f5e9;color:#2e7d32;border-radius:4px;padding:1px 6px;">Por dente</span>';
-    return `<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--rose-lighter);border-radius:8px;font-size:13px;">
-      <span style="flex:1;">${escapeHtml(dp.nome)} ${tag}</span>
-      <span style="font-weight:700;color:var(--rose-dark);">R$ ${(dp.preco||0).toFixed(2).replace('.',',')}</span>
-      <button type="button" onclick="pacDenteRemoveProc(${i})" style="border:none;background:none;cursor:pointer;color:#b33;font-size:16px;padding:0 2px;">×</button>
-    </div>`;
-  }).join('');
+ const c=document.getElementById('pac-d-proc-lista');if(!c)return;
+ if(!pacDenteProcs.length){c.innerHTML='<div style="font-size:12px;color:var(--rose-text);padding:5px 0;">Nenhum procedimento incluído no plano.</div>';return;}
+ c.innerHTML=pacDenteProcs.map((dp,i)=>`<div class="rw-odonto-proc-row"><div><strong>${escapeHtml(dp.nome)}</strong> ${dp._jaRegistrado?'· Histórico (não será cobrado novamente)':dp.global?'· Global':'· Por dente'}<div class="rw-odonto-regions">${dp._jaRegistrado?'Registro anterior preservado':escapeHtml((dp.regions||[]).map(f=>RW_ODONTO_ANATOMIA.label(pacDenteSel,f)).join(', ')||'Sem região específica')}</div></div><span>${dp._jaRegistrado?'':fmtBRL(dp.preco)}</span>${dp._jaRegistrado?'':`<button type="button" class="btn-secondary" onclick="pacDenteAssignRegions(${i})">Vincular regiões atuais</button><button type="button" class="btn-secondary" aria-label="Remover do rascunho" onclick="pacDenteRemoveProc(${i})">×</button>`}</div>`).join('');
 }
-
-function pacDenteRemoveProc(idx){
-  pacDenteProcs.splice(idx,1);
-  pacRenderDenteProcs();
-}
+function pacDenteRemoveProc(idx){if(_rwOdontoSaving||pacDenteProcs[idx]?._jaRegistrado)return;pacDenteProcs.splice(idx,1);pacRenderDenteProcs();}
 
 
 // Lógica portada do Pétala e adaptada para RWDent + Supabase
@@ -10338,15 +10208,19 @@ function pacRenderPlanoLista(){
 // Abre/fecha o painel de ajuste de desconto e forma de pagamento (simulador)
 // Aprova todos os itens pendentes do plano (1ª revisão concluída)
 let _aprovandoOrcamento = false;
-async function pacAprovarOrcamentoPlano(pacId){
+async function pacAprovarOrcamentoPlano(pacId, itemId=null){
   if(_aprovandoOrcamento) return; // evita duplo-toque criando duas vendas
+  if(String(pacId)!==String(selectedPatientId)||!_financeiroCarregado){showToast('Confirme o paciente e recarregue os dados financeiros.','warn');return;}
+  const cid=clinicaId;
   const ativos = pacPlanoList.filter(i=>i.status!=='cancelado'&&i.status!=='realizado');
   if(!ativos.length){ showToast('Não há itens no plano para aprovar.','warn'); return; }
 
   // Só os itens ainda pendentes entram nesta aprovação em lote — os que já foram
   // aprovados individualmente (botão "✔ Aprovar" no item) já geraram sua própria
   // venda/orçamento, então não devem ser incluídos de novo aqui (evita duplicar valor).
-  const pendentes = ativos.filter(i=>i.status==='pendente');
+  const pendentes = ativos.filter(i=>i.status==='pendente'&&(itemId==null||String(i.id)===String(itemId)));
+  const vinculados=new Set(vendas.filter(v=>String(v.pacienteId)===String(pacId)&&!['cancelada','cancelado'].includes(v.status)).flatMap(v=>[...(v.planoIds||[]),...(v.planoItemId!=null?[v.planoItemId]:[]),...(v.itens||[]).map(it=>it.planoId).filter(Boolean)]).map(String));
+  if(pendentes.some(i=>vinculados.has(String(i.id)))){showToast('Há item com orçamento existente. Confira Orçamentos antes de aprovar novamente.','warn');return;}
   if(!pendentes.length){ showToast('Todos os itens já estão aprovados.','warn'); return; }
   if(!confirm(`Aprovar orçamento com ${pendentes.length} item(ns)?`)) return;
 
@@ -10369,22 +10243,20 @@ async function pacAprovarOrcamentoPlano(pacId){
       if(!ok) return;
     }
 
-    // Marca itens pendentes como aprovados
-    for(const item of pendentes){
-      const { error } = await _sb.from('plano_tratamento').update({ status:'aprovado' }).eq('id',item.id);
-      if(error) throw error;
-    }
-    pacPlanoList = pacPlanoList.map(i=> pendentes.find(x=>x.id===i.id) ? {...i,status:'aprovado'} : i);
-
-    // Monta a venda (orçamento) só com os itens recém-aprovados
+    // Confere as linhas e preços salvos antes de construir o orçamento, sem recalcular catálogo.
+    if(clinicaId!==cid||String(selectedPatientId)!==String(pacId))throw Error('Paciente alterado.');
+    const check=await _sb.from('plano_tratamento').select('*').eq('clinica_id',cid).eq('paciente_id',pacId).in('id',pendentes.map(i=>i.id));
+    const same=(a,b)=>String(a.dente)===String(b.dente)&&String(a.face||'')===String(b.face||'')&&a.procedimento===b.procedimento&&Math.round(_planoParseVal(a.valor)*100)===Math.round(_planoParseVal(b.valor)*100);
+    if(check.error||!Array.isArray(check.data)||pendentes.some(i=>!check.data.some(b=>b.id===i.id&&b.status==='pendente'&&same(i,b))))throw Error('O plano mudou; recarregue e confira os valores.');
+    // Monta orçamento antes de alterar status das linhas, preservando os valores e as regiões.
     const pac = pacientes.find(p=>p.id===pacId);
     const itensVenda = pendentes.map(_planoItemEmOrcamento);
     const subtotal = itensVenda.reduce((a,it)=>a+it.precoUnit*it.qtd,0);
 
     // Lê desconto e validade configurados antes de aprovar
-    const _descTipo = document.getElementById('plano-desc-tipo')?.value||'pct';
-    const _descVal  = parseFloat(document.getElementById('plano-desc-val')?.value||0)||0;
-    const _validDias = parseInt(document.getElementById('plano-validade')?.value||'30')||0;
+    const _descTipo = itemId==null?(document.getElementById('plano-desc-tipo')?.value||'pct'):'pct';
+    const _descVal  = itemId==null?(parseFloat(document.getElementById('plano-desc-val')?.value||0)||0):0;
+    const _validDias = itemId==null?(parseInt(document.getElementById('plano-validade')?.value||'30')||0):0;
     const _descAmt  = _descTipo==='pct' ? subtotal*_descVal/100 : Math.min(_descVal,subtotal);
     const _totalFinal = Math.max(0, subtotal - _descAmt);
     const _validade = _validDias > 0 ? new Date(Date.now()+_validDias*86400000).toISOString() : null;
@@ -10398,16 +10270,28 @@ async function pacAprovarOrcamentoPlano(pacId){
       descCfg:{tipo:_descTipo,val:_descVal},
       total: parseFloat(_totalFinal.toFixed(2)),
       planoIds: pendentes.map(i=>i.id),
+      ...(itemId!=null?{planoItemId:itemId}:{}),
       validade: _validade,
       data: new Date().toISOString()
     };
+    if(clinicaId!==cid||String(selectedPatientId)!==String(pacId))throw Error('Paciente alterado.');
     vendas.push(venda);
-    const _eAprov=await saveFinanceiro();
-
-    pacRenderPlanoResumo();
-    pacRenderPlanoLista();
-    if(!_eAprov) showToast('Orçamento aprovado!');
-    else showToast('Erro ao aprovar orçamento: '+_eAprov.message,'error');
+    let _eAprov;try{_eAprov=await saveFinanceiro();}catch(e){_eAprov=e;}
+    if(_eAprov){const idx=vendas.indexOf(venda);if(idx>=0)vendas.splice(idx,1);_financeiroCarregado=false;throw Error('Não consegui confirmar o orçamento. Recarregue e confira antes de tentar de novo.');}
+    if(clinicaId!==cid||String(selectedPatientId)!==String(pacId))throw Error('Orçamento enviado; confira em Orçamentos, não repita a aprovação.');
+    const ver=await _sb.from('financeiro_config').select('vendas').eq('clinica_id',cid).order('updated_at',{ascending:false}).limit(1);
+    let lista=[];try{lista=typeof ver.data?.[0]?.vendas==='string'?JSON.parse(ver.data[0].vendas):ver.data?.[0]?.vendas||[];}catch(_){}
+    const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+    if(ver.error||!Array.isArray(lista)||!lista.some(v=>JSON.stringify(canonical(v))===JSON.stringify(canonical(venda)))){_financeiroCarregado=false;throw Error('Gravação não confirmada. Recarregue e confira em Orçamentos; não repita.');}
+    for(const item of pendentes){
+      const statusUpdate={status:'aprovado',...(itemId!=null?{data_aprovado:new Date().toISOString()}:{})};
+      let q=await _sb.from('plano_tratamento').update(statusUpdate).eq('id',item.id).eq('clinica_id',cid).eq('paciente_id',pacId).eq('status','pendente').select().maybeSingle();
+      if(q.error&&itemId!=null&&/data_aprovado/i.test(q.error.message||''))q=await _sb.from('plano_tratamento').update({status:'aprovado'}).eq('id',item.id).eq('clinica_id',cid).eq('paciente_id',pacId).eq('status','pendente').select().maybeSingle();
+      if(q.error||!q.data){showToast('Orçamento gravado; uma linha do plano não foi atualizada. Não aprove novamente.','warn');renderPatientDetail('orcamentos');return;}
+      const x=pacPlanoList.findIndex(i=>i.id===item.id);if(x>=0)pacPlanoList[x]=q.data;
+    }
+    pacRenderPlanoResumo();pacRenderPlanoLista();
+    showToast('Orçamento aprovado!');
     renderPatientDetail('orcamentos');
   }catch(err){
     showToast('Erro ao aprovar orçamento: '+(err?.message||'tente novamente.'),'error');
@@ -10650,6 +10534,10 @@ function pacOdontoRenderOrcLista(){
   let out = '';
   pacOdontoOrcList.forEach((it,i)=>{
     total += it.total;
+    if(it.fromOdonto&&it.planoId){
+      out+=`<div class="rw-odonto-proc-row" style="margin-bottom:8px;"><div><strong>${escapeHtml(it.nome)}</strong><div class="rw-odonto-regions">${it.tipo==='global'?'Global':'Dente '+escapeHtml(it.dentes)} · ${escapeHtml(it.faces||'Sem região específica')}</div><div class="rw-odonto-regions">Vinculado ao plano · ${it.tipo==='global'?'preço global':'uma cobrança por dente, não por raiz'}</div></div><strong>${fmtBRL(it.total)}</strong><span style="font-size:11px;color:#2e7d32;">Já no Plano · valor preservado</span><button type="button" class="btn-secondary" aria-label="Ocultar da revisão" onclick="pacOdontoOrcList.splice(${i},1);pacOdontoRenderOrcLista()">Ocultar</button></div>`;
+      return;
+    }
     const dArr = (it.dentes||'').split(',').map(Number).filter(Boolean);
     const isGlobal = getTipoCobranca(it.procId||0)==='global';
     let card = '<div style="border:1px solid var(--rose-light);border-radius:10px;padding:10px;margin-bottom:8px;background:#fff;">';
@@ -11274,7 +11162,7 @@ function renderTermoSignArea(pacId, nomePaciente, profNome, profCro, sigExist){
 // Salva orçamento rápido do odontograma e vai para Plano
 async function odontogramaSalvarEIrParaPlano(pacId){
   const pid = pacId || selectedPatientId;
-  if(!pid){ showToast('Selecione um paciente.','warn'); return; }
+  if(!pid||String(pid)!==String(selectedPatientId)||(_pacOdontoOrcPacId!=null&&String(_pacOdontoOrcPacId)!==String(pid))){ showToast('Confirme o paciente do odontograma.','warn'); return; }
 
   // Transfere itens do orçamento rápido para o Plano de tratamento (banco de dados)
   if(pacOdontoOrcList.length > 0){
@@ -11288,6 +11176,11 @@ async function odontogramaSalvarEIrParaPlano(pacId){
     // pra poder tentar de novo.
     const salvos = [], falhas = [], jaNoPlano = [];
     for(const it of pacOdontoOrcList){
+      if(it.fromOdonto&&it.planoId){
+        const q=await _sb.from('plano_tratamento').select('id,status').eq('id',it.planoId).eq('clinica_id',clinicaId).eq('paciente_id',pid).maybeSingle();
+        if(q.error||!q.data||q.data.status==='cancelado'){falhas.push({it,msg:'Vínculo existente não confirmado; revise o plano.'});continue;}
+        jaNoPlano.push(it);continue;
+      }
       const dentesArr = (it.dentes||'').split(',').filter(Boolean);
       const dentesStr = dentesArr.join(',') || '–';
       const qtd = it.qtd || 1;
@@ -11544,13 +11437,13 @@ function pacRenderOrcamentos(pacId){
       if(isOrc){
         return `<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--rose-light);font-size:13px;${!checked?'opacity:.45;':''}">
           <input type="checkbox" ${checked?'checked':''} onchange="pacOrcToggleItem(${v.id},${i})" style="width:16px;height:16px;accent-color:var(--rose);flex-shrink:0;cursor:pointer;" />
-          <span style="flex:1;">${escapeHtml(it.nome||'—')}${it.dente?` <span style="font-size:11px;color:var(--rose-text);">🦷${it.dente}</span>`:''} ${(it.qtd||1)>1?`<span style="font-size:11px;color:var(--rose-text);">×${it.qtd}</span>`:''}</span>
+          <span style="flex:1;">${escapeHtml(it.nome||'—')}${it.dente?` <span style="font-size:11px;color:var(--rose-text);">🦷${escapeHtml(String(it.dente))}</span>`:''} ${(it.qtd||1)>1?`<span style="font-size:11px;color:var(--rose-text);">×${it.qtd}</span>`:''}${it.faces?`<span class="rw-orc-regions">Regiões: ${escapeHtml(String(it.faces))}</span>`:''}</span>
           <strong style="color:var(--rose-dark);">${fmtBRL(valorIt)}</strong>
           <button onclick="pacOrcRemoveItem(${v.id},${i},${pacId})" style="border:none;background:none;color:#dc2626;font-size:16px;cursor:pointer;padding:0 2px;flex-shrink:0;line-height:1;" title="Remover item">✕</button>
         </div>`;
       }
       return `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--rose-light);font-size:13px;">
-        <span>${escapeHtml(it.nome||'—')}${it.dente?` <span style="font-size:11px;color:var(--rose-text);">🦷${it.dente}</span>`:''} ${(it.qtd||1)>1?`<span style="font-size:11px;color:var(--rose-text);">×${it.qtd}</span>`:''}</span>
+        <span>${escapeHtml(it.nome||'—')}${it.dente?` <span style="font-size:11px;color:var(--rose-text);">🦷${escapeHtml(String(it.dente))}</span>`:''} ${(it.qtd||1)>1?`<span style="font-size:11px;color:var(--rose-text);">×${it.qtd}</span>`:''}${it.faces?`<span class="rw-orc-regions">Regiões: ${escapeHtml(String(it.faces))}</span>`:''}</span>
         <strong>${fmtBRL(valorIt)}</strong>
       </div>`;
     }).join('');
@@ -12151,6 +12044,7 @@ function pacModoApresentacao(vendaId, pacId){
             <div>
               <div style="font-weight:700;color:#3a2020;font-size:14px;">${escapeHtml(it.nome||'—')}</div>
               ${it.dente?`<div style="font-size:12px;color:var(--rose-text);">🦷 Dente ${escapeHtml(String(it.dente))}</div>`:''}
+              ${it.faces?`<div class="rw-orc-regions">Regiões: ${escapeHtml(String(it.faces))}</div>`:''}
               ${it.qtd>1?`<div style="font-size:11px;color:var(--rose-text);">${it.qtd}x</div>`:''}
             </div>
             <div style="font-weight:800;color:var(--rose);font-size:15px;flex-shrink:0;margin-left:12px;">${fmtBRL((it.precoUnit||0)*(it.qtd||1))}</div>
@@ -12407,6 +12301,12 @@ function gerarPdfOrcamento(vendaId, pacId){
     doc.text(String(it.qtd||1),148,y);
     doc.text(fmtBRL(valor),196,y,{align:'right'});
     y+=6;
+    if(it.faces){
+      const linhas=doc.splitTextToSize('Regiões: '+String(it.faces),180);
+      doc.setFontSize(8);
+      for(const linha of linhas){if(y>272){doc.addPage();y=20;}doc.text(linha,16,y);y+=4;}
+      doc.setFontSize(9);
+    }
     doc.setDrawColor(240,230,225); doc.line(14,y-1,196,y-1);
   });
   y+=4;
@@ -12486,22 +12386,12 @@ let odontoCondSel = [];
 let odontoCondQtds = {};
 
 function odontoToggleCond(val){
-  const idx = odontoCondSel.indexOf(val);
-  const wrap = document.querySelector('[data-ocond-wrap="'+val+'"]');
-  const qtdWrap = document.querySelector('[data-ocond-qtd-wrap="'+val+'"]');
-  if(idx>=0){
-    odontoCondSel.splice(idx,1);
-    delete odontoCondQtds[val];
-    if(wrap){ wrap.style.borderColor='var(--rose-light)'; wrap.style.background='#fff'; }
-    if(qtdWrap) qtdWrap.style.display='none';
-  } else {
-    odontoCondSel.push(val);
-    odontoCondQtds[val]=1;
-    if(wrap){ wrap.style.borderColor='var(--rose)'; wrap.style.background='var(--rose-lighter)'; }
-    if(qtdWrap) qtdWrap.style.display='flex';
-  }
-  const inp = document.getElementById('pac-d-cond');
-  if(inp) inp.value = odontoCondSel[0]||'higido';
+  if(!TOOTH_COND_COLORS[val])return;
+  odontoCondSel=val==='higido'?[]:[val];odontoCondQtds={};
+  const actual=odontoCondSel[0]||'higido';
+  document.querySelectorAll('[data-ocond-wrap]').forEach(el=>{el.classList.toggle('active',el.dataset.ocondWrap===actual);el.setAttribute('aria-pressed',String(el.dataset.ocondWrap===actual));});
+  const inp=document.getElementById('pac-d-cond');if(inp)inp.value=actual;
+  if(pacDenteSel&&document.getElementById('rw-odonto-detail')){pacRenderArcadas();pacOdontoRenderDetalhe();}
 }
 
 function odontoCondQtd(val, delta){

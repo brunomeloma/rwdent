@@ -1,0 +1,37 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const a=require('../rw-odontogram-anatomy');
+test('FDI permanent and primary charts have 52 valid teeth; no invalid codes',()=>{
+ let n=0;for(let q=1;q<=8;q++)for(let i=1;i<=(q<=4?8:5);i++){assert.ok(a.valid(q*10+i));n++}
+ assert.equal(n,52);[0,19,50,56,66,76,86,99].forEach(n=>assert.equal(a.valid(n),false));
+});
+test('typical root counts and explicit additional-root options, not assumed canal counts',()=>{
+ for(const n of [11,12,13,15,21,22,23,25,31,32,33,34,35,41,42,43,44,45,51,52,53,61,62,63,71,72,73,81,82,83])assert.equal(a.rootCount(n),1,n);
+ [14,24,36,37,38,46,47,48,74,75,84,85].forEach(n=>assert.equal(a.rootCount(n),2,n));
+ [16,17,18,26,27,28,54,55,64,65].forEach(n=>assert.equal(a.rootCount(n),3,n));
+ assert.ok(a.regions(18).includes('Raiz adicional'));assert.ok(a.regions(18).includes('Outra raiz adicional'));
+});
+test('named roots mirror left/right convention and molar anatomy',()=>{
+ assert.deepEqual(a.rootNames(16),['Raiz distovestibular','Raiz palatina','Raiz mesiovestibular']);
+ assert.deepEqual(a.rootNames(26),['Raiz mesiovestibular','Raiz palatina','Raiz distovestibular']);
+ assert.deepEqual(a.rootNames(46),['Raiz distal','Raiz mesial']);
+ assert.deepEqual(a.rootNames(36),['Raiz mesial','Raiz distal']);
+ assert.deepEqual(a.rootNames(14),['Raiz vestibular','Raiz palatina']);
+ assert.match(a.toothName(74),/1º molar inferior esquerdo.*decíduo/);
+});
+test('correct anterior incisal, posterior occlusal, maxillary palatal name, mirror faces',()=>{
+ assert.equal(a.central(11),'Incisal');assert.equal(a.central(16),'Oclusal');assert.equal(a.label(16,'Lingual'),'Palatina');assert.equal(a.label(46,'Lingual'),'Lingual');
+ function zones(n){return [...a.occlusal(n,{},{}).matchAll(/data-rw-area="([^"]+)"/g)].map(x=>x[1])}
+ assert.deepEqual(zones(16),['Vestibular','Distal','Oclusal','Mesial','Lingual']);
+ assert.deepEqual(zones(26),['Vestibular','Mesial','Oclusal','Distal','Lingual']);
+ assert.deepEqual(zones(46),['Lingual','Distal','Oclusal','Mesial','Vestibular']);
+ assert.deepEqual(zones(36),['Lingual','Mesial','Oclusal','Distal','Vestibular']);
+});
+test('no magic diagnoses, red -> blue -> clear marking is local and independent',()=>{
+ const src={};const a1=a.cycle(src,'Raiz palatina');assert.deepEqual(src,{});assert.equal(a1['Raiz palatina'],'untreated');
+ const a2=a.cycle(a1,'Raiz palatina');assert.equal(a2['Raiz palatina'],'treated');assert.deepEqual(a.cycle(a2,'Raiz palatina'),{});
+ assert.equal((a.frontal(16,'higido',a1,{}).match(/data-rw-area="Raiz /g)||[]).length,3);
+});
+test('implant is represented as an implant, not selectable natural roots',()=>{
+ const svg=a.frontal(16,'implante',{},{}); assert.match(svg,/Região do implante/); assert.doesNotMatch(svg,/data-rw-area="Raiz /);
+});
