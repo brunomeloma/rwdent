@@ -765,13 +765,15 @@ async function esqueciSenha(){
 // Enter key on login
 document.addEventListener('keydown', e=>{ if(e.key==='Enter'&&document.getElementById('login-screen').style.display!=='none') doLogin(); });
 
-async function doLogout(){
+async function doLogout(motivo = 'manual'){
   _sessionResetTimer();
+  const manterLembretes = motivo==='inatividade' && _pushPodeManterAoExpirar();
+  _pushEpoch++; // interrompe sincronizações pendentes antes da saída
   // Edições explícitas são salvas no próprio fluxo. Sair não regrava o catálogo.
   if(_saveLock) await _saveLock;
   clearInterval(_rwAdminAlertTimer); _rwAdminAlertTimer=null;
   window.rwdentPainelTV?.close();
-  await _desvincularPushAoSair();
+  if(!manterLembretes) await _desvincularPushAoSair();
   await _sb.auth.signOut();
   localStorage.removeItem('rwdent-demo');
   window.aiOnLogout?.();
@@ -790,7 +792,7 @@ function _sessionResetTimer(){
 function _sessionStartTimer(){
   _sessionResetTimer();
   _sessionTimer = setTimeout(()=>{
-    if(currentUser){ showToast('Sessão expirada por inatividade.','warn'); doLogout(); }
+    if(currentUser){ showToast('Sessão expirada por inatividade.','warn'); doLogout('inatividade'); }
   }, SESSION_TIMEOUT);
 }
 ['click','keydown','touchstart','scroll'].forEach(ev=>
@@ -14234,16 +14236,64 @@ async function _pushApi(body){
   const json = await resp.json().catch(()=>({}));
   return { ok: resp.ok, json };
 }
+// A assinatura continua opt-in e vinculada ao usuário/clínica neste aparelho.
+// Expirar a sessão não a transforma em sessão autenticada; o servidor só envia
+// lembretes genéricos e verifica a clínica ativa. Trocar de conta invalida a
+// inscrição anterior antes de registrar outra; saída voluntária sempre remove.
+const _PUSH_OWNER_KEY = 'rwdent:push-owner:v1';
+let _pushEpoch = 0;
+function _pushScope(){return _cliStorageKey('push-on');}
+function _pushOwner(){try{return localStorage.getItem(_PUSH_OWNER_KEY);}catch(_){return null;}}
+function _pushRememberOwner(scope){try{if(scope)localStorage.setItem(_PUSH_OWNER_KEY,scope);}catch(_){}}
+function _pushForgetOwner(){try{localStorage.removeItem(_PUSH_OWNER_KEY);}catch(_){}}
+function _pushStillCurrent(scope,epoch){return !!scope && scope===_pushScope() && epoch===_pushEpoch;}
+function _pushPodeManterAoExpirar(){try{return _pushSuportado()&&Notification.permission==='granted'&&_cliStorageGet('push-on')==='1'&&!!_pushScope()&&_pushOwner()===_pushScope();}catch(_){return false;}}
+async function _pushCancelarInscricao(reg,sub){
+  if(sub){
+    await sub.unsubscribe();
+    if(await reg.pushManager.getSubscription())throw Error('Não foi possível desvincular a assinatura anterior neste aparelho.');
+  }
+  _pushForgetOwner();
+}
+async function _pushPrepararConta(reg,scope,epoch,autorizado){
+  let sub=await reg.pushManager.getSubscription();
+  if(!_pushStillCurrent(scope,epoch))throw Error('Sessão alterada.');
+  const owner=_pushOwner();
+  // Sem opt-in, ou com outro dono identificado, jamais manter um endpoint antigo.
+  if(sub&&(!autorizado||(owner&&owner!==scope))){
+    await _pushCancelarInscricao(reg,sub);sub=null;
+  }else if(!sub&&owner&&owner!==scope){_pushForgetOwner();}
+  if(!_pushStillCurrent(scope,epoch))throw Error('Sessão alterada.');
+  return sub;
+}
+async function _pushSalvarConta(reg,sub,scope,epoch){
+  if(!_pushStillCurrent(scope,epoch))throw Error('Sessão alterada.');
+  if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:_urlBase64ToUint8Array(_VAPID_PUBLIC)});
+  if(!_pushStillCurrent(scope,epoch))throw Error('Sessão alterada.');
+  let result=await _pushApi({action:'salvar',subscription:sub.toJSON()});
+  // Inscrições antigas sem marcador são validadas pelo servidor, que
+  // rejeita a tentativa de vínculo com uma conta diferente.
+  if(!result.ok&&result.json?.code==='PUSH_REATIVAR'){
+    if(!_pushStillCurrent(scope,epoch))throw Error('Sessão alterada.');
+    await _pushCancelarInscricao(reg,sub);
+    if(!_pushStillCurrent(scope,epoch))throw Error('Sessão alterada.');
+    sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:_urlBase64ToUint8Array(_VAPID_PUBLIC)});
+    if(!_pushStillCurrent(scope,epoch))throw Error('Sessão alterada.');
+    result=await _pushApi({action:'salvar',subscription:sub.toJSON()});
+  }
+  if(result.ok&&_pushStillCurrent(scope,epoch))_pushRememberOwner(scope);
+  return result;
+}
 async function _desvincularPushAoSair(){
   _cliStorageRemove('push-on');
   if(!('serviceWorker' in navigator)) return;
   try {
     const reg = await navigator.serviceWorker.getRegistration('/');
     const sub = reg && await reg.pushManager.getSubscription();
-    if(!sub) return;
+    if(!sub){_pushForgetOwner();return;}
     // O endpoint no aparelho deixa de receber mesmo se a rede falhar.
     await Promise.race([_pushApi({action:'remover', endpoint:sub.endpoint}).catch(()=>{}),new Promise(r=>setTimeout(r,2500))]);
-    await sub.unsubscribe().catch(()=>{});
+    await _pushCancelarInscricao(reg,sub);
   }catch(e){}
 }
 function _pushSuportado(){
@@ -14263,7 +14313,7 @@ function _pushDiagnostico(){
 function atualizarBotaoNotif(){
   const btn = document.getElementById('btn-notif');
   if(btn){
-    const on = _pushSuportado() && Notification.permission==='granted' && _cliStorageGet('push-on')==='1';
+    const on = _pushSuportado() && Notification.permission==='granted' && _cliStorageGet('push-on')==='1' && !!_pushScope() && _pushOwner()===_pushScope();
     btn.innerHTML = on
       ? '<i class="ti ti-bell-check"></i> Ativado neste aparelho'
       : '<i class="ti ti-bell-ringing"></i> Ativar';
@@ -14272,7 +14322,7 @@ function atualizarBotaoNotif(){
   if(desc){
     const min = (clinicaData && clinicaData.lembrete_minutos) || cfg.lembrete_minutos || 15;
     const antecedencia = min===60 ? '1 hora' : min+' minutos';
-    desc.innerHTML = `Recebe um alerta ${antecedencia} antes de cada consulta — <strong>mesmo com o app fechado</strong>. Ative em cada aparelho que você quiser ser avisado (celular e/ou computador).`;
+    desc.innerHTML = `Recebe um alerta ${antecedencia} antes de cada consulta — <strong>mesmo com o app fechado</strong>. Ative em cada aparelho que você quiser ser avisado (celular e/ou computador). Os alertas continuam após a sessão expirar; tocar em Sair os desativa neste aparelho.`;
   }
 }
 
@@ -14299,6 +14349,7 @@ async function ativarNotificacoes(){
     }
     return;
   }
+  const scope=_pushScope(),epoch=_pushEpoch;
   showLoading(true);
   try{
     const perm = await Notification.requestPermission();
@@ -14306,19 +14357,9 @@ async function ativarNotificacoes(){
     const reg = await _registrarServiceWorker();
     if(!reg){ showLoading(false); showToast('Não consegui preparar as notificações neste navegador.','error'); return; }
     await navigator.serviceWorker.ready;
-    let sub = await reg.pushManager.getSubscription();
-    if(!sub){
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: _urlBase64ToUint8Array(_VAPID_PUBLIC)
-      });
-    }
-    let { ok, json } = await _pushApi({ action:'salvar', subscription: sub.toJSON() });
-    if(!ok && json?.code==='PUSH_REATIVAR'){
-      await sub.unsubscribe();
-      sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:_urlBase64ToUint8Array(_VAPID_PUBLIC)});
-      ({ok,json}=await _pushApi({action:'salvar',subscription:sub.toJSON()}));
-    }
+    const sub=await _pushPrepararConta(reg,scope,epoch,true);
+    const {ok,json}=await _pushSalvarConta(reg,sub,scope,epoch);
+    if(!_pushStillCurrent(scope,epoch))throw Error('Sessão alterada.');
     showLoading(false);
     if(!ok){ showToast(json.error||'Erro ao registrar o aparelho.','error'); return; }
     _cliStorageSet('push-on','1');
@@ -14340,18 +14381,15 @@ async function _sincronizarPush(){
   try{
     if(!_pushSuportado()) return;
     if(Notification.permission!=='granted') return;
-    if(_cliStorageGet('push-on')!=='1') return;
-    const reg = await _registrarServiceWorker();
-    if(!reg) return;
+    const scope=_pushScope(),epoch=_pushEpoch,autorizado=_cliStorageGet('push-on')==='1';
+    const reg=autorizado?await _registrarServiceWorker():await navigator.serviceWorker.getRegistration('/');
+    if(!reg)return;
+    const sub=await _pushPrepararConta(reg,scope,epoch,autorizado);
+    if(!autorizado)return;
     await navigator.serviceWorker.ready;
-    let sub = await reg.pushManager.getSubscription();
-    if(!sub){
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: _urlBase64ToUint8Array(_VAPID_PUBLIC)
-      });
-    }
-    await _pushApi({ action:'salvar', subscription: sub.toJSON() });
+    const result=await _pushSalvarConta(reg,sub,scope,epoch);
+    if(!result.ok)console.warn('[push] assinatura não confirmada.');
+    if(_pushStillCurrent(scope,epoch))atualizarBotaoNotif();
   }catch(e){ console.warn('[push] sync falhou:', e?.message||e); }
 }
 
