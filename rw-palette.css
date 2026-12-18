@@ -115,3 +115,15 @@ html:not(.dark-mode) #app .rw-home-quick>button:nth-child(2){background:var(--ro
  .galeria-lightbox .lb-close,.galeria-lightbox .lb-nav,#ai-box .ai-hd-close,#ai-box #ai-send{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
  #ai-box .ai-chip{min-height:36px;line-height:1.2;white-space:normal}
 }
+
+/* Paleta da interface de assistência já existente, sem alterar mensagens ou API. */
+#ai-box .ai-av,#ai-box .ai-msg.usr .ai-bub{background:var(--rose-dark)!important;color:#fff!important}
+#ai-box .ai-msg.bot .ai-bub{background:var(--rose-lighter)!important;color:var(--rw-ink)!important}
+#ai-box .ai-chip{background:var(--rw-paper)!important}
+#ai-box .ai-foot{border-top-color:var(--rw-line)!important}
+#ai-box #ai-input{border-color:var(--rw-line)!important;background:var(--rw-paper)!important;color:var(--rw-ink)!important}
+#ai-box #ai-input::placeholder{color:var(--rw-muted)!important}
+#ai-box #ai-input:focus{border-color:var(--rose)!important}
+#ai-box .ai-msgs::-webkit-scrollbar-thumb,#ai-box .ai-dots span{background:var(--rose-mid)!important}
+/* Ao abrir o chat, o botão fechar interno permanece acessível; o lançador não cobre Enviar. */
+body:has(#ai-box.ai-open) #ai-btn.ai-visible{visibility:hidden!important;pointer-events:none!important}
