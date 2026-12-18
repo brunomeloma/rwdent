@@ -2685,514 +2685,365 @@ Pode deixar em branco e imprimir só com o cabeçalho, pra escrever à mão depo
 </div>
 
 
-<!-- ══════════════════════════════════════════════
-     ASSISTENTE IA — RWDent (oculto até login)
-══════════════════════════════════════════════ -->
+<!-- ASSISTENTE IA DO RWDENT -->
 <style>
-/* Botão flutuante — oculto por padrão, exibido após login. Arrastável. */
-#ai-btn{
-  display:none;
-  position:fixed;bottom:22px;right:20px;z-index:950;
-  width:56px;height:56px;border-radius:50%;
-  background:
-    radial-gradient(circle at 30% 28%,rgba(255,255,255,.38),rgba(255,255,255,0) 42%),
-    linear-gradient(140deg,#e8927c 0%,#d4735a 48%,#8a3520 100%);
-  border:2px solid rgba(255,255,255,.7);
-  cursor:grab;
-  box-shadow:0 6px 18px rgba(138,53,32,.38),0 2px 6px rgba(0,0,0,.16);
-  align-items:center;justify-content:center;
-  color:#fff;font-size:24px;
-  transition:transform .2s,box-shadow .2s;
-  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
+#ai-btn,#ai-box{--ai-ink:#3b2923;--ai-muted:#705951;--ai-deep:#733b2d;--ai-terra:#9f4b36;--ai-line:#e9d8cd;--ai-paper:#fffcf8;--ai-pale:#f7ede4;color:var(--ai-ink)}
+#ai-btn{display:none;position:fixed;right:clamp(12px,3vw,28px);bottom:calc(22px + env(safe-area-inset-bottom));z-index:1100;height:52px;align-items:center;gap:8px;border:1px solid #a45742;border-radius:30px;padding:0 16px 0 10px;background:#793b2d;color:white;box-shadow:0 8px 24px #4b251b3d;font:700 13px/1.2 system-ui,sans-serif;cursor:pointer}
+#ai-btn.ai-visible{display:inline-flex}.ai-brand-mark{display:grid;place-items:center;width:36px;height:36px;flex:0 0 36px;border-radius:11px;background:linear-gradient(145deg,#bc684d,#803e2f);color:white}#ai-btn .ai-brand-mark{width:32px;height:32px;flex-basis:32px;background:#fff2}
+#ai-box{border:1px solid #ead5c8;border-radius:22px;inset:auto 20px calc(84px + env(safe-area-inset-bottom)) auto;margin:0;padding:0;width:min(440px,calc(100vw - 40px));height:min(650px,calc(100vh - 102px));height:min(650px,calc(100dvh - 102px));max-width:none;max-height:none;background:var(--ai-paper);box-shadow:0 24px 75px #562e2452;overflow:hidden;position:fixed;font:15px/1.5 system-ui,sans-serif}
+#ai-box[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto}#ai-box::backdrop{background:#28180e34}
+#ai-box button{font:inherit;cursor:pointer}#ai-box button:disabled{cursor:not-allowed;opacity:.55}#ai-box input{font:inherit}#ai-box button:focus-visible,#ai-box input:focus-visible,#ai-btn:focus-visible{outline:3px solid #bf613f;outline-offset:2px}
+.ai-dock-head{display:flex;align-items:center;gap:10px;background:linear-gradient(145deg,#8c4835,#683227);padding:12px 14px;color:#fff;min-width:0}.ai-heading{flex:1;min-width:0}.ai-heading h2{margin:0;color:#fff;font:750 17px/1.25 system-ui,sans-serif}.ai-heading p{margin:2px 0 0;color:#ffeadf;font-size:12px}.ai-icon-btn{display:grid;place-items:center;min-width:44px;min-height:44px;border:1px solid transparent;border-radius:12px;color:inherit;background:#ffffff1d}.ai-icon-btn i{font-size:21px}
+.ai-stream{padding:14px 14px 18px;overflow:auto;overscroll-behavior:contain;min-height:0;scroll-padding:12px;background:radial-gradient(ellipse at 20% 0,#faece0e8,transparent 50%),var(--ai-paper)}.ai-msg{display:flex;margin:8px 0;min-width:0}.ai-msg.usr{justify-content:flex-end}.ai-bubble{max-width:94%;padding:10px 13px;border:1px solid var(--ai-line);border-radius:14px 14px 14px 4px;background:#fff;color:var(--ai-ink);white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}.ai-msg.usr .ai-bubble{border-color:#deb5a5;border-radius:14px 14px 4px 14px;background:#fae0d5}.ai-msg.error .ai-bubble{background:#fff4e9;border-color:#d7a97e;color:#712f23}
+.ai-result{padding:12px 13px;margin:9px 0;border:1px solid #dfbcaa;border-radius:14px;background:#fff;color:var(--ai-ink);overflow-wrap:anywhere}.ai-builder{display:grid;gap:9px;margin:8px 0}.ai-builder label{display:grid;gap:3px;font-size:13px;color:var(--ai-ink);min-width:0}.ai-builder input,.ai-builder select{font:inherit;font-size:16px!important;min-width:0;max-width:100%;width:100%;min-height:43px;border:1px solid #ddc4b7;border-radius:9px;background:white;color:var(--ai-ink);padding:6px 8px}.ai-builder-row{display:grid;grid-template-columns:minmax(0,1fr) 74px;gap:6px 8px;padding:8px 0;border-bottom:1px solid var(--ai-line)}.ai-builder-row .ai-wide{grid-column:1/-1}.ai-result strong{color:var(--ai-deep);display:block;line-height:1.3}.ai-result p,.ai-result ul{margin:7px 0 0;padding-left:0;font-size:13px}.ai-result ul{padding-left:17px}.ai-card-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.ai-card-actions button{min-height:44px;border:1px solid #d9b8a7;border-radius:10px;padding:7px 10px;background:#fff;color:#63382b}.ai-card-actions .ai-primary,#ai-send{background:var(--ai-deep);border-color:var(--ai-deep);color:#fff}
+.ai-start{margin:14px 0 4px}.ai-start h3{margin:0 0 4px;font-size:18px;color:var(--ai-deep);font-weight:750}.ai-start p{margin:0 0 12px;font-size:13px;color:var(--ai-muted)}.ai-start-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.ai-start-grid button{min-height:92px;text-align:left;padding:12px;border:1px solid var(--ai-line);border-radius:14px;background:white;color:var(--ai-ink);display:flex;flex-direction:column;align-items:flex-start;gap:5px;box-shadow:0 3px 12px #733b2d0b}.ai-start-grid button:hover{border-color:var(--ai-terra);background:#fff8f3}.ai-start-grid button i{font-size:19px;color:var(--ai-terra);line-height:1}.ai-start-grid button b{font-size:13px}.ai-start-grid button small{font-size:11px;color:var(--ai-muted);line-height:1.35}.ai-dock-status{font-variant-numeric:tabular-nums}.ai-composer #ai-mic svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ai-shortcuts{padding:7px 11px;display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;overscroll-behavior-x:contain;border-top:1px solid var(--ai-line);min-width:0}.ai-shortcuts button{background:#f7ebe3;border:1px solid #ead6c7;min-height:40px;flex:none;white-space:nowrap;border-radius:30px;padding:5px 10px;color:#694236;font-size:12px!important}
+.ai-dock-foot{padding:7px 12px max(11px,env(safe-area-inset-bottom));border-top:1px solid var(--ai-line);background:var(--ai-paper)}.ai-composer{display:flex;align-items:center;gap:7px}.ai-composer input{min-width:0;flex:1;min-height:46px;padding:9px 10px;border:1px solid #d9bfb2;border-radius:11px;background:white;color:var(--ai-ink);font-size:16px!important}.ai-composer #ai-mic{border:1px solid #d9bfb2;color:#733b2d;background:#fff}.ai-composer .ai-icon-btn{min-width:44px;min-height:44px}.ai-dock-status{color:var(--ai-muted);font-size:12px;margin:0 0 5px;min-height:18px;line-height:1.35;overflow-wrap:anywhere}.ai-dock-status:empty{display:none}#ai-box [hidden]{display:none!important}
+@media(max-width:760px),(pointer:coarse) and (max-width:1024px){
+#ai-btn{bottom:calc(82px + env(safe-area-inset-bottom));right:14px}
+#ai-box{inset:var(--ai-vtop,0px) 0 auto 0;width:100vw;height:var(--ai-vheight,100dvh);height:var(--ai-vheight,100vh);height:var(--ai-vheight,100dvh);border:0;border-radius:0;box-shadow:none}
+.ai-dock-head{padding:calc(8px + env(safe-area-inset-top)) 12px 8px}.ai-dock-foot{padding-bottom:max(10px,env(safe-area-inset-bottom))}
+#ai-box.ai-keyboard .ai-shortcuts{display:none}
 }
-#ai-btn.ai-visible{display:flex;}
-#ai-btn:hover{transform:scale(1.07);box-shadow:0 8px 24px rgba(138,53,32,.5),0 3px 8px rgba(0,0,0,.18);}
-#ai-btn:active{cursor:grabbing;}
-#ai-btn.ai-dragging{cursor:grabbing;transform:scale(1.12);transition:none;box-shadow:0 12px 28px rgba(138,53,32,.5);}
-#ai-btn .ti{filter:drop-shadow(0 1px 2px rgba(0,0,0,.28));pointer-events:none;}
-/* Anel de pulso suave */
-#ai-btn::before{
-  content:'';position:absolute;inset:-2px;border-radius:50%;
-  animation:aiPulse 3.2s ease-out infinite;pointer-events:none;
-}
-#ai-btn.ai-dragging::before{animation:none;}
-@keyframes aiPulse{
-  0%{box-shadow:0 0 0 0 rgba(212,115,90,.42);}
-  70%{box-shadow:0 0 0 13px rgba(212,115,90,0);}
-  100%{box-shadow:0 0 0 0 rgba(212,115,90,0);}
-}
-/* Bolinha "online" */
-#ai-btn::after{
-  content:'';position:absolute;top:2px;right:3px;
-  width:12px;height:12px;border-radius:50%;
-  background:#4ade80;border:2px solid #fff;
-  box-shadow:0 1px 3px rgba(0,0,0,.25);pointer-events:none;
-}
-
-/* Janela do chat */
-#ai-box{
-  display:none;
-  position:fixed;bottom:80px;right:20px;z-index:949;
-  width:316px;max-width:calc(100vw - 24px);
-  background:#fff;border-radius:14px;
-  box-shadow:0 6px 32px rgba(90,30,10,.14),0 1px 8px rgba(0,0,0,.07);
-  flex-direction:column;overflow:hidden;
-  transform:translateY(10px) scale(.97);opacity:0;
-  transition:transform .22s ease,opacity .18s ease;
-  max-height:min(420px,calc(100vh - 100px));
-}
-#ai-box.ai-visible{display:flex;}
-#ai-box.ai-open{transform:translateY(0) scale(1);opacity:1;}
-
-/* Header */
-.ai-hd{
-  background:linear-gradient(135deg,#8a3520,#d4735a);
-  padding:10px 12px;display:flex;align-items:center;gap:9px;flex-shrink:0;
-}
-.ai-hd-ico{
-  width:30px;height:30px;border-radius:50%;flex-shrink:0;
-  background:rgba(255,255,255,.2);
-  display:flex;align-items:center;justify-content:center;
-  font-size:14px;color:#fff;
-}
-.ai-hd-info{flex:1;min-width:0;}
-.ai-hd-title{font-size:12.5px;font-weight:700;color:#fff;margin:0;line-height:1.2;}
-.ai-hd-sub{font-size:10px;color:rgba(255,255,255,.75);display:flex;align-items:center;gap:3px;margin-top:1px;}
-.ai-hd-sub::before{content:'';width:5px;height:5px;border-radius:50%;background:#4ade80;flex-shrink:0;}
-.ai-hd-close{background:none;border:none;color:rgba(255,255,255,.7);font-size:17px;cursor:pointer;padding:2px;line-height:1;transition:color .15s;}
-.ai-hd-close:hover{color:#fff;}
-
-/* Área de mensagens */
-.ai-msgs{
-  flex:1;overflow-y:auto;padding:10px 10px;
-  display:flex;flex-direction:column;gap:8px;
-  scroll-behavior:smooth;
-}
-.ai-msgs::-webkit-scrollbar{width:3px;}
-.ai-msgs::-webkit-scrollbar-thumb{background:#eecfc4;border-radius:3px;}
-
-.ai-msg{display:flex;gap:6px;max-width:90%;}
-.ai-msg.bot{align-self:flex-start;}
-.ai-msg.usr{align-self:flex-end;flex-direction:row-reverse;}
-
-.ai-av{
-  width:24px;height:24px;border-radius:50%;flex-shrink:0;margin-top:2px;
-  background:linear-gradient(135deg,#d4735a,#8a3520);
-  display:flex;align-items:center;justify-content:center;font-size:11px;color:#fff;
-}
-.ai-bub{padding:7px 10px;border-radius:12px;font-size:12.5px;line-height:1.5;word-break:break-word;}
-.ai-msg.bot .ai-bub{background:#fdf0eb;color:#2a1008;border-radius:3px 12px 12px 12px;}
-.ai-msg.usr .ai-bub{background:linear-gradient(135deg,#d4735a,#a04030);color:#fff;border-radius:12px 3px 12px 12px;}
-
-/* Typing dots */
-.ai-dots{display:flex;align-items:center;gap:3px;padding:3px 0;}
-.ai-dots span{
-  width:5px;height:5px;border-radius:50%;background:#d4735a;opacity:.5;
-  animation:adot 1.2s ease-in-out infinite;
-}
-.ai-dots span:nth-child(2){animation-delay:.18s;}
-.ai-dots span:nth-child(3){animation-delay:.36s;}
-@keyframes adot{0%,80%,100%{transform:translateY(0);opacity:.5;}40%{transform:translateY(-5px);opacity:1;}}
-
-/* Chips de sugestão */
-.ai-chips{display:flex;flex-wrap:wrap;gap:4px;padding:0 10px 8px;flex-shrink:0;}
-.ai-chip{
-  background:#fff7f5;border:1px solid #eec4b4;color:#8a3520;
-  font-size:10.5px;font-weight:600;padding:3px 9px;border-radius:14px;
-  cursor:pointer;transition:all .15s;white-space:nowrap;font-family:inherit;
-}
-.ai-chip:hover{background:#fde8df;border-color:#d4735a;}
-
-/* Footer com input */
-.ai-foot{
-  display:flex;align-items:center;gap:6px;
-  padding:7px 10px 9px;border-top:1px solid #fce4da;flex-shrink:0;
-}
-#ai-input{
-  flex:1;border:1.5px solid #f0cfc4;border-radius:18px;
-  padding:6px 12px;font-size:12.5px;outline:none;
-  font-family:inherit;color:#2a1008;background:#fff;
-  transition:border-color .15s;
-}
-#ai-input:focus{border-color:#d4735a;}
-#ai-input::placeholder{color:#c0a090;font-size:12px;}
-#ai-input:disabled{background:#faf5f3;cursor:not-allowed;}
-#ai-send{
-  width:32px;height:32px;border-radius:50%;flex-shrink:0;
-  background:linear-gradient(135deg,#d4735a,#a04030);
-  border:none;color:#fff;font-size:14px;cursor:pointer;
-  display:flex;align-items:center;justify-content:center;
-  box-shadow:0 2px 6px rgba(212,115,90,.4);
-  transition:transform .15s,opacity .15s;
-}
-#ai-send:hover{transform:scale(1.08);}
-#ai-send:disabled{opacity:.4;cursor:not-allowed;transform:none!important;}
-
-@media(max-width:768px){
-  /* Acima da barra de navegação inferior para não cobrir o botão "Mais" */
-  #ai-btn{right:12px;bottom:96px;}
-  #ai-box{right:8px;bottom:158px;width:calc(100vw - 16px);max-height:min(420px,calc(100vh - 180px));}
-}
+@media(max-height:420px){.ai-dock-head{padding-top:7px;padding-bottom:7px}.ai-heading p{display:none}.ai-shortcuts{display:none}}
 </style>
-
-<!-- Botão flutuante (oculto até login) -->
-<button id="ai-btn" onclick="aiToggle()" aria-label="Assistente IA" title="Ajuda RWDent">
-  <i class="ti ti-sparkles" id="ai-btn-icon"></i>
-</button>
-
-<!-- Janela do chat (oculta até login) -->
-<div id="ai-box" role="dialog" aria-label="Ajuda RWDent">
-  <div class="ai-hd">
-    <div class="ai-hd-ico"><i class="ti ti-robot"></i></div>
-    <div class="ai-hd-info">
-      <p class="ai-hd-title">Ajuda RWDent</p>
-      <div class="ai-hd-sub">Online</div>
-    </div>
-    <button class="ai-hd-close" onclick="aiToggle()" aria-label="Fechar"><i class="ti ti-x"></i></button>
+<button type="button" id="ai-btn" aria-label="Abrir assistente RWDent" aria-haspopup="dialog" aria-controls="ai-box" aria-expanded="false"><span class="ai-brand-mark"><svg width="26" height="26" aria-hidden="true" focusable="false" viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg">
+          <line x1="18" y1="14" x2="54" y2="14" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+          <line x1="22" y1="14" x2="22" y2="62" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+          <line x1="33" y1="14" x2="33" y2="62" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+          <path d="M33 14 Q58 14 58 33 Q58 51 33 51" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+          <line x1="33" y1="51" x2="56" y2="62" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+        </svg></span><span>Assistente</span></button>
+<dialog id="ai-box" aria-labelledby="ai-title">
+  <header class="ai-dock-head">
+    <span class="ai-brand-mark"><svg width="26" height="26" aria-hidden="true" focusable="false" viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg">
+          <line x1="18" y1="14" x2="54" y2="14" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+          <line x1="22" y1="14" x2="22" y2="62" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+          <line x1="33" y1="14" x2="33" y2="62" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+          <path d="M33 14 Q58 14 58 33 Q58 51 33 51" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+          <line x1="33" y1="51" x2="56" y2="62" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+        </svg></span>
+    <div class="ai-heading"><h2 id="ai-title">Assistente RWDent</h2><p>Consultas e atalhos para o consultório</p></div>
+    <button type="button" class="ai-icon-btn" id="ai-close" autofocus aria-label="Fechar assistente"><i class="ti ti-x" aria-hidden="true"></i></button>
+  </header>
+  <div id="ai-msgs" class="ai-stream" role="log" aria-live="polite" aria-relevant="additions text" aria-label="Conversa" tabindex="0"></div>
+  <nav class="ai-shortcuts" id="ai-chips" aria-label="Atalhos do assistente">
+    <button type="button" data-ai-prompt="O que tenho na agenda hoje?">Agenda de hoje</button>
+    <button type="button" data-ai-prompt="Quais horários estão livres amanhã?">Horários livres</button>
+    <button type="button" id="ai-budget">Simular orçamento</button><button type="button" id="ai-price">Consultar preço</button>
+    <button type="button" id="ai-stock">Consultar estoque</button><button type="button" id="ai-patient">Buscar paciente</button><button type="button" id="ai-birthdays">Aniversariantes</button><button type="button" id="ai-returns">Retornos</button>
+  </nav>
+  <div class="ai-dock-foot">
+    <p id="ai-status" class="ai-dock-status" role="status" aria-live="polite"></p>
+    <form id="ai-form" class="ai-composer">
+      <input id="ai-input" type="text" aria-label="Escreva sua pergunta" autocomplete="off" maxlength="600" placeholder="Escreva sua pergunta…">
+      <button type="button" id="ai-mic" class="ai-icon-btn" aria-label="Ditar texto neste aparelho" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/></svg></button>
+      <button type="submit" id="ai-send" class="ai-icon-btn" aria-label="Enviar mensagem"><i class="ti ti-send" aria-hidden="true"></i></button>
+    </form>
   </div>
-  <div class="ai-msgs" id="ai-msgs"></div>
-  <div class="ai-chips" id="ai-chips">
-    <button class="ai-chip" onclick="aiChip('O que tenho na agenda hoje?')">📋 Agenda hoje</button>
-    <button class="ai-chip" onclick="aiChip('Quais horários estão livres amanhã?')">🕐 Horários livres</button>
-    <button class="ai-chip" onclick="aiChip('Quem são os aniversariantes do mês?')">🎂 Aniversários</button>
-    <button class="ai-chip" onclick="aiChip('Quais pacientes estão sem retorno há 6 meses?')">📞 Retornos</button>
-    <button class="ai-chip" onclick="aiChip('Qual o preço da profilaxia?')">💵 Preços</button>
-  </div>
-  <div class="ai-foot">
-    <input id="ai-input" type="text" placeholder="Pergunte algo…" maxlength="300"
-      onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();aiSend();}"/>
-    <button id="ai-send" onclick="aiSend()" aria-label="Enviar"><i class="ti ti-send"></i></button>
-  </div>
-</div>
-
+</dialog>
 <script>
-(function(){
-  'use strict';
-  let _open = false, _firstOpen = true, _busy = false;
-  let _dragMoved = false;
-  const _hist = [];
-
-  /* ── Bolinha arrastável (mouse e toque) ── */
-  const AI_POS_KEY = 'rw-ai-btn-pos';
-  function _aiBtn(){ return document.getElementById('ai-btn'); }
-  function _aiClamp(x,y){
-    const b=_aiBtn(), w=(b&&b.offsetWidth)||56, h=(b&&b.offsetHeight)||56;
-    return [Math.min(Math.max(6,x), window.innerWidth-w-6),
-            Math.min(Math.max(6,y), window.innerHeight-h-6)];
+(() => {
+'use strict';
+const $=id=>document.getElementById(id), box=$('ai-box'), input=$('ai-input'), stream=$('ai-msgs');
+const nav=Object.freeze({abrir_agenda:'calendario',abrir_pacientes:'pacientes',abrir_orcamentos:'pacientes',abrir_vendas:'vendas_fin',abrir_estoque:'estoque_fin',abrir_insumos:'materiais_fin',abrir_procedimentos:'procedimentos_fin',abrir_retornos:'resgate'});
+let active=false,busy=false,controller=null,epoch=0,welcome=false,builder=null,recognition=null,reviewing=false;
+const history=[];
+const status=t=>{$('ai-status').textContent=t;};
+const scroll=()=>{stream.scrollTop=stream.scrollHeight;};
+const fmt=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
+function money(v){return typeof v==='number'&&Number.isFinite(v)?fmt.format(v):'Valor indisponível';}
+function node(tag,text='',className=''){
+  const n=document.createElement(tag);n.textContent=text;if(className)n.className=className;return n;
+}
+function message(text,kind='bot'){
+  const w=node('div','','ai-msg '+kind);w.append(node('div',String(text).slice(0,10000),'ai-bubble'));stream.append(w);scroll();return w;
+}
+function card(title){
+  const w=node('article','','ai-result');w.append(node('strong',title));stream.append(w);return w;
+}
+function boolNum(n){return typeof n==='number'&&Number.isFinite(n);}
+function showResult(r){
+  if(!r||typeof r!=='object'||Array.isArray(r))return;
+  if(r.ok===false){
+    const c=card(r.codigo==='revisao_nativa'?'Revisão necessária':'Consulta não concluída');
+    c.append(node('p',typeof r.mensagem==='string'?r.mensagem.slice(0,350):'Confira na tela correspondente do aplicativo.'));
+    if(Array.isArray(r.alternativas)){
+      const opts=r.alternativas.slice(0,6).map(a=>typeof a==='string'?a:a?.nome).filter(a=>typeof a==='string');
+      if(opts.length)c.append(node('p','Possíveis opções: '+opts.map(t=>t.slice(0,100)).join(' · ')));
+    }
+    if(r.rascunho&&Array.isArray(r.rascunho.itens)&&typeof r.rascunho.subtotal==='number')showResult({...r.rascunho,ok:true,tipo:'orcamento'});
+    scroll();return;
   }
-  function _aiApply(x,y){
-    const b=_aiBtn(); if(!b) return;
-    b.style.left=x+'px'; b.style.top=y+'px'; b.style.right='auto'; b.style.bottom='auto';
+  if(r.ok!==true)return;
+  if(r.tipo==='preco'&&r.procedimento&&typeof r.procedimento.nome==='string'){
+    const p=r.procedimento,c=card('Preço cadastrado · '+p.nome.slice(0,130));
+    c.append(node('p',money(p.preco_unitario)+' · '+(p.cobranca==='por_dente'?'por dente':p.cobranca==='global'?'por procedimento':'consulte a cobrança no cadastro')));
+  }else if(r.tipo==='estoque'&&Array.isArray(r.materiais)){
+    const c=card('Estoque consultado'),list=node('ul');
+    for(const m of r.materiais.slice(0,10)){
+      if(typeof m?.nome!=='string')continue;
+      const unidade=typeof m.unidade==='string'?' '+m.unidade.slice(0,20):'';
+      const nivel=boolNum(m.atual)?m.atual+unidade:'não informado';
+      const flag=m.status==='critico'?' · Crítico':m.status==='atencao'?' · Atenção':m.status==='ok'?' · Normal':'';
+      list.append(node('li',m.nome.slice(0,130)+' · '+nivel+(boolNum(m.minimo)?' · mínimo '+m.minimo:'')+flag));
+    }
+    c.append(list.childElementCount?list:node('p','Nenhum material encontrado.'));
+    if(boolNum(r.total_itens)&&r.total_itens>10)c.append(node('p','Mostrando 10 de '+r.total_itens+' materiais.'));
+  }else if(r.tipo==='orcamento'&&Array.isArray(r.itens)){
+    const c=card('Simulação de orçamento'),list=node('ul');
+    for(const it of r.itens.slice(0,12)){
+      if(typeof it?.nome!=='string')continue;
+      const dentes=Array.isArray(it.dentes)?it.dentes.filter(Number.isInteger).slice(0,32):[];
+      list.append(node('li',it.nome.slice(0,120)+(dentes.length?' · dentes '+dentes.join(', '):'')
+        +' · '+(boolNum(it.quantidade)?it.quantidade:'—')+' × '+money(it.preco_unitario)+' = '+money(it.total)));
+    }
+    c.append(list,node('p','Subtotal: '+money(r.subtotal)));
+    const p=r.pagamento;
+    if(p&&boolNum(p.total)){
+      if(boolNum(p.taxa_percentual))c.append(node('p','Taxa da maquininha: '+String(p.taxa_percentual).replace('.',',')+'%'+(boolNum(p.parcelas)&&p.parcelas>1?' · '+p.parcelas+'x':'')));
+      if(boolNum(p.desconto)&&p.desconto>0)c.append(node('p','Desconto: '+money(p.desconto)));
+      c.append(node('p','Total: '+money(p.total)+(boolNum(p.acrescimo)&&p.acrescimo>0?' · acréscimo '+money(p.acrescimo):'')+(boolNum(p.entrada)&&p.entrada>0?' · entrada '+money(p.entrada)+' · restante '+money(p.restante):'')));
+    }
+    c.append(node('p','Só simulação. Nenhum orçamento, venda ou pagamento foi salvo.'));
+  }else if(r.tipo==='pacientes'||r.tipo==='aniversariantes'){
+    const birthday=r.tipo==='aniversariantes', c=card(birthday?'Aniversariantes do mês':'Pacientes encontrados'), list=node('ul');
+    const entries=birthday?r.aniversariantes:r.pacientes;
+    for(const x of (Array.isArray(entries)?entries:[]).slice(0,20)){
+      if(typeof x?.nome==='string')list.append(node('li',x.nome.slice(0,130)+(birthday&&Number.isInteger(x.dia)?' · dia '+x.dia:'')));
+    }
+    c.append(list.childElementCount?list:node('p','Nenhum registro encontrado.'));
+    if(r.parcial===true)c.append(node('p','Lista parcial. Confira o restante no sistema.'));
+  }else if(r.tipo==='agenda'||r.tipo==='horarios'){
+    const c=card(r.tipo==='agenda'?'Consulta de agenda':'Horários disponíveis');
+    const times=(Array.isArray(r.horarios)?r.horarios:Array.isArray(r.agendamentos)?r.agendamentos:[])
+      .map(h=>typeof h==='string'?h:h?.horario||h?.hora).filter(h=>typeof h==='string'&&/^\d{2}:\d{2}(:\d{2})?$/.test(h)).slice(0,16).map(h=>h.slice(0,5));
+    if(typeof r.data==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(r.data))c.append(node('p',r.data.split('-').reverse().join('/')));
+    if(times.length)c.append(node('p',times.join(' · ')));
+    else if(boolNum(r.total))c.append(node('p',r.total+' horário(s) encontrado(s).'));
+    else c.append(node('p','Confira os horários na resposta ou no calendário.'));
+    if(typeof r.mensagem==='string')c.append(node('p',r.mensagem.slice(0,300)));
   }
-  function _aiRestaurarPos(){
+  scroll();
+}
+function proposed(p){return p&&typeof p==='object'&&!Array.isArray(p)&&typeof p.id==='string'&&p.id.length>0&&p.id.length<=250
+  &&Object.hasOwn(nav,p.action)&&nav[p.action]===p.target&&p.args&&typeof p.args==='object'&&!Array.isArray(p.args)&&Object.keys(p.args).length===0;}
+function proposalCard(p){
+  if(!proposed(p))return;
+  const c=card(typeof p.label==='string'?p.label.slice(0,140):'Revisar na tela do RWDent');
+  c.append(node('p','Este atalho abre uma tela para você conferir. Nenhum registro será criado ou alterado.'));
+  const row=node('div','','ai-card-actions'),yes=node('button','Confirmar e abrir','ai-primary'),no=node('button','Cancelar');
+  yes.type=no.type='button';row.append(yes,no);c.append(row);
+  no.onclick=()=>{row.replaceChildren(node('span','Atalho cancelado. Nada foi alterado.'));status('Atalho cancelado.');};
+  yes.onclick=async()=>{
+    if(busy||reviewing||!active)return;
+    reviewing=true;yes.disabled=no.disabled=true;const rev=epoch;
+    status('Verificando o atalho…');
     try{
-      const p = JSON.parse(localStorage.getItem(AI_POS_KEY)||'null');
-      if(p && typeof p.x==='number'){ const [x,y]=_aiClamp(p.x,p.y); _aiApply(x,y); }
-    }catch(e){}
-  }
-  function _aiPosicionarBox(){
-    const b=_aiBtn(), box=document.getElementById('ai-box');
-    if(!b||!box) return;
-    if(!b.style.left){ box.style.left='auto';box.style.right='20px';box.style.top='auto';box.style.bottom='80px'; return; }
-    const r = b.getBoundingClientRect();
-    const boxW = Math.min(316, window.innerWidth-24);
-    if(r.left + r.width/2 < window.innerWidth/2){
-      box.style.left = Math.max(8, Math.min(r.left, window.innerWidth-boxW-8))+'px';
-      box.style.right = 'auto';
-    } else {
-      box.style.right = Math.max(8, window.innerWidth - r.right)+'px';
-      box.style.left = 'auto';
-    }
-    if(r.top > window.innerHeight/2){
-      box.style.bottom = (window.innerHeight - r.top + 10)+'px';
-      box.style.top = 'auto';
-    } else {
-      box.style.top = (r.bottom + 10)+'px';
-      box.style.bottom = 'auto';
-    }
-  }
-  (function(){
-    const b=_aiBtn(); if(!b) return;
-    let ativo=false, sx=0, sy=0, bx=0, by=0;
-    _aiRestaurarPos();
-    window.addEventListener('resize', ()=>{
-      if(b.style.left){ const [x,y]=_aiClamp(parseFloat(b.style.left),parseFloat(b.style.top)); _aiApply(x,y); if(_open) _aiPosicionarBox(); }
-    });
-    b.addEventListener('pointerdown', e=>{
-      ativo=true; _dragMoved=false; sx=e.clientX; sy=e.clientY;
-      const r=b.getBoundingClientRect(); bx=r.left; by=r.top;
-      try{ b.setPointerCapture(e.pointerId); }catch(err){}
-    });
-    b.addEventListener('pointermove', e=>{
-      if(!ativo) return;
-      const dx=e.clientX-sx, dy=e.clientY-sy;
-      if(!_dragMoved && Math.hypot(dx,dy)<7) return;
-      _dragMoved=true; b.classList.add('ai-dragging');
-      const [x,y]=_aiClamp(bx+dx, by+dy); _aiApply(x,y);
-    });
-    const fim = e=>{
-      if(!ativo) return;
-      ativo=false; b.classList.remove('ai-dragging');
-      if(_dragMoved){
-        try{ localStorage.setItem(AI_POS_KEY, JSON.stringify({x:parseFloat(b.style.left),y:parseFloat(b.style.top)})); }catch(err){}
-        if(_open) _aiPosicionarBox();
+      const r=await api({action:'review_proposal',proposal:p},rev);
+      if(!r||rev!==epoch||!box.open)return;
+      if(r.ok!==true||r.navigation?.action!==p.action||r.navigation?.target!==nav[p.action]
+        ||!r.navigation?.args||Object.keys(r.navigation.args).length!==0)throw Error('ATALHO_INVALIDO');
+      if(typeof switchTab!=='function')throw Error('ATALHO_INVALIDO');
+      row.replaceChildren(node('span','Atalho aberto. Nada foi salvo pela IA.'));
+      close();
+      switchTab(nav[p.action]);
+    }catch(e){
+      if(rev===epoch&&box.open){
+        status(e.message==='HTTP_409'?'Atalho expirado ou inválido. Peça um novo atalho.':'Não foi possível validar o atalho. Você pode abrir a tela pelo menu.');
+        yes.disabled=no.disabled=false;
       }
-    };
-    b.addEventListener('pointerup', fim);
-    b.addEventListener('pointercancel', fim);
-  })();
-
-  /* ── Exposto globalmente para o fluxo de login/logout ── */
-  window.aiOnLogin = function(){
-    document.getElementById('ai-btn').classList.add('ai-visible');
+    }finally{if(rev===epoch)reviewing=false;}
   };
-  window.aiOnLogout = function(){
-    const btn = document.getElementById('ai-btn');
-    const box = document.getElementById('ai-box');
-    btn.classList.remove('ai-visible');
-    box.classList.remove('ai-visible','ai-open');
-    document.getElementById('ai-btn-icon').className = 'ti ti-sparkles';
-    _open = false; _firstOpen = true; _busy = false;
-    _hist.length = 0;
-    document.getElementById('ai-msgs').innerHTML = '';
-    const chips = document.getElementById('ai-chips');
-    if(chips) chips.style.display = '';
+  scroll();
+}
+function comp(on){$('ai-send').disabled=!on;stream.setAttribute('aria-busy',String(!on));}
+function fit(){
+  if(!box.open)return;
+  const vv=window.visualViewport;
+  box.style.setProperty('--ai-vheight',Math.round(vv?.height||window.innerHeight)+'px');
+  box.style.setProperty('--ai-vtop',Math.round(vv?.offsetTop||0)+'px');
+  box.classList.toggle('ai-keyboard',!!vv&&vv.height<window.innerHeight-100);
+}
+window.visualViewport?.addEventListener('resize',fit);
+window.visualViewport?.addEventListener('scroll',fit);window.addEventListener('resize',fit);
+function finishClose(){
+  try{recognition?.abort();}catch{}
+  $('ai-btn').setAttribute('aria-expanded','false');$('ai-mic').disabled=false;
+  if(reviewing){controller?.abort();reviewing=false;epoch++; if(!busy)controller=null;stream.querySelectorAll('.ai-card-actions button:disabled').forEach(b=>b.disabled=false);}
+}
+function close(){if(box.open)box.close();finishClose();}
+window.aiOnLogin=()=>{if(typeof _ehAdminGeral==='function'&&_ehAdminGeral())return;active=true;$('ai-btn').classList.add('ai-visible');};
+window.aiOnLogout=()=>{
+  active=false;epoch++;controller?.abort();controller=null;busy=reviewing=false;
+  close();recognition=null;$('ai-btn').classList.remove('ai-visible');history.length=0;welcome=false;builder=null;stream.replaceChildren();input.value='';comp(true);status('');
+};
+function open(){
+  if(!active||box.open)return;
+  box.showModal();$('ai-btn').setAttribute('aria-expanded','true');fit();
+  if(!welcome){
+    welcome=true;
+    const hero=node('section','','ai-start');hero.id='ai-start';hero.append(node('h3','Como posso ajudar hoje?'),node('p','Consulte seus registros e simule propostas sem alterar preços, estoque ou agenda.'));
+    const grid=node('div','','ai-start-grid');
+    const quick=[
+      ['Agenda de hoje','Veja horários registrados','ti-calendar-today',()=>request({messages:[{role:'user',content:'O que tenho na agenda hoje?'}]})],
+      ['Simular orçamento','Procedimentos e dentes','ti-dental',()=>budget()],
+      ['Consultar preço','Valores do cadastro','ti-cash',()=>look('preco')],
+      ['Estoque em atenção','Quantidade e mínimos','ti-package',()=>request({action:'clinic_lookup',tool:{name:'consultar_estoque',args:{somente_baixo:true}}})],
+      ['Buscar paciente','Nome e revisão','ti-users',()=>$('ai-patient').click()],
+      ['Aniversariantes','Datas do mês','ti-calendar-event',()=>$('ai-birthdays').click()]
+    ];
+    for(const [label,desc,ico,fn] of quick){const b=node('button');b.type='button';const i=node('i','','ti '+ico);i.setAttribute('aria-hidden','true');b.append(i,node('b',label),node('small',desc));b.onclick=fn;grid.append(b);}
+    hero.append(grid);stream.append(hero);
+  }
+  $('ai-close').focus({preventScroll:true});
+}
+window.aiToggle=()=>box.open?close():open();
+$('ai-btn').onclick=window.aiToggle;
+$('ai-close').onclick=()=>{close();$('ai-btn').focus();};
+box.addEventListener('cancel',e=>{e.preventDefault();close();$('ai-btn').focus();});
+box.addEventListener('close',finishClose);
+async function api(payload,rev){
+  const ctl=new AbortController();controller=ctl;
+  const timer=setTimeout(()=>ctl.abort(),65000);
+  try{
+    const response=await _sb.auth.getSession();
+    if(epoch!==rev)return null;
+    const token=response?.data?.session?.access_token;
+    if(typeof token!=='string'||!token)throw Error('SESSION');
+    const body={...payload};
+    if(typeof clinicaId!=='undefined'&&clinicaId)body.clinicId=String(clinicaId);
+    const res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},cache:'no-store',body:JSON.stringify(body),signal:ctl.signal});
+    if(!res.ok)throw Error('HTTP_'+res.status);
+    return await res.json();
+  }finally{clearTimeout(timer);if(controller===ctl)controller=null;}
+}
+function friendly(e){
+  if(e.message==='SESSION'||e.message==='HTTP_401')return 'Sua sessão expirou. Entre novamente no RWDent.';
+  if(e.message==='HTTP_403')return 'Esta consulta não está disponível para o seu acesso.';
+  if(e.message==='HTTP_429')return 'Muitas consultas agora. Aguarde um pouco e tente novamente.';
+  if(e.name==='AbortError')return 'A consulta demorou demais. Tente novamente.';
+  if(e instanceof TypeError)return 'Não consegui conectar. Verifique a internet e tente novamente.';
+  return 'Não consegui responder agora. Nenhum dado foi alterado. Tente novamente.';
+}
+async function request(payload,onFailure){
+  if(!active||busy||reviewing)return false;
+  $('ai-start')?.remove();const rev=epoch;busy=true;comp(false);status('Consultando…');
+  try{
+    const r=await api(payload,rev);
+    if(epoch!==rev||!r)return false;
+    const reply=typeof r.reply==='string'?r.reply.trim():'';
+    if(reply){message(reply);if(payload.messages)history.push({role:'assistant',content:reply.slice(0,4000)});}
+    if(r.result)showResult(r.result);
+    if(Array.isArray(r.proposals))r.proposals.slice(0,4).forEach(proposalCard);
+    if(!reply&&!r.result&&!r.proposals?.length)throw Error('EMPTY');
+    status(r.result?.ok===false?'Consulta não concluída.':'Resposta recebida.');
+    return true;
+  }catch(e){
+    if(epoch===rev){const t=friendly(e);message(t,'error');status(t);onFailure?.();}
+    return false;
+  }finally{if(epoch===rev){busy=false;comp(true);}}
+}
+window.aiSend=()=>{
+  if(!active||busy||reviewing)return;
+  const text=input.value.trim();if(!text)return;
+  input.value='';message(text,'usr');
+  history.push({role:'user',content:text});
+  request({messages:history.slice(-16)},()=>{if(history.at(-1)?.role==='user')history.pop();if(!input.value)input.value=text;});
+};
+$('ai-form').onsubmit=e=>{e.preventDefault();window.aiSend();};
+window.aiChip=t=>{if(!busy&&!reviewing){input.value=t;input.focus();status('Sugestão preenchida. Revise e toque em enviar.');}};
+$('ai-chips').querySelectorAll('[data-ai-prompt]').forEach(b=>b.onclick=()=>window.aiChip(b.dataset.aiPrompt));
+function label(text,tag='input'){
+  const l=node('label',text),f=node(tag);l.append(f);return [l,f];
+}
+function choice(f,values){for(const [v,t] of values){const o=node('option',t);o.value=v;f.append(o);}}
+function formButton(text,submit=false){const b=node('button',text,submit?'ai-primary':'');b.type=submit?'submit':'button';return b;}
+function wireBuilder(title){$('ai-start')?.remove();builder?.remove();const c=card(title),f=node('form','','ai-builder');c.append(f);builder=c;return {c,f};}
+function look(kind){
+  const estoque=kind==='estoque', {c,f}=wireBuilder(estoque?'Consultar estoque':'Consultar preço');
+  const [labelNome,nome]=label(estoque?'Nome do material (opcional)':'Nome do procedimento');nome.maxLength=120;nome.required=!estoque;f.append(labelNome);
+  if(estoque)f.append(node('p','Informe um material ou deixe vazio para ver itens em atenção.'));
+  const actions=node('div','','ai-card-actions'),send=formButton('Consultar',true),cancel=formButton('Fechar');actions.append(send,cancel);f.append(actions);
+  cancel.onclick=()=>c.remove();
+  f.onsubmit=async e=>{e.preventDefault();const n=nome.value.trim();if(!n&&!estoque)return;
+    send.disabled=true;const args=estoque?(n?{nome:n}:{somente_baixo:true}):{nome:n};
+    await request({action:'clinic_lookup',tool:{name:estoque?'consultar_estoque':'buscar_preco_procedimento',args}});send.disabled=false;};
+  scroll();nome.focus();
+}
+$('ai-price').onclick=()=>look('preco');$('ai-stock').onclick=()=>look('estoque');
+$('ai-patient').onclick=()=>{
+  const {c,f}=wireBuilder('Buscar paciente'), [l,n]=label('Nome do paciente');n.minLength=3;n.maxLength=120;n.required=true;f.append(l);
+  const act=node('div','','ai-card-actions'),send=formButton('Buscar',true),cancel=formButton('Fechar');act.append(send,cancel);f.append(act);
+  cancel.onclick=()=>c.remove();f.onsubmit=async e=>{e.preventDefault();if(n.value.trim().length<3)return;send.disabled=true;await request({action:'clinic_lookup',tool:{name:'buscar_paciente',args:{nome:n.value.trim()}}});send.disabled=false;};scroll();n.focus();
+};
+$('ai-birthdays').onclick=()=>request({action:'clinic_lookup',tool:{name:'aniversariantes_mes',args:{}}});
+$('ai-returns').onclick=()=>request({messages:[{role:'user',content:'Revisar retornos atrasados'}]});
+function budget(){
+  const {c,f}=wireBuilder('Simular orçamento');f.append(node('p','Preços do cadastro, sem salvar no sistema.'));
+  const rows=node('div');f.append(rows);const values=[];
+  function addRow(){
+    if(values.length>=8)return;
+    const row=node('div','','ai-builder-row');
+    const [ln,n]=label('Procedimento');ln.className='ai-wide';n.maxLength=120;n.required=true;
+    const [ld,d]=label('Dentes (FDI, separados por vírgula)');d.inputMode='numeric';d.placeholder='Ex.: 16, 26';d.maxLength=128;
+    const [lq,q]=label('Qtd.');q.type='number';q.min='1';q.max='60';q.step='1';q.placeholder='Auto';
+    row.append(ln,ld,lq);rows.append(row);values.push({n,d,q});return n;
+  }
+  const first=addRow(),add=formButton('Adicionar outro item');add.onclick=()=>{const n=addRow();if(n){n.focus();scroll();}if(values.length>=8)add.disabled=true;};const extra=node('div','','ai-card-actions');extra.append(add);f.append(extra);
+  const [lp,pag]=label('Pagamento (opcional)','select');
+  choice(pag,[['','Sem simulação de pagamento'],['pix','Pix'],['dinheiro','Dinheiro'],['debito','Débito'],['credito','Crédito']]);f.append(lp);
+  const [lx,par]=label('Parcelas');par.type='number';par.min='1';par.max='12';par.value='1';lx.hidden=true;
+  const [lt,dt]=label('Tipo de desconto','select');choice(dt,[['pct','Porcentagem'],['fixo','Valor em reais']]);
+  const [lv,dv]=label('Desconto (opcional)');dv.type='number';dv.min='0';dv.step='0.01';
+  const [le,en]=label('Entrada em reais (opcional)');en.type='number';en.min='0';en.step='0.01';f.append(lx,lt,lv,le);
+  pag.onchange=()=>{lx.hidden=pag.value!=='credito';lt.hidden=lv.hidden=le.hidden=!pag.value;};pag.onchange();
+  const actions=node('div','','ai-card-actions'),send=formButton('Calcular simulação',true),cancel=formButton('Fechar');actions.append(send,cancel);f.append(actions);cancel.onclick=()=>c.remove();
+  f.onsubmit=async e=>{
+    e.preventDefault();const itens=[];
+    for(const {n,d,q} of values){
+      if(!n.value.trim()){status('Informe o nome de cada procedimento.');return;}
+      const raw=d.value.trim(), teeth=raw?raw.split(/[\s,;]+/).map(v=>/^\d{2}$/.test(v)?Number(v):NaN):[];
+      if(teeth.some(x=>!Number.isInteger(x)||!(/^[1-4][1-8]$|^[5-8][1-5]$/).test(String(x)))||new Set(teeth).size!==teeth.length){status('Confira os dentes FDI. Exemplo: 16, 26, sem repetir.');return;}
+      itens.push({nome:n.value.trim(),...(teeth.length?{dentes:teeth}:{}),...(q.value?{quantidade:Number(q.value)}:{})});
+    }
+    let pagamento;
+    if(pag.value){
+      if(dt.value==='pct'&&Number(dv.value)>100){status('O desconto não pode passar de 100%.');return;}
+      pagamento={forma:pag.value,...(pag.value==='credito'?{parcelas:Number(par.value)||1}:{}),
+        ...(dv.value?{desconto:{tipo:dt.value,valor:Number(dv.value)}}:{}),...(en.value?{entrada:Number(en.value)}:{})};
+    }
+    send.disabled=true;
+    await request({action:'clinic_lookup',tool:{name:'rascunho_orcamento',args:{itens,...(pagamento?{pagamento}:{})}}});
+    send.disabled=false;
   };
-
-  /* ── Toggle abrir/fechar ── */
-  window.aiToggle = function(){
-    if(_dragMoved){ _dragMoved=false; return; } // clique após arrastar não abre
-    const box  = document.getElementById('ai-box');
-    const icon = document.getElementById('ai-btn-icon');
-    _open = !_open;
-    if(_open){
-      _aiPosicionarBox();
-      box.classList.add('ai-visible');
-      requestAnimationFrame(()=>{ box.classList.add('ai-open'); });
-      icon.className = 'ti ti-x';
-      if(_firstOpen){ _firstOpen = false; _sendWelcome(); }
-      setTimeout(()=>{ document.getElementById('ai-input').focus(); }, 200);
-    } else {
-      box.classList.remove('ai-open');
-      icon.className = 'ti ti-sparkles';
-      setTimeout(()=>{ box.classList.remove('ai-visible'); }, 220);
-    }
+  scroll();first.focus();
+}
+$('ai-budget').onclick=budget;
+const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(Speech&&typeof Speech.available==='function'&&'processLocally' in Speech.prototype){
+  $('ai-mic').hidden=false;
+  $('ai-mic').onclick=async()=>{
+    if(!box.open||!active||recognition)return;
+    const rev=epoch,b=$('ai-mic');b.disabled=true;
+    try{
+      const ready=await Speech.available({langs:['pt-BR'],processLocally:true});
+      if(!box.open||epoch!==rev)return;
+      if(ready!=='available'){status('Ditado local não disponível neste aparelho. Digite sua pergunta.');b.disabled=false;return;}
+      const r=new Speech();recognition=r;r.processLocally=true;r.lang='pt-BR';r.interimResults=false;
+      r.onresult=e=>{if(epoch!==rev||!box.open)return;const t=e.results?.[0]?.[0]?.transcript;if(typeof t==='string')input.value=(input.value+' '+t).trim().slice(0,600);status('Ditado no campo. Revise e toque em enviar.');};
+      r.onerror=()=>{if(box.open&&epoch===rev)status('Não consegui captar o áudio. Digite sua pergunta.');};
+      r.onend=()=>{if(recognition===r)recognition=null;b.disabled=false;};
+      status('Ouvindo neste aparelho…');r.start();
+    }catch{recognition=null;b.disabled=false;if(box.open&&epoch===rev)status('Ditado local indisponível. Digite sua pergunta.');}
   };
-
-  function _sendWelcome(){
-    const nome = (clinicaData?.nome_resp||'').split(' ')[0] || 'Doutor(a)';
-    _addMsg('bot', `Olá, ${_esc(nome)}! 👋 Sou sua assistente no RWDent.<br><br>Posso ver sua <b>agenda</b> ("o que tenho hoje?"), achar <b>horários livres</b>, listar <b>aniversariantes</b> e <b>retornos atrasados</b>, buscar pacientes, consultar preços e <b>agendar consultas</b> com sua confirmação. Também tiro dúvidas de uso do sistema.`);
-  }
-
-  /* ── Chips de sugestão ── */
-  window.aiChip = function(text){
-    if(_busy) return;
-    document.getElementById('ai-input').value = text;
-    aiSend();
-  };
-
-  /* ── Enviar mensagem ── */
-  window.aiSend = function(){
-    if(_busy) return;
-    const inp  = document.getElementById('ai-input');
-    const text = inp.value.trim();
-    if(!text) return;
-    inp.value = '';
-    const chips = document.getElementById('ai-chips');
-    if(chips) chips.style.display = 'none';
-    _addMsg('usr', _esc(text));
-    _hist.push({ role:'user', content: text });
-    _call();
-  };
-
-  /* ── Adicionar mensagem na UI ── */
-  function _addMsg(type, html){
-    const box = document.getElementById('ai-msgs');
-    const d   = document.createElement('div');
-    d.className = 'ai-msg ' + type;
-    d.innerHTML = type === 'bot'
-      ? `<div class="ai-av"><i class="ti ti-robot"></i></div><div class="ai-bub">${html}</div>`
-      : `<div class="ai-bub">${html}</div>`;
-    box.appendChild(d);
-    box.scrollTop = box.scrollHeight;
-  }
-
-  function _showTyping(){
-    const box = document.getElementById('ai-msgs');
-    const d   = document.createElement('div');
-    d.className = 'ai-msg bot'; d.id = 'ai-typing';
-    d.innerHTML = `<div class="ai-av"><i class="ti ti-robot"></i></div><div class="ai-bub"><div class="ai-dots"><span></span><span></span><span></span></div></div>`;
-    box.appendChild(d); box.scrollTop = box.scrollHeight;
-  }
-  function _hideTyping(){ const t=document.getElementById('ai-typing'); if(t)t.remove(); }
-
-  function _setEnabled(on){
-    document.getElementById('ai-input').disabled = !on;
-    document.getElementById('ai-send').disabled  = !on;
-  }
-
-  /* ── Chamada ao backend ── */
-  async function _call(){
-    _busy = true; _setEnabled(false); _showTyping();
-    try {
-      const { data:{ session } } = await _sb.auth.getSession();
-      if(!session){ throw new Error('LOGIN_EXPIRED'); }
-      let _pacAberto = '';
-      try {
-        if (typeof selectedPatientId !== 'undefined' && selectedPatientId && typeof pacientes !== 'undefined') {
-          _pacAberto = (pacientes.find(p=>p.id===selectedPatientId)?.nome || '');
-        }
-      } catch(e){}
-      const ctx = {
-        clinicName:  (clinicaData?.nome_cli  || '').trim() || 'Clínica',
-        dentistName: (clinicaData?.nome_resp || '').trim() || 'Profissional',
-        currentPatient: _pacAberto,
-        procedures:  _safeProceduresContext()
-      };
-      const res = await _fetchComRetry('/api/chat', {
-        method: 'POST',
-        headers: {
-          'Content-Type':  'application/json',
-          'Authorization': `Bearer ${session.access_token}`
-        },
-        body: JSON.stringify({ messages: _hist, context: ctx })
-      });
-      _hideTyping();
-      if(!res.ok){
-        const body = await res.json().catch(()=>({}));
-        throw new Error(body.error || `Erro ${res.status}`);
-      }
-      const { reply, refresh } = await res.json();
-      const text = reply || 'Não consegui responder agora. Tente novamente.';
-      _hist.push({ role:'assistant', content: text });
-      _addMsg('bot', _formatBotText(text));
-      if(refresh) _refreshAppData();
-    } catch(e){
-      _hideTyping();
-      const msg = _friendlyError(e?.message || '');
-      _addMsg('bot', `⚠️ ${msg}`);
-      // Devolve a pergunta ao campo para reenviar com um toque
-      const last = _hist[_hist.length - 1];
-      if(last && last.role === 'user'){
-        _hist.pop();
-        const inp = document.getElementById('ai-input');
-        if(inp && !inp.value) inp.value = last.content;
-      }
-    } finally {
-      _busy = false; _setEnabled(true);
-      document.getElementById('ai-input').focus();
-    }
-  }
-
-  /* ── Fetch com timeout e retry para rede móvel instável ── */
-  async function _fetchComRetry(url, opts, tentativas){
-    const max = tentativas || 3;
-    let ultimoErro;
-    for(let i = 1; i <= max; i++){
-      const ctl = new AbortController();
-      // Um pouco acima do limite do servidor (60s) para não abortar antes dele
-      const timer = setTimeout(()=>ctl.abort(), 65000);
-      try {
-        const res = await fetch(url, { ...opts, signal: ctl.signal });
-        clearTimeout(timer);
-        // 5xx transitório (cold start/gateway): UMA nova tentativa apenas —
-        // mais que isso multiplica chamadas e queima a cota do provedor de IA
-        if(res.status >= 500 && i < 2){
-          ultimoErro = new Error('Erro '+res.status);
-          await new Promise(r=>setTimeout(r, 1200));
-          continue;
-        }
-        return res;
-      } catch(e){
-        clearTimeout(timer);
-        ultimoErro = e;
-        // Erro de rede (Load failed / Failed to fetch / abort) → retry com backoff
-        if(i < max){ await new Promise(r=>setTimeout(r, 900*i)); continue; }
-      }
-    }
-    throw ultimoErro || new Error('Falha de conexão');
-  }
-
-  /* ── Mensagens amigáveis (sem JSON técnico) ── */
-  function _friendlyError(raw){
-    if(!raw) return 'Erro inesperado. Tente novamente.';
-    if(raw === 'LOGIN_EXPIRED' || /sessão|expirou|login/i.test(raw))
-      return 'Sua sessão expirou. Por favor, faça login novamente.';
-    if(/chave.*inválida|api_key|key.*invalid|gemini.*inválid/i.test(raw))
-      return 'A IA está temporariamente indisponível. Tente novamente mais tarde.';
-    if(/Failed to fetch|NetworkError|network|Load failed|aborted|timeout/i.test(raw))
-      return 'Falha de conexão. Tentei de novo e não consegui — verifique sua internet e envie novamente.';
-    if(/Erro 5[0-9]{2}|HTTP 5[0-9]{2}/i.test(raw))
-      return 'O servidor encontrou um problema. Tente novamente em instantes.';
-    // Só troca por mensagem genérica se parecer erro técnico (JSON/stack),
-    // não quando for uma frase legível vinda do servidor
-    if(raw.startsWith('{') || raw.startsWith('[') || /error|exception|stack|undefined/i.test(raw) && raw.length > 200)
-      return 'Não consegui processar a resposta. Tente novamente.';
-    return raw.slice(0, 300);
-  }
-
-  async function _refreshAppData(){
-    // Recarrega só o que as ferramentas de escrita da IA tocam (pacientes,
-    // agendamentos e vendas/faturamento) — sem chamar loadAll(), que reinicia
-    // a visão do calendário, o campo de data e mostra o spinner global.
-    try {
-      if(typeof _sb !== 'undefined' && typeof clinicaId !== 'undefined'){
-        const [{ data: ag }, { data: pa }, { data: fc }] = await Promise.all([
-          _sb.from('agendamentos').select('*').eq('clinica_id', clinicaId).order('data').order('horario'),
-          _sb.from('pacientes').select('*, prontuarios(*)').eq('clinica_id', clinicaId),
-          _sb.from('financeiro_config').select('vendas, despesas').eq('clinica_id', clinicaId).single()
-        ]);
-        // "agendamentos"/"pacientes"/"vendas"/"despesas" são `let` no topo de
-        // app.js — atribuir via window.agendamentos=... criaria uma
-        // propriedade solta em vez de atualizar essa variável. Precisa ser
-        // atribuição direta ao identificador para o resto do app
-        // (renderLista, renderPatients etc.) enxergar os dados novos.
-        if(ag) agendamentos = ag;
-        if(pa) pacientes = pa.map(p=>({ ...p, prontuarios: p.prontuarios||[] }));
-        if(fc?.vendas){ try{ vendas = JSON.parse(fc.vendas); }catch(e){} }
-        if(fc?.despesas){ try{ despesas = JSON.parse(fc.despesas); }catch(e){} }
-      }
-      if(typeof renderLista === 'function') renderLista();
-      if(typeof renderHomeStats === 'function') renderHomeStats();
-      if(typeof renderCalendario === 'function') renderCalendario();
-      if(typeof renderPatients === 'function') renderPatients();
-      if(typeof renderScheduleOptions === 'function') renderScheduleOptions();
-      if(typeof renderFinanceiroDash === 'function' && document.getElementById('tab-financeiro')?.style.display!=='none') renderFinanceiroDash();
-    } catch(e){
-      console.warn('Falha ao atualizar dados após ação da IA:', e);
-    }
-  }
-
-  function _formatBotText(text){
-    let safe = _esc(text).replace(/\n/g,'<br>');
-    // *negrito* e **negrito**
-    safe = safe.replace(/\*\*([^*<]+)\*\*/g,'<b>$1</b>').replace(/\*([^*<]+)\*/g,'<b>$1</b>');
-    return safe.replace(/(https:\/\/calendar\.google\.com\/calendar\/render\?[^<\s]+)/g, url => {
-      return `<a href="${url}" target="_blank" rel="noopener" style="color:#a04030;font-weight:700;text-decoration:underline;">Abrir Google Agenda</a>`;
-    });
-  }
-
-  function _safeProceduresContext(){
-    try {
-      const list = (typeof procs !== 'undefined' && Array.isArray(procs)) ? procs : (Array.isArray(window.procs) ? window.procs : []);
-      if(!list.length) return [];
-      return list
-        .filter(p => p && p.nome)
-        .slice(0, 180)
-        .map(p => ({
-          nome: String(p.nome || '').slice(0, 120),
-          grupo: String(p.grupo || 'Procedimentos').slice(0, 80),
-          precoFinal: Number(p.precoFinal || 0),
-          tipo_cobranca: String(p.tipo_cobranca || '').slice(0, 30)
-        }));
-    } catch(e){
-      return [];
-    }
-  }
-
-  function _esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+}
+// Fast session restores may finish before this widget is parsed. Reconcile
+// only after the existing app has already shown an authorized clinic.
+if(typeof currentUser!=='undefined'&&currentUser&&typeof clinicaId!=='undefined'&&clinicaId&&document.getElementById('app')?.style.display==='block')window.aiOnLogin();
 })();
+
 </script>
-<!-- ── fim assistente IA ── -->
+<!-- FIM ASSISTENTE IA DO RWDENT -->
 </body>
 </html>
