@@ -21,8 +21,8 @@
     return right(n)?['Raiz distal','Raiz mesial']:['Raiz mesial','Raiz distal'];
   }
   const label=(n,area)=>area==='Lingual'&&isUpper(n)?'Palatina':area==='Cervical'?'Região cervical':area;
-  const shortArea=(n,area)=>({'Raiz mesiovestibular':'Raiz MV','Raiz distovestibular':'Raiz DV','Raiz palatina':'Raiz P','Raiz vestibular':'Raiz V','Raiz mesial':'Raiz M','Raiz distal':'Raiz D','Raiz adicional':'Raiz extra 1','Outra raiz adicional':'Raiz extra 2','Cervical':'Cervical'})[area]||label(n,area);
-  const regions=n=>valid(n)?['Vestibular','Mesial',central(n),'Distal','Lingual','Cervical',...rootNames(n),'Raiz adicional','Outra raiz adicional','Região do implante']:[];
+  const shortArea=(n,area)=>precision(n).find(p=>p.area===area)?.short||({'Raiz mesiovestibular':'Raiz MV','Raiz distovestibular':'Raiz DV','Raiz palatina':'Raiz P','Raiz vestibular':'Raiz V','Raiz mesial':'Raiz M','Raiz distal':'Raiz D','Raiz adicional':'Raiz extra 1','Outra raiz adicional':'Raiz extra 2','Cervical':'Cervical'})[area]||label(n,area);
+  const regions=n=>valid(n)?['Vestibular','Mesial',central(n),'Distal','Lingual',...precision(n).map(p=>p.area),'Cervical',...rootNames(n),'Raiz adicional','Outra raiz adicional','Região do implante']:[];
   function toothName(n){
     if(!valid(n))return '';
     const u=+n%10,dec=Math.floor(+n/10)>=5;
@@ -47,14 +47,6 @@
     premolar:'M31 11Q29 28 33 43M16 19Q22 15 27 19M36 18Q46 15 49 20',
     molar:'M32 11Q29 22 32 44M13 19Q23 14 30 19Q42 14 51 18M12 33Q23 28 32 33Q43 28 53 32',
     primary:'M31 12Q28 26 32 44M14 22Q26 15 31 22Q41 16 50 22'
-  };
-  const outlines={
-    incisor:'M6 18Q11 8 30 10Q49 8 54 18L52 38Q45 48 30 46Q15 48 8 38Z',
-    lateral:'M10 17Q15 9 30 10Q45 9 50 17L49 39Q42 47 30 46Q18 47 11 39Z',
-    canine:'M30 6Q45 12 54 27Q48 46 30 50Q12 46 6 27Q15 12 30 6Z',
-    premolar:'M30 5Q44 5 53 15Q58 29 51 43Q44 51 30 51Q15 51 8 43Q2 29 8 15Q16 5 30 5Z',
-    molar:'M7 13Q15 4 28 7Q41 1 52 12Q59 21 56 32Q58 46 45 49Q31 55 18 50Q5 48 4 35Q1 23 7 13Z',
-    primary:'M7 14Q14 5 27 7Q43 3 52 14Q62 27 53 42Q46 53 32 51Q18 55 8 43Q0 30 7 14Z'
   };
   function rootPaths(n){
     if(count(n)===1)return ['M20 44Q16 57 22 77Q25 90 29 98Q31 102 34 97Q40 80 43 64Q46 53 40 44Z'];
@@ -86,28 +78,62 @@
     const crownStatus=status.Cervical;
     return '<svg class="rw-dental-front" viewBox="0 0 64 106" role="group" aria-label="Dente '+n+', desenho frontal esquemático" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="'+rootGrad+'" x1="0" x2="1"><stop offset="0" stop-color="#d0b894"/><stop offset=".48" stop-color="#f9e9cc"/><stop offset="1" stop-color="#d9c3a1"/></linearGradient><linearGradient id="'+crownGrad+'" x1=".15" x2=".85" y1=".1" y2=".8"><stop offset="0" stop-color="'+(colors.light||'#fffefa')+'"/><stop offset=".52" stop-color="'+enamel+'"/><stop offset="1" stop-color="'+(colors.light||'#eae4d5')+'"/></linearGradient></defs><g transform="'+flip+'"'+(extr?' opacity=".5"':'')+'>'+r+'<g class="rw-crown-zone rw-dental-zone" role="button" tabindex="0" aria-label="Abrir dente '+n+'" onclick="pacOdontoAbrirDente('+n+')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();pacOdontoAbrirDente('+n+')}"><path d="'+crowns[t]+'" fill="url(#'+crownGrad+')" stroke="'+line+'" stroke-width="1.35"/><path d="'+grooves[t]+'" fill="none" stroke="'+line+'" stroke-width=".9" stroke-opacity=".48" stroke-linecap="round"/><path d="M15 15Q13 25 19 35" fill="none" stroke="#fff" stroke-width="2" stroke-opacity=".65" stroke-linecap="round"/></g><g '+attrs(n,'Cervical',crownStatus)+'><path d="M18 43Q32 49 46 43L45 48Q32 55 19 48Z" fill="'+(tint(crownStatus)||'#c7bda8')+'" fill-opacity="'+(crownStatus?'1':'.38')+'" stroke="'+(border(crownStatus)||'#b2a58c')+'" stroke-width=".8"/></g>'+(extr?'<path d="M12 9L50 47M50 9L12 47" stroke="#666" stroke-width="3" opacity=".7" pointer-events="none"/>':'')+'</g></svg>';
   }
+  // Canonical crown: mesial left, vestibular above. Mirror geometry for FDI
+  // quadrants; text stays upright. Sites refer to schematic subregions, not
+  // an inferred diagnosis, photograph, or count of individual restorations.
+  function precision(n){
+    if(!valid(n)||+n%10<=3)return [];
+    const oral=isUpper(n)?'palatina':'lingual',abbr=isUpper(n)?'P':'L';
+    return [
+      {area:'Oclusal mesiovestibular',short:'Oclusal MV',x:20,y:17},
+      {area:'Oclusal distovestibular',short:'Oclusal DV',x:40,y:17},
+      {area:'Oclusal mesio'+oral,short:'Oclusal M'+abbr,x:20,y:37},
+      {area:'Oclusal disto'+oral,short:'Oclusal D'+abbr,x:40,y:37},
+      {area:'Oclusal central',short:'Oclusal central',x:30,y:27}
+    ];
+  }
+  function topography(n){
+    const t=type(n),u=+n%10,upper=isUpper(n),dec=Math.floor(+n/10)>=5;
+    // Distinct outlines and relief for anterior teeth, premolars and molars.
+    // Four major cusps in upper molars; mandibular first permanent / second
+    // primary typically five; lower second permanent typically four.
+    const incisive=t==='incisor'||t==='lateral';
+    if(incisive)return {p:t==='incisor'?'M5 14Q8 6 30 7Q49 6 55 14L51 28Q45 43 30 49Q15 43 9 28Z':'M10 14Q15 7 30 8Q46 8 50 15L47 32Q41 43 30 48Q18 43 13 32Z',lobes:[[30,17,22,10],[30,39,11,8]],groove:'M10 20Q28 26 50 20M18 28Q20 39 30 40Q40 38 43 28',pits:[]};
+    if(t==='canine')return {p:'M30 5Q40 9 49 20Q56 28 47 38Q40 47 30 51Q20 47 13 38Q4 29 12 19Q22 10 30 5Z',lobes:[[30,17,16,13],[30,40,10,9]],groove:'M13 29Q23 24 30 12Q37 25 48 29M30 14Q28 29 30 42M19 33Q23 39 30 40Q38 37 41 33',pits:[]};
+    if(t==='premolar'){
+      const lowerSecond=!upper&&u===5;
+      return {p:upper?'M29 4Q46 4 51 18Q56 28 50 42Q46 51 30 52Q15 51 9 42Q3 29 9 17Q15 4 29 4Z':'M29 5Q46 6 52 21Q56 35 46 47Q33 54 18 48Q5 41 7 24Q10 9 29 5Z',lobes:lowerSecond?[[30,17,20,14],[20,39,11,10],[40,39,10,9]]:[[30,17,20,14],[30,39,upper?18:14,upper?12:9]],groove:lowerSecond?'M13 27Q22 30 30 27Q39 31 49 27M30 27Q30 39 31 47M14 27L19 19M47 27L42 20':'M12 28Q18 22 23 27Q30 31 38 27Q44 23 49 28M16 28L19 20M16 28L21 35M45 28L42 20M45 28L40 35',pits:[[16,28],[45,28]]};
+    }
+    if(upper){
+      const third=!dec&&u===8;
+      return {p:third?'M9 10Q18 3 29 7Q42 3 51 14Q58 26 49 39Q43 51 28 52Q17 50 8 40Q2 26 9 10Z':'M7 13Q9 5 22 6Q34 4 46 10Q56 11 56 23Q57 34 49 41Q46 50 33 51Q21 54 9 46Q3 36 5 25Z',lobes:[[18,17,13,12],[43,18,12,11],[19,39,15,13],[42,38,10,9]],groove:'M13 27Q21 24 26 29Q31 31 35 27M29 28Q29 20 31 10M26 29Q23 34 16 36M35 30Q39 35 48 28M39 34Q42 41 42 47',ridge:'M20 38Q30 30 41 18',pits:[[26,29],[39,34]]};
+    }
+    const five=(!dec&&u===6)||(dec&&u===5);
+    return five?{p:'M7 12Q12 5 23 7Q28 3 36 7Q46 5 51 14Q58 18 57 29Q55 42 47 46Q37 53 24 50Q10 50 5 41Q1 25 7 12Z',lobes:[[17,17,12,11],[35,16,12,11],[49,25,9,10],[18,39,13,11],[40,39,13,10]],groove:'M12 28Q20 25 28 29Q36 24 45 30Q50 31 54 28M27 28Q26 19 26 9M43 28Q43 20 45 13M29 29Q28 39 30 48',pits:[[17,28],[29,29],[45,30]]}:{p:'M7 13Q13 5 28 7Q42 4 51 12Q56 20 54 29Q57 41 49 47Q38 52 28 50Q13 54 7 44Q2 32 5 22Z',lobes:[[18,17,13,12],[41,17,13,12],[18,39,13,11],[41,39,13,11]],groove:'M12 28Q20 26 29 29Q40 26 49 28M29 29Q27 19 30 9M29 29Q31 38 29 48',pits:[[14,28],[29,29],[47,28]]};
+  }
   function occlusal(n,status={},colors={},detail=false){
     if(!valid(n))return '';
-    n=+n;const t=type(n),id='rwo'+(++serial),upper=isUpper(n),u=n%10,primary=Math.floor(n/10)>=5;
-    let p=outlines[t];
-    // Esquemas oclusais distintos por arcada / grupo: não inferem cúspides do paciente.
-    if(t==='molar'||t==='primary'){
-      if(upper)p=u===8?'M9 11Q20 3 29 9Q44 4 51 14Q59 26 49 39Q44 48 29 52Q18 49 9 41Q2 29 9 11Z':'M9 9Q18 3 29 7L49 11Q58 17 55 31L47 48Q35 53 24 49L8 44Q3 34 5 22Z';
-      else if((!primary&&u===6)||(primary&&u===5))p='M7 13Q13 5 24 7Q32 3 42 7Q51 7 55 17L57 29Q53 38 46 43Q37 51 24 50Q9 49 5 39Q1 24 7 13Z';
-      else p=u===8?'M7 15Q17 4 30 7Q45 5 53 17Q61 33 49 45Q38 53 23 49Q6 47 5 35Z':'M8 9Q15 5 28 7Q43 5 51 10Q56 17 55 30L52 44Q46 51 30 50Q15 51 7 45Q3 36 4 22Z';
-    }
+    n=+n;const id='rwo'+(++serial),upper=isUpper(n),m=topography(n),p=m.p,flipX=right(n),flipY=!upper;
     const top=upper?'Vestibular':'Lingual',bottom=upper?'Lingual':'Vestibular';
     const left=right(n)?'Distal':'Mesial',rgt=right(n)?'Mesial':'Distal';
-    const zones=[
-      [top,'M0 0H60L39 19H21Z',30,13],
-      [left,'M0 0L21 19V37L0 56Z',11,30],
-      [central(n),'M21 19H39V37H21Z',30,30],
-      [rgt,'M60 0L39 19V37L60 56Z',49,30],
-      [bottom,'M0 56L21 37H39L60 56Z',30,45]
+    const tr=(flipX?'translate(60 0) scale(-1 1) ':'')+(flipY?'translate(0 56) scale(1 -1)':'');
+    const coord=(x,y)=>[flipX?60-x:x,flipY?56-y:y];
+    const z=[
+      [top,'M0 0H60L46 15Q30 9 14 15Z',30,11],
+      [left,'M0 0L14 15Q9 28 14 41L0 56Z',11,28],
+      [central(n),'M14 15Q30 9 46 15Q51 28 46 41Q30 47 14 41Q9 28 14 15Z',30,22],
+      [rgt,'M60 0L46 15Q51 28 46 41L60 56Z',49,28],
+      [bottom,'M0 56L14 41Q30 47 46 41L60 56Z',30,45]
     ];
-    const fill=colors.oclFill||'#fffaf1',letter=area=>({'Vestibular':'V','Lingual':upper?'P':'L','Mesial':'M','Distal':'D','Incisal':'I','Oclusal':'O'})[area]||'';
-    return '<svg class="rw-dental-occlusal" viewBox="0 0 60 56" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Faces do dente '+n+'"><defs><clipPath id="'+id+'"><path d="'+p+'"/></clipPath></defs><path d="'+p+'" fill="'+fill+'" stroke="#b3a996" stroke-width="1.4"/><g clip-path="url(#'+id+')">'+zones.map(([area,d,x,y])=>{const st=status[area];return '<g '+attrs(n,area,st)+'><title>'+xml(label(n,area)+' — '+statusText(st))+'</title><path d="'+d+'" fill="'+(tint(st)||fill)+'" stroke="'+(border(st)||'#b5ac9b')+'" stroke-width="1.1"/>'+(detail?'<text x="'+x+'" y="'+y+'" font-size="7" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="'+(st?'#fff':'#695e48')+'" pointer-events="none">'+letter(area)+'</text>':'')+'</g>'}).join('')+'</g><path d="'+p+'" fill="none" stroke="#a29782" stroke-width="1.3" pointer-events="none"/>'+(detail?'':'<path d="M24 21Q30 24 36 21M30 24L30 34" fill="none" stroke="#665e4b" stroke-opacity=".36" stroke-width=".7" pointer-events="none"/>')+'</svg>';
+    const letter=area=>({'Vestibular':'V','Lingual':upper?'P':'L','Mesial':'M','Distal':'D','Incisal':'I','Oclusal':'O'})[area]||'';
+    const fill=colors.oclFill||'#fffaf1';
+    const defs='<defs><clipPath id="'+id+'"><path d="'+p+'" transform="'+tr+'"/></clipPath><radialGradient id="'+id+'enamel" cx="45%" cy="35%" r="72%"><stop stop-color="#fffefb"/><stop offset=".58" stop-color="'+fill+'"/><stop offset=".86" stop-color="#e4d6ba"/><stop offset="1" stop-color="#bdaa88"/></radialGradient><radialGradient id="'+id+'cusp"><stop stop-color="#fffffc" stop-opacity=".99"/><stop offset=".38" stop-color="#fffdf6" stop-opacity=".9"/><stop offset="1" stop-color="#c4ad87" stop-opacity=".06"/></radialGradient></defs>';
+    const anatomy='<g transform="'+tr+'" pointer-events="none"><path d="'+p+'" fill="url(#'+id+'enamel)" stroke="#927d5a" stroke-width="1.05"/>'+m.lobes.map(([x,y,rx,ry])=>'<ellipse cx="'+x+'" cy="'+y+'" rx="'+rx+'" ry="'+ry+'" fill="url(#'+id+'cusp)"/>').join('')+(m.ridge?'<path d="'+m.ridge+'" fill="none" stroke="#fffdf5" stroke-width="5" opacity=".8" stroke-linecap="round"/>':'')+'<path d="'+m.groove+'" fill="none" stroke="#aa9672" stroke-width="1.8" stroke-opacity=".55" stroke-linecap="round" stroke-linejoin="round"/><path d="'+m.groove+'" fill="none" stroke="#887654" stroke-width=".58" stroke-opacity=".85" stroke-linecap="round"/>'+m.pits.map(([x,y])=>'<ellipse cx="'+x+'" cy="'+y+'" rx=".9" ry=".65" fill="#948062" opacity=".75"/>').join('')+'</g>';
+    const faces=z.map(([area,d,x,y])=>{const st=status[area];return '<g '+attrs(n,area,st)+'><title>'+xml(label(n,area)+' — '+statusText(st))+'</title><path d="'+d+'" fill="'+(tint(st)||'transparent')+'" fill-opacity="'+(st?'.56':'1')+'" stroke="'+(st?border(st):'transparent')+'" stroke-width=".75"/>'+(detail?'<text x="'+x+'" y="'+y+'" font-size="5" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="'+(st?'#fff':'#5c5344')+'" paint-order="stroke" stroke="'+(st?border(st):'#fffaf1')+'" stroke-width=".6" pointer-events="none">'+letter(area)+'</text>':'')+'</g>'}).join('');
+    const points=precision(n).map(({area,x,y})=>{[x,y]=coord(x,y);const st=status[area];if(!detail&&!st)return '';const marker='<circle cx="'+x+'" cy="'+y+'" r="'+(st?'3.6':'1.25')+'" fill="'+(tint(st)||'#8d795b')+'" fill-opacity="'+(st?'.92':'.65')+'" stroke="'+(st?'#fffaf1':'#fffcf4')+'" stroke-width=".65" pointer-events="none"/>';return detail?'<g '+attrs(n,area,st)+'><title>'+xml(area+' — '+statusText(st))+'</title><circle cx="'+x+'" cy="'+y+'" r="6.1" fill="transparent" stroke="transparent"/>'+marker+'</g>':marker;}).join('');
+    return '<svg class="rw-dental-occlusal" viewBox="0 0 60 56" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="'+(n%10<=3?'Vista incisal':'Vista oclusal')+' do dente '+n+'">'+defs+'<g clip-path="url(#'+id+')">'+anatomy+faces+points+'</g><path d="'+p+'" transform="'+tr+'" fill="none" stroke="#998463" stroke-width=".9" pointer-events="none"/></svg>';
   }
   function cycle(map,area){const out={...(map||{})};if(!out[area])out[area]='untreated';else if(out[area]==='untreated')out[area]='treated';else delete out[area];return out;}
-  return {valid,isUpper,type,rootCount:count,rootNames,central,regions,label,shortArea,toothName,frontal,occlusal,cycle,statusText};
+  return {valid,isUpper,type,rootCount:count,rootNames,central,precision,regions,label,shortArea,toothName,frontal,occlusal,cycle,statusText};
 });
+

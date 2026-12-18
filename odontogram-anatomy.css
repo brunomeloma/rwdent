@@ -53,3 +53,18 @@
 #pac-dente-panel .rw-dental-area-buttons>button[data-status="treated"]{background:#2374c6!important;border-color:#14599c!important;color:#fff!important}
 .rw-extra-root{display:block;line-height:1.2;font-size:8px;margin-top:3px;color:#a91f2a}.rw-extra-root[data-status="treated"]{color:#14599c}
 .rw-orc-regions{display:block;font-size:11px;line-height:1.4;color:var(--rw-muted,#6b675e);margin-top:4px;overflow-wrap:anywhere}
+
+
+/* Vista oclusal ampliada: sem quadrícula sobre o esmalte. Os botões
+   nomeados abaixo são alternativa tátil/teclado aos pequenos pontos. */
+.rw-tooth-detail{grid-template-columns:minmax(230px,305px) minmax(0,1fr);gap:16px}
+.rw-tooth-detail-art{gap:16px}
+.rw-tooth-detail-art .rw-dental-front{max-width:88px;height:154px}
+.rw-tooth-detail-art .rw-dental-occlusal{width:min(100%,180px);max-width:180px;flex:1;overflow:visible}
+.rw-dental-occlusal .rw-dental-zone:hover>path:first-of-type,.rw-dental-occlusal .rw-dental-zone:focus-visible>path:first-of-type{stroke:#6b5a3f;stroke-width:1.6;fill:#a58b6250}
+.rw-dental-occlusal .rw-dental-zone:hover>circle:first-of-type,.rw-dental-occlusal .rw-dental-zone:focus-visible>circle:first-of-type{stroke:#534a3b;stroke-width:1.1;stroke-dasharray:1.5 1.2;fill:#c3ad7c33}
+@media(max-width:768px){
+ .rw-tooth-detail{grid-template-columns:1fr;gap:10px}
+ .rw-tooth-detail-art{gap:14px}
+ .rw-tooth-detail-art .rw-dental-occlusal{width:170px;max-width:170px;flex:0 1 170px}
+}

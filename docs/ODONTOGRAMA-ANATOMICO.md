@@ -22,3 +22,15 @@ Para repetir: `node --test tests/odontogram-anatomy.test.cjs`. O teste UI requer
 
 ## Limites antes de publicar
 Ainda precisa de revisão clínica pela responsável técnica e homologação integrada em banco isolado (esquema/RLS reais, pagamentos, concorrência entre dois aparelhos, recuperação após falha ambígua). A sequência de tabelas não é uma transação distribuída; a lógica reduz duplicações em uma sessão e confirma status, não promete atomicidade multiusuário. Não incluir na publicação visual oficial já agendada; mantenha esta candidata separada até validar e obter a decisão do titular.
+
+### Vista incisal/oclusal refinada
+
+As vistas anteriores foram mantidas. A vista superior usa contornos, relevos, fossas e sulcos esquemáticos diferenciados por grupo dentário e arcada. A seleção grossa continua disponível nas cinco faces e nos botões. Nos dentes posteriores, cinco locais esquemáticos da face oclusal (mesiovestibular, distovestibular, mesiolingual/mesiopalatino, distolingual/distopalatino, central) podem ser marcados separadamente no detalhe ampliado e por botão. Os pontos não representam medidas ou lesões detectadas, nem substituem fotografia ou exame clínico. Oclusal inteira continua uma seleção distinta. As marcações existentes não são migradas nem substituídas. Os nomes das regiões acompanham o procedimento selecionado no catálogo, a ficha e o orçamento; nunca multiplicam a quantidade ou o preço. A dentista confirma o procedimento, inclusive endodontia; um ponto ou raiz marcada não diagnostica ou gera cobrança.
+
+Referências complementares:
+- Anatomy, Permanent Dentition: https://www.ncbi.nlm.nih.gov/books/NBK570590/
+- Anatomy, Head and Neck, Primary Dentition (figura 4): https://www.ncbi.nlm.nih.gov/books/NBK573074/figure/article-131377.image.f4/
+- First Molars in Permanent Dentition: https://pmc.ncbi.nlm.nih.gov/articles/PMC8375929/
+- Translating sensory input into motor output: https://pmc.ncbi.nlm.nih.gov/articles/PMC12569855/
+
+Verificar o ajuste visual e nomenclatura com a dentista antes de uso clínico. O desenho representa as formas mais comuns, não variantes individuais.

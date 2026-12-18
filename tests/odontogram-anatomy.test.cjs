@@ -35,3 +35,21 @@ test('no magic diagnoses, red -> blue -> clear marking is local and independent'
 test('implant is represented as an implant, not selectable natural roots',()=>{
  const svg=a.frontal(16,'implante',{},{}); assert.match(svg,/Região do implante/); assert.doesNotMatch(svg,/data-rw-area="Raiz /);
 });
+
+
+test('fine occlusal sites are distinct, mirrored, named and persist via plain-text face keys',()=>{
+  for(const n of [16,26,36,46,54,64,74,84,14,34]){
+    const sites=a.precision(n);assert.equal(sites.length,5);
+    for(const site of sites){assert.ok(a.regions(n).includes(site.area));assert.doesNotMatch(site.area,/[,=\n]/);assert.ok(a.shortArea(n,site.area));}
+    assert.ok(sites.some(site=>site.area==='Oclusal mesio'+(a.isUpper(n)?'palatina':'lingual')));
+    const area=sites[0].area, changed=a.cycle({},area),treated=a.cycle(changed,area);
+    assert.deepEqual(treated,{[area]:'treated'});
+    assert.match(a.occlusal(n,treated,{},true),new RegExp('data-rw-area="'+area+'" data-status="treated"'));
+    assert.match(a.occlusal(n,treated,{}),/fill="#2374c6"/);
+    assert.equal((a.occlusal(n,{}, {}, true).match(/data-rw-area="Oclusal /g)||[]).length,5);
+  }
+  [11,13,21,33,51,83].forEach(n=>assert.equal(a.precision(n).length,0));
+  const marker=(n)=>a.occlusal(n,{}, {},true).match(/data-rw-area="Oclusal mesiovestibular"[^>]+><title>[^<]+<\/title><circle cx="([^"]+)" cy="([^"]+)"/).slice(1);
+  assert.deepEqual(marker(16),['40','17']);assert.deepEqual(marker(26),['20','17']);
+  assert.deepEqual(marker(46),['40','39']);assert.deepEqual(marker(36),['20','39']);
+});
