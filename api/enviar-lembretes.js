@@ -1,5 +1,19 @@
 const { createClient } = require('@supabase/supabase-js');
 const webpush = require('web-push');
+const { timingSafeEqual } = require('node:crypto');
+function endpointValido(ep) {
+  if (typeof ep !== 'string' || ep.length > 2048) return false;
+  try {
+    const u = new URL(ep);
+    const h = u.hostname;
+    return u.protocol === 'https:' && !u.port && !u.username && !u.password && !u.hash &&
+      (h === 'fcm.googleapis.com' || h === 'android.googleapis.com' ||
+       h === 'updates.push.services.mozilla.com' || h === 'push.services.mozilla.com' ||
+       h === 'web.push.apple.com' || h.endsWith('.push.apple.com') ||
+       h === 'notify.windows.com' || h.endsWith('.notify.windows.com'));
+  } catch (_) { return false; }
+}
+
 
 // CRON — roda de minuto em minuto (chamado por um agendador externo, ver o
 // comentário no fim). Acha as consultas que começam dentro da antecedência
@@ -16,7 +30,7 @@ const webpush = require('web-push');
 function agoraSaoPaulo() {
   const fmt = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hour12: false
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
   });
   const p = {}; for (const part of fmt.formatToParts(new Date())) p[part.type] = part.value;
   return { data: `${p.year}-${p.month}-${p.day}`, minutos: (+p.hour) * 60 + (+p.minute) };
@@ -29,12 +43,11 @@ function horarioParaMinutos(h) {
 }
 
 const JANELAS_VALIDAS = [15, 30, 60];
-function antecedenciaTexto(min) {
-  return min === 60 ? '1 hora' : `${min} minutos`;
-}
 
 module.exports = async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Cache-Control', 'no-store');
+  if (!['GET', 'POST'].includes(req.method)) return res.status(405).json({ error: 'Método não permitido.' });
 
   const clean = s => String(s || '').replace(/[^\x20-\x7E]/g, '').trim();
   const segredo = clean(process.env.LEMBRETES_SECRET);
@@ -49,8 +62,9 @@ module.exports = async function handler(req, res) {
   if (!vapidPublic || !vapidPrivate) return res.status(500).json({ error: 'Chaves VAPID não configuradas.' });
 
   // Confere o segredo (via ?secret= ou header x-cron-secret).
-  const recebido = clean(req.query && req.query.secret) || clean(req.headers['x-cron-secret']);
-  if (recebido !== segredo) return res.status(401).json({ error: 'Não autorizado.' });
+  const recebido = clean(req.headers['x-cron-secret']) || clean(req.query && req.query.secret);
+  const provided = Buffer.from(recebido), expected = Buffer.from(segredo);
+  if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) return res.status(401).json({ error: 'Não autorizado.' });
 
   webpush.setVapidDetails(vapidSubject, vapidPublic, vapidPrivate);
   const sb = createClient(supabaseUrl, serviceRoleKey);
@@ -61,9 +75,9 @@ module.exports = async function handler(req, res) {
   // Consultas de hoje (a filtragem fina por horário é feita aqui no JS).
   const { data: ags, error: agErr } = await sb
     .from('agendamentos')
-    .select('id, nome, procedimento, horario, prof_nome, clinica_id')
+    .select('id, horario, clinica_id')
     .eq('data', hojeStr);
-  if (agErr) return res.status(500).json({ error: 'Erro ao ler agendamentos: ' + agErr.message });
+  if (agErr) return res.status(500).json({ error: 'Erro ao ler agendamentos.' });
 
   const proximas = (ags || []).filter(a => {
     const m = horarioParaMinutos(a.horario);
@@ -72,43 +86,46 @@ module.exports = async function handler(req, res) {
     return falta >= 0 && falta <= JANELA_MAX;
   });
 
-  // Cada clínica escolhe sua própria antecedência (15/30/60min, em
-  // Configurações → Lembrete por notificação). Busca só as clínicas que têm
-  // consulta próxima. Se a coluna ainda não existir no banco (migração não
-  // rodada), cai no padrão de 15min pra todo mundo, sem quebrar o robô.
   const clinicaIds = [...new Set(proximas.map(a => a.clinica_id).filter(Boolean))];
-  const janelaPorClinica = {};
+  const ativas = new Map();
   if (clinicaIds.length) {
-    const { data: clinicasData, error: cliErr } = await sb
-      .from('clinicas').select('id, lembrete_minutos').in('id', clinicaIds);
-    if (!cliErr && clinicasData) {
-      for (const c of clinicasData) {
-        janelaPorClinica[c.id] = JANELAS_VALIDAS.includes(c.lembrete_minutos) ? c.lembrete_minutos : 15;
+    const { data, error } = await sb.from('clinicas')
+      .select('id, user_id, status, expira_em, lembrete_minutos').in('id', clinicaIds);
+    if (error) return res.status(503).json({ error: 'Erro ao conferir clínicas ativas.' });
+    for (const c of (data || [])) {
+      if (c.status === 'aprovado' && (c.expira_em == null || Date.parse(c.expira_em) > Date.now())) {
+        ativas.set(c.id, c);
       }
     }
   }
-  const janelaDaClinica = (clinicaId) => janelaPorClinica[clinicaId] ?? 15;
+  const janelaDaClinica = id => {
+    const min = ativas.get(id)?.lembrete_minutos;
+    return JANELAS_VALIDAS.includes(min) ? min : 15;
+  };
+  const candidatas = proximas.filter(a => ativas.has(a.clinica_id) &&
+    horarioParaMinutos(a.horario) - agoraMin <= janelaDaClinica(a.clinica_id));
 
-  const candidatas = proximas.filter(a => {
-    const m = horarioParaMinutos(a.horario);
-    const falta = m - agoraMin;
-    return falta <= janelaDaClinica(a.clinica_id);
-  });
-
-  let enviados = 0, semAssinatura = 0, jaEnviados = 0, mortas = 0;
-  const erros = []; // diagnóstico: detalhe de qualquer envio que não deu certo
-
-  // Cache de assinaturas por clínica (evita reconsultar a mesma clínica).
-  const subsPorClinica = {};
+  let enviados = 0, semAssinatura = 0, jaEnviados = 0, mortas = 0, erros = 0;
+  const subsPorClinica = new Map();
   async function assinaturasDaClinica(clinicaId) {
-    if (subsPorClinica[clinicaId]) return subsPorClinica[clinicaId];
-    const { data } = await sb.from('push_subscriptions')
-      .select('endpoint, p256dh, auth').eq('clinica_id', clinicaId);
-    subsPorClinica[clinicaId] = data || [];
-    return subsPorClinica[clinicaId];
+    if (subsPorClinica.has(clinicaId)) return subsPorClinica.get(clinicaId);
+    const cli = ativas.get(clinicaId);
+    const [{ data: subs, error: subsErr }, { data: vinc, error: vincErr }] = await Promise.all([
+      sb.from('push_subscriptions').select('id, user_id, endpoint, p256dh, auth').eq('clinica_id', clinicaId),
+      sb.from('clinica_membros').select('user_id').eq('clinica_id', clinicaId).eq('papel', 'secretaria')
+    ]);
+    if (subsErr || vincErr) throw new Error('Erro ao verificar destinatários autorizados.');
+    const permitidos = new Set([cli.user_id, ...(vinc || []).map(m => m.user_id)].filter(Boolean));
+    const seguras = (subs || []).filter(s => permitidos.has(s.user_id) && endpointValido(s.endpoint));
+    subsPorClinica.set(clinicaId, seguras);
+    return seguras;
   }
 
   for (const a of candidatas) {
+    let subs;
+    try { subs = await assinaturasDaClinica(a.clinica_id); }
+    catch (_) { erros++; continue; }
+    if (!subs.length) { semAssinatura++; continue; }
     const janela = janelaDaClinica(a.clinica_id);
     const tipo = janela + 'min';
 
@@ -119,24 +136,13 @@ module.exports = async function handler(req, res) {
     // que evita a consulta receber a notificação 2x.
     const { error: reservaErr } = await sb.from('push_enviados')
       .insert({ agendamento_id: a.id, tipo });
-    if (reservaErr) { jaEnviados++; continue; }
-
-    const subs = await assinaturasDaClinica(a.clinica_id);
-    if (!subs.length) {
-      // Sem assinatura ainda: desfaz a reserva pra poder tentar de novo no
-      // próximo minuto (a pessoa pode ativar as notificações a qualquer
-      // momento dentro da janela escolhida).
-      await sb.from('push_enviados').delete().eq('agendamento_id', a.id).eq('tipo', tipo);
-      semAssinatura++; continue;
+    if (reservaErr) {
+      if (reservaErr.code === '23505') jaEnviados++; else erros++;
+      continue;
     }
 
-    const hhmm = String(a.horario || '').slice(0, 5);
-    const payload = JSON.stringify({
-      title: `Consulta em ${antecedenciaTexto(janela)}`,
-      body: `${a.nome || 'Paciente'} — ${a.procedimento || 'Consulta'} às ${hhmm}${a.prof_nome ? ' (' + a.prof_nome + ')' : ''}`,
-      url: '/app.html',
-      tag: 'ag-' + a.id
-    });
+    // Na tela bloqueada não há nome, consulta, profissional, horário ou identificador de paciente.
+    const payload = JSON.stringify({ title: 'RWDent', body: 'Você tem um lembrete na agenda.' });
 
     let algumSucesso = false, algumPendente = false;
 
@@ -144,23 +150,22 @@ module.exports = async function handler(req, res) {
       try {
         await webpush.sendNotification(
           { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-          payload
+          payload, { TTL: 300 }
         );
         enviados++;
         algumSucesso = true;
       } catch (e) {
         const status = e && e.statusCode;
-        const corpo = e && e.body ? String(e.body).slice(0, 200) : '';
         if (status === 404 || status === 410) {
           // Aparelho não aceita mais (desinstalou/limpou) -> remove de vez.
-          try { await sb.from('push_subscriptions').delete().eq('endpoint', s.endpoint); } catch (_) {}
+          try { await sb.from('push_subscriptions').delete().eq('id', s.id).eq('user_id', s.user_id).eq('endpoint', s.endpoint); } catch (_) {}
           mortas++;
         } else {
           // Qualquer outro erro (ex: chave VAPID errada = 401/403, rede, etc.)
           // fica registrado no retorno E tenta de novo no próximo minuto.
           algumPendente = true;
-          erros.push({ agendamento_id: a.id, status: status || null, mensagem: (e && e.message) || String(e), corpo });
-          console.error('[enviar-lembretes] falha no envio:', status, e && e.message, corpo);
+          erros++;
+          console.error('[enviar-lembretes] falha no envio:', Number.isInteger(status) ? status : 'sem status');
         }
       }
     }
@@ -175,9 +180,9 @@ module.exports = async function handler(req, res) {
     }
   }
 
-  return res.status(200).json({
-    ok: true, hora: `${hojeStr} ${String(Math.floor(agoraMin/60)).padStart(2,'0')}:${String(agoraMin%60).padStart(2,'0')}`,
+  return res.status(erros ? 503 : 200).json({
+    ok: !erros, hora: `${hojeStr} ${String(Math.floor(agoraMin/60)).padStart(2,'0')}:${String(agoraMin%60).padStart(2,'0')}`,
     candidatas: candidatas.length, enviados, jaEnviados, semAssinatura, mortas,
-    erros: erros.length ? erros : undefined
+    erros
   });
 };
