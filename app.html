@@ -49,6 +49,7 @@
 <link rel="stylesheet" href="rw-clinic-layout.css?v=3"/>
 <link rel="stylesheet" href="odontogram-layout.css?v=1"/>
 <link rel="stylesheet" href="rw-calendar.css?v=2"/>
+<link rel="stylesheet" href="rw-palette.css?v=1">
 </head>
 <body>
 <div id="toast" class="toast"></div>
@@ -295,7 +296,7 @@
   </div>
 </section>
       <!-- ── QUICK ACTIONS BAR (Medical UX Standard) ── -->
-      <div style="display:flex;gap:12px;margin-bottom:32px;flex-wrap:wrap;padding:18px 24px;background:linear-gradient(135deg,rgba(212,115,90,.06),rgba(212,115,90,.02));border-radius:18px;border:1.5px solid rgba(212,115,90,.12);box-shadow:0 2px 8px rgba(122,48,32,.04);">
+      <div class="rw-home-quick" style="display:flex;gap:12px;margin-bottom:32px;flex-wrap:wrap;padding:18px 24px;background:linear-gradient(135deg,rgba(212,115,90,.06),rgba(212,115,90,.02));border-radius:18px;border:1.5px solid rgba(212,115,90,.12);box-shadow:0 2px 8px rgba(122,48,32,.04);">
         <button class="btn-primary" onclick="switchTab('agendar')" style="font-size:13px;font-weight:600;padding:10px 18px;display:flex;align-items:center;gap:7px;border-radius:11px;transition:all .2s cubic-bezier(.4,0,.2,1);box-shadow:0 2px 8px rgba(122,48,32,.15);">
           <i class="ti ti-calendar-plus" style="font-size:16px;"></i> Novo Agendamento
         </button>
@@ -1296,7 +1297,7 @@
           </div>
           <div style="position:relative;">
             <i class="ti ti-search" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--rose-light);font-size:16px;"></i>
-            <input type="text" id="vr-search" placeholder="Buscar procedimento..." oninput="vrFiltrar()"
+            <input type="text" id="vr-search" aria-label="Buscar procedimento" placeholder="Buscar procedimento..." oninput="vrFiltrar()"
               style="width:100%;padding:11px 14px 11px 38px;border:1.5px solid var(--rose-light);border-radius:12px;font-size:14px;color:var(--rose-dark);background:#fff;outline:none;"/>
           </div>
           <div id="vr-cats" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
@@ -1324,13 +1325,13 @@
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
               <div>
                 <label style="font-size:10px;font-weight:700;color:var(--rose-text);text-transform:uppercase;letter-spacing:.5px;">Paciente</label>
-                <select id="vr-paciente" onchange="vrConvenioCheck()" style="width:100%;margin-top:4px;padding:7px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;color:var(--rose-dark);background:#fff;">
+                <select id="vr-paciente" aria-label="Paciente da venda" onchange="vrConvenioCheck()" style="width:100%;margin-top:4px;padding:7px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;color:var(--rose-dark);background:#fff;">
                   <option value="">— Sem vínculo —</option>
                 </select>
               </div>
               <div>
                 <label style="font-size:10px;font-weight:700;color:var(--rose-text);text-transform:uppercase;letter-spacing:.5px;">Profissional</label>
-                <select id="vr-prof" style="width:100%;margin-top:4px;padding:7px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;color:var(--rose-dark);background:#fff;">
+                <select id="vr-prof" aria-label="Profissional da venda" style="width:100%;margin-top:4px;padding:7px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;color:var(--rose-dark);background:#fff;">
                   <option value="">— Selecionar —</option>
                 </select>
               </div>
@@ -1338,12 +1339,12 @@
             <div>
               <label style="font-size:10px;font-weight:700;color:var(--rose-text);text-transform:uppercase;letter-spacing:.5px;">Desconto</label>
               <div style="display:flex;gap:6px;margin-top:4px;">
-                <select id="vr-desc-tipo" onchange="vrCalcTotal()" style="flex:1;padding:7px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;color:var(--rose-dark);background:#fff;">
+                <select id="vr-desc-tipo" aria-label="Tipo de desconto" onchange="vrCalcTotal()" style="flex:1;padding:7px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;color:var(--rose-dark);background:#fff;">
                   <option value="nenhum">Sem desconto</option>
                   <option value="pct">% Percentual</option>
                   <option value="fixo">R$ Fixo</option>
                 </select>
-                <input type="number" id="vr-desc-val" value="0" min="0" oninput="vrCalcTotal()"
+                <input type="number" id="vr-desc-val" aria-label="Valor do desconto" value="0" min="0" oninput="vrCalcTotal()"
                   style="width:72px;padding:7px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:13px;font-weight:700;color:var(--rose-dark);text-align:center;background:#fff;"/>
               </div>
               <div id="vr-convenio-mege" style="display:none;gap:6px;flex-wrap:wrap;margin-top:6px;">
@@ -1355,7 +1356,7 @@
 
             <div>
               <label style="font-size:10px;font-weight:700;color:#7a5c00;text-transform:uppercase;letter-spacing:.5px;"><i class="ti ti-cash" style="font-size:12px;"></i> Entrada (R$)</label>
-              <input type="number" id="vr-entrada" step="0.01" min="0" value="0" placeholder="0,00" oninput="vrCalcTotal()"
+              <input type="number" id="vr-entrada" aria-label="Valor da entrada" step="0.01" min="0" value="0" placeholder="0,00" oninput="vrCalcTotal()"
                 style="width:100%;margin-top:4px;padding:7px 8px;border:1.5px solid #ffe082;border-radius:8px;font-size:13px;font-weight:700;color:var(--rose-dark);background:#fff;"/>
             </div>
 
@@ -1363,14 +1364,14 @@
             <div>
               <label style="font-size:10px;font-weight:700;color:var(--rose-text);text-transform:uppercase;letter-spacing:.5px;">Pagamento</label>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px;">
-                <button class="vr-pag-btn active" onclick="vrSelPag(this,'pix')"><i class="ti ti-brand-mastercard"></i> Pix</button>
-                <button class="vr-pag-btn" onclick="vrSelPag(this,'dinheiro')"><i class="ti ti-cash"></i> Dinheiro</button>
-                <button class="vr-pag-btn" onclick="vrSelPag(this,'debito')"><i class="ti ti-credit-card"></i> Débito</button>
-                <button class="vr-pag-btn" onclick="vrSelPag(this,'credito')"><i class="ti ti-credit-card"></i> Crédito</button>
+                <button class="vr-pag-btn active" data-forma="pix" onclick="vrSelPag(this,'pix')"><i class="ti ti-brand-mastercard"></i> Pix</button>
+                <button class="vr-pag-btn" data-forma="dinheiro" onclick="vrSelPag(this,'dinheiro')"><i class="ti ti-cash"></i> Dinheiro</button>
+                <button class="vr-pag-btn" data-forma="debito" onclick="vrSelPag(this,'debito')"><i class="ti ti-credit-card"></i> Débito</button>
+                <button class="vr-pag-btn" data-forma="credito" onclick="vrSelPag(this,'credito')"><i class="ti ti-credit-card"></i> Crédito</button>
               </div>
               <div id="vr-parcelas-wrap" style="display:none;margin-top:6px;">
-                <select id="vr-parcelas" onchange="vrCalcTotal()" style="width:100%;padding:7px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;color:var(--rose-dark);background:#fff;">
-                  <option value="1">1x sem juros</option><option value="2">2x</option><option value="3">3x</option>
+                <select id="vr-parcelas" aria-label="Parcelas do cartão" onchange="vrCalcTotal()" style="width:100%;padding:7px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;color:var(--rose-dark);background:#fff;">
+                  <option value="1">1x</option><option value="2">2x</option><option value="3">3x</option>
                   <option value="4">4x</option><option value="5">5x</option><option value="6">6x</option>
                   <option value="7">7x</option><option value="8">8x</option><option value="9">9x</option>
                   <option value="10">10x</option><option value="11">11x</option><option value="12">12x</option>
@@ -1380,7 +1381,7 @@
 
             <div>
               <label style="font-size:10px;font-weight:700;color:var(--rose-text);text-transform:uppercase;letter-spacing:.5px;">Observações</label>
-              <input type="text" id="vr-obs" placeholder="Anotação rápida..." style="width:100%;margin-top:4px;padding:7px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;color:var(--rose-dark);background:#fff;"/>
+              <input type="text" id="vr-obs" aria-label="Observações da venda" placeholder="Anotação rápida..." style="width:100%;margin-top:4px;padding:7px 8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:12px;color:var(--rose-dark);background:#fff;"/>
             </div>
           </div>
           </div>
@@ -1434,7 +1435,7 @@
           <div style="position:relative;">
             <i class="ti ti-search" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--rose-light);font-size:16px;"></i>
             <input type="text" id="vr-search-m" placeholder="Buscar e adicionar procedimento..." oninput="vrFiltrarMobile()"
-              onfocus="document.getElementById('vr-dropdown').style.display='flex'"
+              onfocus="vrFiltrarMobile()" aria-label="Buscar procedimento" enterkeyhint="search"
               style="width:100%;padding:13px 14px 13px 40px;border:1.5px solid var(--rose-light);border-radius:14px;font-size:15px;color:var(--rose-dark);background:#fff;outline:none;"/>
           </div>
 
@@ -1448,10 +1449,10 @@
         <!-- Totais + pagamento fixo no mobile -->
         <div style="background:#fff;border-radius:16px;padding:16px;border:1.5px solid var(--rose-light);">
           <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
-            <select id="vr-paciente-m" onchange="vrConvenioCheckMobile()" style="width:100%;padding:10px;border:1.5px solid var(--rose-light);border-radius:10px;font-size:14px;color:var(--rose-dark);">
+            <select id="vr-paciente-m" aria-label="Paciente da venda" onchange="vrConvenioCheckMobile()" style="width:100%;padding:10px;border:1.5px solid var(--rose-light);border-radius:10px;font-size:14px;color:var(--rose-dark);">
               <option value="">— Paciente (opcional) —</option>
             </select>
-            <select id="vr-prof-m" style="width:100%;padding:10px;border:1.5px solid var(--rose-light);border-radius:10px;font-size:14px;color:var(--rose-dark);">
+            <select id="vr-prof-m" aria-label="Profissional da venda" style="width:100%;padding:10px;border:1.5px solid var(--rose-light);border-radius:10px;font-size:14px;color:var(--rose-dark);">
               <option value="">— Quem atendeu —</option>
             </select>
           </div>
@@ -1459,12 +1460,12 @@
           <div style="margin-bottom:14px;">
             <label style="font-size:10px;font-weight:700;color:var(--rose-text);text-transform:uppercase;letter-spacing:.5px;">Desconto</label>
             <div style="display:flex;gap:6px;margin-top:4px;">
-              <select id="vr-desc-tipo-m" onchange="vrCalcTotalMobile()" style="flex:1;padding:8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:13px;color:var(--rose-dark);background:#fff;">
+              <select id="vr-desc-tipo-m" aria-label="Tipo de desconto" onchange="vrCalcTotalMobile()" style="flex:1;padding:8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:13px;color:var(--rose-dark);background:#fff;">
                 <option value="nenhum">Sem desconto</option>
                 <option value="pct">% Percentual</option>
                 <option value="fixo">R$ Fixo</option>
               </select>
-              <input type="number" id="vr-desc-val-m" value="0" min="0" oninput="vrCalcTotalMobile()"
+              <input type="number" id="vr-desc-val-m" aria-label="Valor do desconto" value="0" min="0" oninput="vrCalcTotalMobile()"
                 style="width:72px;padding:8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:13px;font-weight:700;color:var(--rose-dark);text-align:center;background:#fff;"/>
             </div>
             <div id="vr-convenio-mege-m" style="display:none;gap:6px;flex-wrap:wrap;margin-top:8px;">
@@ -1475,14 +1476,14 @@
           </div>
 
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px;">
-            <button class="vr-pag-btn active" id="vr-pag-m-pix" onclick="vrSelPagMobile(this,'pix')"><i class="ti ti-brand-mastercard"></i> Pix</button>
-            <button class="vr-pag-btn" id="vr-pag-m-din" onclick="vrSelPagMobile(this,'dinheiro')"><i class="ti ti-cash"></i> Dinheiro</button>
-            <button class="vr-pag-btn" id="vr-pag-m-deb" onclick="vrSelPagMobile(this,'debito')"><i class="ti ti-credit-card"></i> Débito</button>
-            <button class="vr-pag-btn" id="vr-pag-m-cred" onclick="vrSelPagMobile(this,'credito')"><i class="ti ti-credit-card"></i> Crédito</button>
+            <button class="vr-pag-btn active" id="vr-pag-m-pix" data-forma="pix" onclick="vrSelPagMobile(this,'pix')"><i class="ti ti-brand-mastercard"></i> Pix</button>
+            <button class="vr-pag-btn" id="vr-pag-m-din" data-forma="dinheiro" onclick="vrSelPagMobile(this,'dinheiro')"><i class="ti ti-cash"></i> Dinheiro</button>
+            <button class="vr-pag-btn" id="vr-pag-m-deb" data-forma="debito" onclick="vrSelPagMobile(this,'debito')"><i class="ti ti-credit-card"></i> Débito</button>
+            <button class="vr-pag-btn" id="vr-pag-m-cred" data-forma="credito" onclick="vrSelPagMobile(this,'credito')"><i class="ti ti-credit-card"></i> Crédito</button>
           </div>
           <div id="vr-parcelas-wrap-m" style="display:none;margin-bottom:14px;">
-            <select id="vr-parcelas-m" onchange="vrCalcTotalMobile()" style="width:100%;padding:8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:13px;color:var(--rose-dark);background:#fff;">
-              <option value="1">1x sem juros</option><option value="2">2x</option><option value="3">3x</option>
+            <select id="vr-parcelas-m" aria-label="Parcelas do cartão" onchange="vrCalcTotalMobile()" style="width:100%;padding:8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:13px;color:var(--rose-dark);background:#fff;">
+              <option value="1">1x</option><option value="2">2x</option><option value="3">3x</option>
               <option value="4">4x</option><option value="5">5x</option><option value="6">6x</option>
               <option value="7">7x</option><option value="8">8x</option><option value="9">9x</option>
               <option value="10">10x</option><option value="11">11x</option><option value="12">12x</option>
@@ -1491,13 +1492,13 @@
 
           <div style="margin-bottom:14px;">
             <label style="font-size:10px;font-weight:700;color:#7a5c00;text-transform:uppercase;letter-spacing:.5px;"><i class="ti ti-cash" style="font-size:12px;"></i> Entrada (R$)</label>
-            <input type="number" id="vr-entrada-m" step="0.01" min="0" value="0" placeholder="0,00" oninput="vrCalcTotalMobile()"
+            <input type="number" id="vr-entrada-m" aria-label="Valor da entrada" step="0.01" min="0" value="0" placeholder="0,00" oninput="vrCalcTotalMobile()"
               style="width:100%;margin-top:4px;padding:8px;border:1.5px solid #ffe082;border-radius:8px;font-size:13px;font-weight:700;color:var(--rose-dark);background:#fff;"/>
           </div>
 
           <div style="margin-bottom:14px;">
             <label style="font-size:10px;font-weight:700;color:var(--rose-text);text-transform:uppercase;letter-spacing:.5px;">Observações</label>
-            <input type="text" id="vr-obs-m" placeholder="Anotação rápida..." style="width:100%;margin-top:4px;padding:8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:13px;color:var(--rose-dark);background:#fff;"/>
+            <input type="text" id="vr-obs-m" aria-label="Observações da venda" placeholder="Anotação rápida..." style="width:100%;margin-top:4px;padding:8px;border:1.5px solid var(--rose-light);border-radius:8px;font-size:13px;color:var(--rose-dark);background:#fff;"/>
           </div>
 
           <div style="background:var(--rose-lighter);border-radius:10px;padding:12px;margin-bottom:14px;">
@@ -2262,9 +2263,9 @@
   <div style="color:var(--rose-text);font-size:14px;">Carregando...</div>
 </div>
 
-<script src="app.js?v=102"></script>
+<script src="app.js?v=103"></script>
 <script src="rw-calendar.js?v=2"></script>
-<script src="rw-shell.js?v=3" defer></script>
+<script src="rw-shell.js?v=4" defer></script>
 
 <!-- ══ MODAL RELATÓRIO MENSAL ══ -->
 <div class="modal-overlay" id="modal-relatorio" onclick="if(event.target===this)closeModal('modal-relatorio')" style="align-items:flex-start;padding-top:40px;overflow-y:auto;">
@@ -2380,7 +2381,7 @@ Pode deixar em branco e imprimir só com o cabeçalho, pra escrever à mão depo
     </div>
     <div class="form-group">
       <label>Itens</label>
-      <div id="ev-itens"></div>
+      <p id="ev-protegida-nota" hidden style="font-size:12px;line-height:1.5;color:#365c68;background:#e9f0f1;padding:10px;border-radius:9px;"></p><div id="ev-itens"></div>
       <button type="button" class="btn-secondary" style="font-size:12px;padding:6px 10px;align-self:flex-start;margin-top:4px;" onclick="evAdicionarItem()"><i class="ti ti-plus"></i> Adicionar item</button>
     </div>
     <div class="form-row-2">
