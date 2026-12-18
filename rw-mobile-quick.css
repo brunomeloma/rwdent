@@ -35,3 +35,9 @@
   display:none!important
  }
 }
+
+/* Compact, dismissible menu, including on smaller phones and in landscape. */
+#app .mobile-more-title{position:relative;min-height:44px;display:flex;align-items:center;justify-content:center;padding-inline:48px}
+#app .rw-more-close{position:absolute;right:0;top:0;width:44px;height:44px;border-radius:12px;border:1px solid var(--rose-light);background:var(--rw-paper,var(--rose-lighter));color:var(--rose-dark);font-size:20px;display:grid;place-items:center;cursor:pointer}
+@media(min-width:769px){#app .mobile-more-overlay{display:none!important}}
+@media(max-width:360px){#app .mobile-more-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}

@@ -44,6 +44,28 @@
   enrich(document);syncNav();
   const avatar=document.getElementById('logout-avatar');
   if(avatar&&!avatar.matches('button')){avatar.setAttribute('role','button');avatar.setAttribute('aria-label','Sair da conta');avatar.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();avatar.click();}});}
+  const more=document.getElementById('mobile-mais-btn');
+  const drawer=document.getElementById('mobile-more-overlay');
+  const phone=window.matchMedia('(max-width:768px)');
+  if(more&&drawer){
+    let wasOpen=false;
+    const syncDrawer=()=>{
+      if(!phone.matches&&drawer.classList.contains('show'))drawer.classList.remove('show');
+      const open=drawer.classList.contains('show');
+      more.setAttribute('aria-expanded',String(open));
+      if(open&&!wasOpen)drawer.querySelector('.rw-more-close')?.focus({preventScroll:true});
+      if(!open&&wasOpen&&phone.matches&&drawer.contains(document.activeElement))more.focus({preventScroll:true});
+      wasOpen=open;
+    };
+    new MutationObserver(syncDrawer).observe(drawer,{attributes:true,attributeFilter:['class']});
+    if(phone.addEventListener)phone.addEventListener('change',syncDrawer);else phone.addListener(syncDrawer);
+    document.addEventListener('keydown',e=>{
+      if(e.key==='Escape'&&drawer.classList.contains('show')){
+        e.preventDefault();drawer.classList.remove('show');
+      }
+    });
+    syncDrawer();
+  }
   const navs=document.querySelectorAll('.topnav-links,.topnav-right,.mobile-bottom-nav');
   navs.forEach(n=>new MutationObserver(syncNav).observe(n,{subtree:true,attributes:true,attributeFilter:['class']}));
   const app=document.getElementById('app');

@@ -1303,8 +1303,7 @@ function switchTab(tab){
     // Sempre abre na Venda Rápida — Aparelhos/Alinhador/Clareamento ficam a
     // um clique, mas não são mais a aba padrão (nem pra Rhaiza).
     vendasSubTab('vr');
-    // No mobile, foca busca automaticamente
-    setTimeout(()=>{ const _s=document.getElementById('vr-search-m'); if(_s&&window.innerWidth<=768) _s.focus(); },200);
+    // O teclado só abre quando a pessoa toca no campo de busca.
   }
   if(tab==='captacao'){
     if(!_financeiroCarregado){ loadFinanceiro().then(()=>capRender()); }
@@ -1453,7 +1452,7 @@ function renderHomeStats(){
         const badgeCls = st.includes('confirm') ? 'confirmada' : st.includes('complet') ? 'completada' : 'pendente';
         const badgeTxt = st.includes('confirm') ? 'Confirmada' : st.includes('complet') ? 'Completada' : 'Pendente';
         const telAg = a.telefone || pac?.telefone || '';
-        const btnWpp = telAg ? `<button class="home-btn-ver" style="min-height:32px;padding:5px 9px;border-radius:8px;background:#25d366;color:#fff;border-color:#25d366;" title="Lembrar via WhatsApp" onclick="enviarConfirmacaoWpp('${escapeHtml(telAg).replace(/'/g,'&#39;')}','${escapeHtml(nome).replace(/'/g,'&#39;')}','${a.data}','${a.horario||''}','${escapeHtml(a.procedimento||'Consulta').replace(/'/g,'&#39;')}')"><i class="ti ti-brand-whatsapp"></i></button>` : '';
+        const btnWpp = telAg ? `<button class="home-btn-ver" style="min-height:32px;padding:5px 9px;border-radius:8px;background:#25d366;color:#fff;border-color:#25d366;" title="Lembrar via WhatsApp" data-rw-phone="${escapeHtml(telAg)}" data-rw-name="${escapeHtml(nome)}" data-rw-date="${escapeHtml(a.data)}" data-rw-time="${escapeHtml(a.horario||'')}" data-rw-procedure="${escapeHtml(a.procedimento||'Consulta')}" onclick="enviarConfirmacaoWpp(this.dataset.rwPhone,this.dataset.rwName,this.dataset.rwDate,this.dataset.rwTime,this.dataset.rwProcedure)"><i class="ti ti-brand-whatsapp"></i></button>` : '';
         return `<div class="home-table-row">
           <div class="home-row-main">
             ${homeAvatar(nome)}
@@ -9638,6 +9637,27 @@ let vrCatAtiva = '';
 // ── VENDA RÁPIDA MOBILE ──
 let vrPagamentoMobile = 'pix';
 
+// Both layouts use the same in-memory cart. When a viewport crosses the
+// mobile breakpoint, transfer only the unsubmitted form's exact inputs.
+const rwSalePhone = window.matchMedia('(max-width:768px)');
+function rwSaleViewportChanged(event){
+  if(_vrFechando||!vrCarrinho.length)return;
+  const toMobile=event.matches;
+  const from=toMobile?'':'-m',to=toMobile?'-m':'';
+  for(const id of ['vr-paciente','vr-prof','vr-desc-tipo','vr-desc-val','vr-entrada','vr-parcelas','vr-obs']){
+    const source=document.getElementById(id+from),target=document.getElementById(id+to);
+    if(source&&target)target.value=source.value;
+  }
+  const forma=toMobile?vrPagamento:vrPagamentoMobile;
+  const scope=document.querySelector(toMobile?'.vr-mobile':'.vr-desktop');
+  const btn=[...(scope?.querySelectorAll('.vr-pag-btn')||[])].find(b=>b.getAttribute('onclick')?.includes("'"+forma+"'"));
+  if(btn){if(toMobile)vrSelPagMobile(btn,forma);else vrSelPag(btn,forma);}
+  if(toMobile){vrRenderCarrinhoMobile();vrConvenioCheckMobile();vrCalcTotalMobile();}
+  else{vrRenderCarrinho();vrConvenioCheck();vrCalcTotal();}
+}
+if(rwSalePhone.addEventListener)rwSalePhone.addEventListener('change',rwSaleViewportChanged);
+else rwSalePhone.addListener(rwSaleViewportChanged);
+
 function vrFiltrarMobile(){
   const q=(document.getElementById('vr-search-m')?.value||'').toLowerCase();
   const drop=document.getElementById('vr-dropdown'); if(!drop) return;
@@ -9932,7 +9952,7 @@ function vrRenderCats(){
   const cats = [...new Set(procs.filter(p=>p.ativo!==false).map(p=>p.grupo||p.cat||p.categoria||'Geral'))].sort();
   const wrap = document.getElementById('vr-cats'); if(!wrap) return;
   wrap.innerHTML = `<button class="vr-cat-btn${vrCatAtiva===''?' active':''}" onclick="vrSetCat('')">Todos</button>` +
-    cats.map(c=>`<button class="vr-cat-btn${vrCatAtiva===c?' active':''}" onclick="vrSetCat('${escapeHtml(c)}')">${escapeHtml(c)}</button>`).join('');
+    cats.map(c=>`<button class="vr-cat-btn${vrCatAtiva===c?' active':''}" data-vr-cat="${escapeHtml(c)}" onclick="vrSetCat(this.dataset.vrCat)">${escapeHtml(c)}</button>`).join('');
 }
 
 function vrSetCat(cat){ vrCatAtiva = cat; vrRenderCats(); vrFiltrar(); }
@@ -10493,7 +10513,7 @@ function pacRenderPlanoLista(){
       const off = _fora.has(d);
       const tit = off ? 'Adiado — clique para incluir de volta nesta aprovação'
                       : 'Clique para adiar este dente: ele continua no plano precisando de tratamento, só não entra nesta aprovação';
-      return `<button type="button" title="${tit}" onclick="pacPlanoToggleDente(${item.id},'${escapeHtml(d)}')" style="background:${off?'#f4f4f4':'var(--rose-lighter)'};color:${off?'#a0a0a0':'var(--rose-dark)'};border:1.5px solid ${off?'#e2e2e2':'transparent'};border-radius:6px;padding:2px 7px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;${off?'text-decoration:line-through;opacity:.7;':''}">🦷${d}</button>`;
+      return `<button type="button" title="${tit}" data-rw-tooth="${escapeHtml(d)}" onclick="pacPlanoToggleDente(${item.id},this.dataset.rwTooth)" style="background:${off?'#f4f4f4':'var(--rose-lighter)'};color:${off?'#a0a0a0':'var(--rose-dark)'};border:1.5px solid ${off?'#e2e2e2':'transparent'};border-radius:6px;padding:2px 7px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;${off?'text-decoration:line-through;opacity:.7;':''}">🦷${d}</button>`;
     }).join(' ');
     const _semDente = _podeAdiar && !_dentro.length;
     const _aprovAttr = _semDente ? 'disabled style="font-size:11px;padding:4px 10px;opacity:.45;cursor:not-allowed;"' : 'style="font-size:11px;padding:4px 10px;"';
@@ -13107,7 +13127,7 @@ function renderResgateFaltas(){
         <div style="font-weight:700;font-size:13px;">${escapeHtml(a.nome)}</div>
         <div style="font-size:12px;color:var(--rose-text);">${escapeHtml(a.procedimento||'Consulta')} · faltou em ${dataFmt}</div>
       </div>
-      ${a.telefone ? `<button onclick="abrirResgateModalFalta('${escapeHtml(a.nome)}','${escapeHtml(a.telefone)}','${escapeHtml(a.procedimento||'Consulta')}')" style="background:#25d366;border:none;border-radius:50%;width:38px;height:38px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(37,211,102,.4);" title="Reagendar via WhatsApp"><i class="ti ti-brand-whatsapp" style="color:#fff;font-size:18px;"></i></button>`
+      ${a.telefone ? `<button data-rw-name="${escapeHtml(a.nome)}" data-rw-phone="${escapeHtml(a.telefone)}" data-rw-procedure="${escapeHtml(a.procedimento||'Consulta')}" onclick="abrirResgateModalFalta(this.dataset.rwName,this.dataset.rwPhone,this.dataset.rwProcedure)" style="background:#25d366;border:none;border-radius:50%;width:38px;height:38px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(37,211,102,.4);" title="Reagendar via WhatsApp"><i class="ti ti-brand-whatsapp" style="color:#fff;font-size:18px;"></i></button>`
       : `<span style="font-size:11px;color:var(--rose-text);">Sem telefone</span>`}
     </div>`;
   }).join('');
@@ -13206,7 +13226,7 @@ async function filtrarResgate(meses){
       <td style="padding:10px;text-align:center;">
         ${temTel
           ? `<div style="display:flex;flex-direction:column;align-items:center;gap:3px;">
-              <button onclick="abrirResgateModal('${escapeHtml(pac.nome).replace(/'/g,"&#39;")}','${escapeHtml(pac.telefone||'').replace(/'/g,"&#39;")}','${escapeHtml(ultimoProc).replace(/'/g,"&#39;")}',${Math.round(mesesAusencia)},'${escapeHtml(String(pac.id)).replace(/'/g,"&#39;")}')"
+              <button data-rw-name="${escapeHtml(pac.nome)}" data-rw-phone="${escapeHtml(pac.telefone||'')}" data-rw-procedure="${escapeHtml(ultimoProc)}" data-rw-months="${Math.round(mesesAusencia)}" data-rw-patient="${escapeHtml(String(pac.id))}" onclick="abrirResgateModal(this.dataset.rwName,this.dataset.rwPhone,this.dataset.rwProcedure,Number(this.dataset.rwMonths),this.dataset.rwPatient)"
                 style="background:#25d366;border:none;border-radius:50%;width:38px;height:38px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(37,211,102,.4);" title="Enviar WhatsApp">
                 <i class="ti ti-brand-whatsapp" style="color:#fff;font-size:18px;"></i>
               </button>
