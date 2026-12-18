@@ -8,3 +8,14 @@
 - Usar só a senha por padrão. Primeiro nome é opcional, sem sobrenome, atendimento ou procedimento. A chamada sai da tela após 2 minutos, pode ser repetida ou limpa, e nomes não devem ser usados sem avaliar privacidade e a rotina da clínica. O estado não é um histórico de atendimentos. Validar retenção de fila/política de limpeza no ambiente de homologação antes de liberar nomes.
 - Fila e chamada sincronizam via consulta a cada três segundos. A posição, números e chamadas não são sincronizados com atendimento realizado ou financeiro; são apenas uma fila operacional.
 - Homologação manual: parear a TV, adicionar sem nome, chamar/repetir/limpar, confirmar sala vazia em outra clínica, revogar e verificar TV desconectada, simular rede offline, validar tela cheia e som no aparelho.
+
+## Teste automatizado local (PostgreSQL real)
+
+Crie previamente um banco local, descartável e vazio com nome começando por `rwdent_tv_test_`. Use somente uma instância sintética em `127.0.0.1`, sem credenciais ou túneis do Supabase gerenciado. O runner rejeita tabelas preexistentes. A conta local deve conseguir criar as roles fictícias e tabelas.
+
+Com Node.js e `pg` 8.x disponível:
+```sh
+PGDATABASE=rwdent_tv_test_suite PGPORT=5432 PGUSER=postgres node tests/painel-tv-postgres.cjs
+```
+
+Com `psql` local, alternativa: `PGDATABASE=rwdent_tv_test_suite PGPORT=5432 PGUSER=postgres bash tests/painel-tv-postgres.sh`. Rode somente um runner por banco descartável; use outro banco vazio para repetir. A suíte valida isolamento, acesso direto negado, resposta sem campos clínicos, expiração/revogação, repetição, limpeza, FIFO e 12 chamadas concorrentes sem duplicar senhas.
