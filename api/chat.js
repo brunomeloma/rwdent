@@ -10,7 +10,8 @@ const ACTIONS = Object.freeze({
   abrir_vendas: ['Revisar em vendas', 'vendas_fin'],
   abrir_estoque: ['Revisar no estoque', 'estoque_fin'],
   abrir_insumos: ['Revisar em materiais', 'materiais_fin'],
-  abrir_procedimentos: ['Revisar procedimentos e preços', 'procedimentos_fin']
+  abrir_procedimentos: ['Revisar procedimentos e preços', 'procedimentos_fin'],
+  abrir_retornos: ['Revisar retornos no sistema', 'resgate']
 });
 const routes = Object.freeze({
   agenda: ['abrir_agenda', 'Na agenda, escolha o dia e o horário e confira a disponibilidade do profissional. Só confirme depois de revisar os dados.'],
@@ -39,6 +40,16 @@ function limited(id) {
 const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 const plain = obj => obj !== null && typeof obj === 'object' && !Array.isArray(obj);
 function env(name) { return (process.env[name] || '').trim(); }
+function previewUsesIsolatedProject() {
+  // On Vercel, selectors are platform-set. Fail closed on previews and any
+  // nonproduction Vercel runtime with an unknown deployment target.
+  const target = env('VERCEL_ENV');
+  if (target !== 'preview' && !(env('VERCEL') === '1' && target !== 'production')) return true;
+  const server = env('SUPABASE_URL').replace(/\/$/, '');
+  const expected = env('RWDENT_AI_TEST_SUPABASE_URL').replace(/\/$/, '');
+  const canonical = /^https:\/\/([a-z0-9]{20})\.supabase\.co$/.exec(server);
+  return !!canonical && canonical[1] !== 'xdncwmxjdqiwykbcaddd' && server === expected;
+}
 function signingKey() {
   const secret = env('RWDENT_AI_PROPOSAL_SECRET');
   return Buffer.byteLength(secret, 'utf8') >= 32 ? secret : null;
@@ -162,6 +173,11 @@ function clinicDay(tomorrow) {
 
 function localRead(message) {
   const short = message.trim().replace(/[?!.]+$/, '');
+  const patient = /^(?:buscar|procurar|encontrar)\s+(?:o\s+|a\s+)?paciente\s+(.+)$/iu.exec(short);
+  if (patient) return { name: 'buscar_paciente', args: { nome: patient[1] } };
+  const birthday = /^(?:(?:ver|mostrar)\s+)?aniversariantes(?:\s+(?:do\s+m[eê]s|(?:do\s+)?m[eê]s\s+(\d{1,2})))?$/iu.exec(short);
+  if (birthday) return { name: 'aniversariantes_mes', args: birthday[1] ? { mes: Number(birthday[1]) } : {} };
+  if (/^(?:(?:ver|mostrar)\s+)?retornos atrasados$/iu.test(short)) return { name: 'retornos_atrasados', args: {} };
   const day = /^(?:(?:mostrar|mostre|ver|veja|consultar|consulte)\s+(?:a\s+)?)?agenda(?:\s+(?:de\s+)?(hoje|amanhã|amanha|20\d{2}-\d{2}-\d{2}))?$/i.exec(short);
   if (day) {
     const time = (day[1] || 'hoje').toLowerCase();
@@ -190,6 +206,55 @@ async function readAgenda(scope, day) {
     mensagem: 'Horários com registros. Disponibilidade, cancelamentos e profissional devem ser conferidos na agenda.' };
 }
 
+const MAX_PATIENT_RESULTS = 10;
+const MAX_BIRTHDAY_RESULTS = 30;
+const BIRTHDAY_SCAN_CAP = 1000;
+
+async function readPatient(scope, name) {
+  const query = typeof name === 'string' ? name.normalize('NFC').trim().replace(/\s+/g, ' ') : '';
+  // Exclude SQL/LIKE/PostgREST wildcard/filter syntax and numbers, so phone/CPF
+  // cannot be used accidentally. Only display names leave this narrow query.
+  if (query.length > 80 || !/^[\p{L}\p{M} .’'-]+$/u.test(query) || (query.match(/\p{L}/gu) || []).length < 3) {
+    return { ok: false, codigo: 'nome_invalido', mensagem: 'Informe pelo menos três letras do nome, sem telefone ou CPF.' };
+  }
+  const r = await scope.sb.from('pacientes').select('nome').eq('clinica_id', scope.clinicId)
+    .or('arquivado.eq.false,arquivado.is.null')
+    .ilike('nome', '%' + query + '%').order('nome').order('id').limit(MAX_PATIENT_RESULTS + 1);
+  if (r.error || !Array.isArray(r.data)) return { ok: false, codigo: 'pacientes_indisponiveis', mensagem: 'Não consegui consultar pacientes.' };
+  const pacientes = r.data.slice(0, MAX_PATIENT_RESULTS).map(p => ({ nome: String(p.nome).slice(0, 200) }));
+  return { ok: true, tipo: 'pacientes', total: pacientes.length, parcial: r.data.length > MAX_PATIENT_RESULTS, pacientes };
+}
+
+async function readBirthdays(scope, requested) {
+  const mes = requested == null ? Number(clinicDay(false).slice(5, 7)) : requested;
+  if (!Number.isInteger(mes) || mes < 1 || mes > 12) {
+    return { ok: false, codigo: 'mes_invalido', mensagem: 'Informe um mês de 1 a 12.' };
+  }
+  // PostgREST cannot filter by EXTRACT(MONTH) on this existing schema. Read
+  // bounded pages under RLS, do not expose birth years, and mark incomplete scans.
+  const anivers = [];
+  const page = 250;
+  let scannedAll = false;
+  for (let start = 0; start <= BIRTHDAY_SCAN_CAP; start += page) {
+    const size = Math.min(page, BIRTHDAY_SCAN_CAP + 1 - start);
+    const r = await scope.sb.from('pacientes').select('nome,nascimento').eq('clinica_id', scope.clinicId)
+      .or('arquivado.eq.false,arquivado.is.null').not('nascimento', 'is', null)
+      .order('id').range(start, start + size - 1);
+    if (r.error || !Array.isArray(r.data)) return { ok: false, codigo: 'aniversarios_indisponiveis', mensagem: 'Não consegui consultar aniversários.' };
+    if (start < BIRTHDAY_SCAN_CAP) {
+      for (const row of r.data) {
+        const match = /^(?:\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.exec(row.nascimento);
+        if (match && Number(match[1]) === mes) anivers.push({ nome: String(row.nome).slice(0, 200), dia: Number(match[2]) });
+      }
+    }
+    if (r.data.length < size) { scannedAll = true; break; }
+  }
+  anivers.sort((a, b) => a.dia - b.dia || a.nome.localeCompare(b.nome, 'pt-BR'));
+  const aniversariantes = anivers.slice(0, MAX_BIRTHDAY_RESULTS);
+  return { ok: true, tipo: 'aniversariantes', mes, total: aniversariantes.length,
+    parcial: !scannedAll || anivers.length > MAX_BIRTHDAY_RESULTS, aniversariantes };
+}
+
 async function clinicLookup(scope, tool) {
   if (!plain(tool) || typeof tool.name !== 'string') return null;
   const columns = {
@@ -199,6 +264,10 @@ async function clinicLookup(scope, tool) {
   };
   if (!plain(tool.args)) return null;
   if (tool.name === 'ver_agenda') return readAgenda(scope, tool.args.data);
+  if (tool.name === 'buscar_paciente') return readPatient(scope, tool.args.nome);
+  if (tool.name === 'aniversariantes_mes') return readBirthdays(scope, tool.args.mes);
+  if (tool.name === 'retornos_atrasados') return { ok: false, codigo: 'revisao_nativa', tela: 'resgate',
+    mensagem: 'Revise os retornos na tela Resgate. A agenda isolada não confirma quem foi atendido e quem já tem retorno válido.' };
   if (!has(columns, tool.name)) return null;
   const r = await scope.sb.from('financeiro_config').select(columns[tool.name]).eq('clinica_id', scope.clinicId)
     .order('updated_at', { ascending: false }).limit(1);
@@ -211,6 +280,7 @@ module.exports = async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Type', 'application/json');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Método não permitido.' });
+  if (!previewUsesIsolatedProject()) return res.status(503).json({ error: 'Assistente desativado nesta prévia até conectar um banco de testes isolado.' });
   const body = req.body;
   if (!plain(body)) return res.status(400).json({ error: 'Requisição inválida.' });
   if (body.clinicId != null && (typeof body.clinicId !== 'string' || !UUID.test(body.clinicId))) {
@@ -250,6 +320,16 @@ module.exports = async function handler(req, res) {
     const lookup = localRead(last.content);
     if (lookup) {
       const result = await clinicLookup(scope, lookup);
+      const patientActions = {
+        buscar_paciente: ['abrir_pacientes', 'Veja os resultados da busca por nome. Para informações completas, abra a tela Pacientes.'],
+        aniversariantes_mes: ['abrir_pacientes', 'Mostro só nome e dia. Se a lista estiver marcada como parcial, confirme os demais na tela do sistema.'],
+        retornos_atrasados: ['abrir_retornos', 'Revise os retornos na tela Resgate. Não usei agendamentos antigos como prova de atendimento.']
+      };
+      if (has(patientActions, lookup.name)) {
+        const [action, success] = patientActions[lookup.name];
+        const reply = result?.ok ? success : (result?.mensagem || success);
+        return res.status(200).json({ reply, result, refreshApp: false, proposals: secret ? [propose(secret, scope, action)] : [] });
+      }
       const action = lookup.name === 'ver_agenda' ? 'abrir_agenda' : 'abrir_procedimentos';
       const reply = !result?.ok ? (result?.mensagem || 'Não consegui confirmar essa informação. Confira no sistema.') :
         lookup.name === 'ver_agenda' ? 'Estes são os horários com registros na sua agenda, sem dados dos pacientes.' :
