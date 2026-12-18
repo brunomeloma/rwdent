@@ -279,18 +279,28 @@
         <div style="position:absolute;right:-40px;top:-40px;width:200px;height:200px;border-radius:50%;background:radial-gradient(circle, rgba(255,255,255,.08) 0%, rgba(255,255,255,0) 70%);pointer-events:none;"></div>
         <div style="position:absolute;left:-30px;bottom:-30px;width:150px;height:150px;border-radius:50%;background:radial-gradient(circle, rgba(255,255,255,.06) 0%, rgba(255,255,255,0) 70%);pointer-events:none;"></div>
         <div class="home-hero-date" id="home-hero-date" style="font-size:12px;font-weight:500;color:rgba(255,255,255,.65);margin-bottom:6px;letter-spacing:.4px;text-transform:uppercase;"></div>
-        <div class="home-hero-greeting" id="home-hero-greeting" style="font-size:28px;font-weight:700;color:#fff;margin-bottom:20px;letter-spacing:-.4px;line-height:1.2;">Bem-vinda à sua clínica! 👋</div>
+        <div class="home-hero-greeting" id="home-hero-greeting" style="font-size:28px;font-weight:700;color:#fff;margin-bottom:20px;letter-spacing:-.4px;line-height:1.2;">Boas-vindas à sua clínica! 👋</div>
         <div class="home-hero-stats" id="home-hero-stats" style="display:flex;gap:12px;flex-wrap:wrap;position:relative;z-index:1;"></div>
       </div>
 
+      <section id="rw-primeiros-passos" class="card dono-only" hidden aria-labelledby="rw-primeiros-titulo" style="padding:20px;margin-bottom:20px;border:1px solid #e8cdbf;">
+  <div style="display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap"><div><div style="font-size:11px;letter-spacing:1.2px;font-weight:700;color:#9b6650;text-transform:uppercase;">Sua clínica no RWDent</div><h2 id="rw-primeiros-titulo" style="font-size:21px;margin:4px 0 6px;">Prepare seu primeiro atendimento</h2><p style="font-size:13px;color:var(--rose-text);line-height:1.5;">Configure a clínica, cadastre a equipe e comece a agendar. Preços e estoque só mudam quando você salvar uma edição.</p></div><button type="button" class="btn-secondary" onclick="rwDispensarPrimeirosPassos()" aria-label="Ocultar primeiros passos">Agora não</button></div>
+  <div class="rw-primeiros-acoes" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:9px;margin-top:14px;">
+  <button class="btn-secondary" onclick="switchTab('configuracoes')"><i class="ti ti-settings"></i> Identidade da clínica</button>
+  <button class="btn-secondary" onclick="switchTab('profissionais')"><i class="ti ti-briefcase"></i> Profissionais</button>
+  <button class="btn-secondary" onclick="rwNovoPaciente()"><i class="ti ti-user-plus"></i> Cadastrar paciente</button>
+  <button class="btn-secondary" onclick="switchTab('procedimentos_fin')"><i class="ti ti-dental"></i> Conferir preços</button>
+  </div>
+</section>
       <!-- ── QUICK ACTIONS BAR (Medical UX Standard) ── -->
       <div style="display:flex;gap:12px;margin-bottom:32px;flex-wrap:wrap;padding:18px 24px;background:linear-gradient(135deg,rgba(212,115,90,.06),rgba(212,115,90,.02));border-radius:18px;border:1.5px solid rgba(212,115,90,.12);box-shadow:0 2px 8px rgba(122,48,32,.04);">
         <button class="btn-primary" onclick="switchTab('agendar')" style="font-size:13px;font-weight:600;padding:10px 18px;display:flex;align-items:center;gap:7px;border-radius:11px;transition:all .2s cubic-bezier(.4,0,.2,1);box-shadow:0 2px 8px rgba(122,48,32,.15);">
           <i class="ti ti-calendar-plus" style="font-size:16px;"></i> Novo Agendamento
         </button>
-        <button class="btn-primary" onclick="switchTab('pacientes')" style="font-size:13px;font-weight:600;padding:10px 18px;display:flex;align-items:center;gap:7px;border-radius:11px;background:rgba(212,115,90,.1);color:var(--rose-dark);border:1.5px solid rgba(212,115,90,.25);box-shadow:none;transition:all .2s cubic-bezier(.4,0,.2,1);">
+        <button class="btn-primary" onclick="rwNovoPaciente()" style="font-size:13px;font-weight:600;padding:10px 18px;display:flex;align-items:center;gap:7px;border-radius:11px;background:rgba(212,115,90,.1);color:var(--rose-dark);border:1.5px solid rgba(212,115,90,.25);box-shadow:none;transition:all .2s cubic-bezier(.4,0,.2,1);">
           <i class="ti ti-user-plus" style="font-size:16px;"></i> Novo Paciente
         </button>
+        <button class="btn-secondary" onclick="rwAbrirPainelTV()" style="font-size:13px;font-weight:600;min-height:44px;display:flex;align-items:center;gap:7px;"><span aria-hidden="true">▣</span> Painel de chamadas</button>
         <button class="btn-secondary" onclick="relProdutividade()" style="font-size:13px;font-weight:600;padding:10px 18px;display:flex;align-items:center;gap:7px;margin-left:auto;border-radius:11px;transition:all .2s cubic-bezier(.4,0,.2,1);">
           <i class="ti ti-chart-dots-3" style="font-size:16px;"></i> Relatórios
         </button>
@@ -2173,6 +2183,7 @@
     <!-- ADMIN PANEL -->
     <div id="tab-admin" class="content" style="display:none;">
       <div class="admin-stats" id="admin-stats"></div>
+      <section class="card" id="rw-admin-alertas"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;"><h2><i class="ti ti-bell"></i> Novos cadastros</h2><button type="button" class="btn-secondary" onclick="rwAdminCadastroAlertas()">Atualizar</button></div><p id="rw-admin-alertas-status" role="status" aria-live="polite" style="font-size:13px;color:var(--rose-text)">Consultando avisos...</p><ul id="rw-admin-alertas-lista" style="list-style:none;padding:0"></ul></section>
       <div class="card">
         <h2><i class="ti ti-shield-check"></i> Gerenciar Contas</h2>
         <div class="admin-filter-bar" id="admin-filters">
@@ -2249,7 +2260,8 @@
   <div style="color:var(--rose-text);font-size:14px;">Carregando...</div>
 </div>
 
-<script src="app.js?v=101"></script>
+<script src="painel-tv-controle.js?v=1"></script>
+<script src="app.js?v=102"></script>
 <script src="rw-calendar.js?v=2"></script>
 <script src="rw-shell.js?v=3" defer></script>
 

@@ -68,14 +68,29 @@
   };return q
  }
  const session=()=>sessionStorage.getItem(sessionKey)==='1'?{user,access_token:'fixture-only-not-a-real-token'}:null;
- const api={auth:{getSession:async()=>({data:{session:session()},error:null}),signInWithPassword:async({email})=>{if(email!==owner.email&&email!==member.email)return {data:null,error:{message:'Use apenas a conta fictícia exibida.'}};sessionStorage.setItem(sessionKey,'1');return {data:{user,session:session()},error:null}},signOut:async()=>{sessionStorage.removeItem(sessionKey);return {error:null}},signUp:async()=>({error:err}),resetPasswordForEmail:async()=>({error:err}),updateUser:async()=>({error:err}),getUser:async()=>({data:{user},error:null}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})},
- from:createQuery,rpc:async(name)=>({data:(name==='rwdent_minha_clinica'||name==='rwdent_minha_clinica_v2')?copy({...clinic,feature_alinhadores:false}):false,error:null}),
+ const tvKey='rw-demo-tv-v1';
+ function tvMock(params){
+   if(params.p_clinica!==ci||!session())return {data:null,error:err};
+   let state;try{state=JSON.parse(localStorage.getItem(tvKey)||'null')}catch{}
+   state=state||{prox:1,fila:[],atual:null,token:null};
+   if(params.p_acao==='adicionar'){state.fila.push({numero:state.prox++,primeiro_nome:params.p_nome?'Marina (teste)':null});}
+   if(params.p_acao==='chamar'&&state.fila.length){state.atual={...state.fila.shift(),chamado_em:Date.now()}}
+   if(params.p_acao==='repetir'&&state.atual)state.atual.chamado_em=Date.now();
+   if(params.p_acao==='limpar')state.atual=null;
+   if(params.p_acao==='parear'){if(staff)return {data:null,error:err};state.token=params.p_token;state.expira=Date.now()+8*3600000;}
+   if(params.p_acao==='revogar'){if(staff)return {data:null,error:err};state.token=null;state.atual=null;}
+   if(params.p_acao!=='listar')localStorage.setItem(tvKey,JSON.stringify(state));
+   const atual=state.atual&&Date.now()-state.atual.chamado_em<120000?state.atual:null;
+   return {data:{fila:state.fila,atual,dono:!staff,pareada:!!state.token},error:null};
+ }
+ const api={auth:{getSession:async()=>({data:{session:session()},error:null}),signInWithPassword:async({email})=>{if(email!==owner.email&&email!==member.email)return {data:null,error:{message:'Use apenas a conta fictícia exibida.'}};sessionStorage.setItem(sessionKey,'1');return {data:{user,session:session()},error:null}},signOut:async()=>{sessionStorage.removeItem(sessionKey);return {error:null}},signUp:async({email})=>{if(email!=='nova-clinica@example.test')return {error:err};localStorage.setItem('rw-demo-alert-v1',JSON.stringify({at:new Date().toISOString(),read:false}));return {data:{user:{id:'fake-new-titular'},session:null},error:null}},resetPasswordForEmail:async()=>({error:err}),updateUser:async()=>({error:err}),getUser:async()=>({data:{user},error:null}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})},
+ from:createQuery,rpc:async(name,params)=>name==='rw_painel_tv_operar'?tvMock(params||{}):({data:(name==='rwdent_minha_clinica'||name==='rwdent_minha_clinica_v2')?copy({...clinic,feature_alinhadores:false}):false,error:null}),
  storage:{from:()=>({list:async()=>({data:[],error:null}),upload:async()=>({error:err}),remove:async()=>({error:err}),createSignedUrl:async()=>({data:null,error:err}),getPublicUrl:()=>({data:{publicUrl:''}})})}};
  window.supabase={createClient:()=>api};
  // Second safety barrier in addition to connect-src 'none' in both HTML documents.
  window.fetch=async()=>new Response(JSON.stringify({error:err.message}),{status:403,headers:{'Content-Type':'application/json'}});
  window.open=()=>{if(typeof showToast==='function')showToast('Links externos estão bloqueados nesta demonstração.','warn');return null};
- document.addEventListener('click',e=>{const a=e.target.closest?.('a[href]');if(!a)return;const u=new URL(a.href,location.href);if(u.protocol==='blob:'||u.protocol==='data:'||u.hash&&u.pathname===location.pathname)return;if(u.origin===location.origin&&['/','/app.html','/index.html','/tests/fixtures/danfe-kit-ficticia.pdf'].includes(u.pathname))return;e.preventDefault();if(typeof showToast==='function')showToast('Link externo desativado neste ambiente de teste.','warn');},true);
+ document.addEventListener('click',e=>{const a=e.target.closest?.('a[href]');if(!a)return;const u=new URL(a.href,location.href);if(u.protocol==='blob:'||u.protocol==='data:'||u.hash&&u.pathname===location.pathname)return;if(u.origin===location.origin&&['/','/app.html','/index.html','/tests/fixtures/danfe-kit-ficticia.pdf','/painel-tv.html','/comercial.html','/admin-demo.html','/privacidade.html','/termos.html'].includes(u.pathname))return;e.preventDefault();if(typeof showToast==='function')showToast('Link externo desativado neste ambiente de teste.','warn');},true);
  try{localStorage.setItem('rwdent_tour_visto_'+user.id,'1');localStorage.removeItem('rwdent-push-on')}catch{}
  window.rwExemploNotaKit=function(){
   if(typeof nfAbrirRevisao!=='function')return;
