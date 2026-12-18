@@ -243,6 +243,7 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
         </div>
         <div class="rw-signup-note"><b>Plano mensal: R$ 69,90</b><span>O cadastro não realiza cobrança. A liberação e as opções de contratação são conferidas antes de iniciar a assinatura.</span></div>
         <label class="rw-signup-consent"><input id="cad-termos" type="checkbox"/> <span>Li e aceito os <a href="/termos.html" target="_blank" rel="noopener">Termos de Uso</a> e a <a href="/privacidade.html" target="_blank" rel="noopener">Política de Privacidade</a>.</span></label>
+        <div class="rw-signup-note" style="margin-top:8px"><span>Depois do cadastro, abriremos o WhatsApp do responsável para orientar a liberação. Você decide se quer enviar a mensagem.</span></div>
         <button class="btn-primary" id="btn-cad" onclick="doCadastro()">
           <i class="ti ti-send"></i><span id="btn-cad-text">Criar conta da clínica</span>
         </button>
@@ -256,6 +257,8 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
           <h2>Cadastro em análise</h2>
           <p>Seu pedido de acesso está aguardando aprovação.</p>
           <div class="rw-signup-note" id="pending-next"><b>O que acontece agora?</b><span>Confirme seu e-mail, aguarde a liberação e entre com a senha criada. Nenhuma cobrança foi feita.</span></div>
+          <a id="pending-whatsapp" class="btn-primary" href="https://wa.me/5599988492438?text=Ol%C3%A1%2C%20Bruno%21%20Gostaria%20de%20informa%C3%A7%C3%B5es%20sobre%20o%20meu%20cadastro%20no%20RWDent." target="_blank" rel="noopener noreferrer" style="background:#176b48;text-decoration:none;"><i class="ti ti-brand-whatsapp"></i> Falar com Bruno pelo WhatsApp</a>
+          <p style="margin:10px 0 2px;font-size:12px;">Se o WhatsApp não abrir automaticamente, toque no botão acima. A mensagem não é enviada sem sua confirmação.</p>
           <button class="btn-primary" onclick="doLogout()"><i class="ti ti-login"></i> Voltar para entrar</button>
           <a class="link-btn" href="/comercial.html" style="display:block;margin-top:15px">Conhecer o plano</a>
         </div>
@@ -489,6 +492,20 @@ async function renovarAssinatura(){
   }
 }
 
+function linkWhatsAppCadastro(nomeClinica=''){
+  const clinica=String(nomeClinica||'').replace(/\s+/g,' ').trim().slice(0,120);
+  const mensagem='Olá, Bruno! Acabei de solicitar o cadastro no RWDent'+(clinica?' para a clínica '+clinica:'')+'. Gostaria de informações sobre a liberação do acesso e a assinatura.';
+  return 'https://wa.me/5599988492438?text='+encodeURIComponent(mensagem);
+}
+function abrirWhatsAppCadastro(nomeClinica){
+  const link=linkWhatsAppCadastro(nomeClinica);
+  const btn=document.getElementById('pending-whatsapp');
+  if(btn) btn.href=link;
+  // O popup pode ser bloqueado após a resposta assíncrona de cadastro.
+  // O botão visível sempre permite que o cliente abra a mesma conversa.
+  try { window.open(link,'_blank','noopener,noreferrer'); } catch(_) {}
+}
+
 async function doCadastro() {
   const nome     = document.getElementById('cad-nome').value.trim();
   const clinica  = document.getElementById('cad-clinica').value.trim();
@@ -544,6 +561,8 @@ async function doCadastro() {
       document.querySelector('#panel-pending p').textContent = 'Se este e-mail puder ser cadastrado, você receberá um link de confirmação. Depois disso, acompanhe a liberação entrando na sua conta.';
       document.getElementById('pending-next').hidden = false;
     }
+    // Somente um retorno de cadastro sem erro abre o contato; confirmação de e-mail continua necessária.
+    if(document.getElementById('panel-pending').style.display !== 'none') abrirWhatsAppCadastro(clinica);
 
   } catch(e) {
     show('Erro inesperado: ' + e.message);
