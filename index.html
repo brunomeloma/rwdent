@@ -161,7 +161,7 @@ h1, h2, .login-header h2, .brand-title {font-family: 'Instrument Serif', Georgia
 
   <!-- LADO DIREITO — LOGIN -->
   <div class="login-panel">
-    <div class="login-form"><div style="padding:11px 14px;background:#fae9e0;color:#7a3020;border:1px solid #eed5c7;border-radius:12px;font-size:12px;margin-bottom:20px;"><b>AMBIENTE DE TESTE</b> · Use apenas os dados fictícios que já estão preenchidos. Não há conexão com seu estoque real.</div>
+    <div class="login-form"><div style="padding:11px 14px;background:#fae9e0;color:#7a3020;border:1px solid #eed5c7;border-radius:12px;font-size:12px;margin-bottom:20px;"><b>AMBIENTE DE TESTE</b> · Use apenas os dados fictícios que já estão preenchidos. Não há conexão com seu estoque real.<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:9px"><a href="/index.html?perfil=titular">Testar titular</a> · <a href="/index.html?perfil=secretaria">Testar secretária</a></div></div>
       <!-- Spinner enquanto verifica sessão -->
       <div id="panel-reset" style="display:none">
   <div class="login-header"><h2>Nova senha</h2><p id="reset-help">Validando o link de recuperação...</p></div>
@@ -411,6 +411,10 @@ async function checkAndRedirect(user) {
         return;
       }
       showPanel('pending');
+      const suspenso = perfil.status !== 'pendente';
+      const titulo = document.querySelector('#panel-pending h2'), texto = document.querySelector('#panel-pending p');
+      if(titulo) titulo.textContent = suspenso ? 'Acesso suspenso' : 'Cadastro em análise';
+      if(texto) texto.textContent = suspenso ? 'Fale com o responsável para verificar a situação da conta.' : 'Seu pedido de acesso está aguardando aprovação.';
       return;
     }
 
@@ -587,7 +591,8 @@ document.addEventListener('keydown', e => {
     const msgs = {
       sem_clinica: 'Clínica não encontrada. Faça seu cadastro.',
       pendente: 'Seu cadastro ainda está aguardando aprovação.',
-      clinica_vencida: 'O acesso da clínica venceu. Fale com o responsável para renovar.'
+      clinica_vencida: 'O acesso da clínica venceu. Fale com o responsável para renovar.',
+      clinica_revogada: 'O acesso à clínica foi suspenso. Fale com o responsável.'
     };
     if(msgs[msg] && errEl){ errEl.textContent = msgs[msg]; errEl.classList.add('show'); }
     history.replaceState(null, '', 'index.html');

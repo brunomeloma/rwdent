@@ -2,15 +2,21 @@
 (function(){
  'use strict';
  const sessionKey='rw-fixture-session-v1';
- const user={id:'demo-fixture-user',email:'demo@example.test'};
- const clinic={id:'demo-fixture-clinic',user_id:user.id,status:'aprovado',nome_cli:'Clínica Demonstração',nome_resp:'Equipe de demonstração',cor_marca:null,expira_em:null,telefone:'',email:user.email};
+ const roleKey='rw-fixture-role-v1',stateKey='rw-fixture-state-v1',params=new URLSearchParams(location.search),requested=params.get('perfil');
+ if(requested==='secretaria'||requested==='titular'){sessionStorage.setItem(roleKey,requested);sessionStorage.setItem(stateKey,['vencida','revogada'].includes(params.get('estado'))?params.get('estado'):'ativa');sessionStorage.removeItem(sessionKey);}
+ const fixtureState=sessionStorage.getItem(stateKey)||'ativa';
+ const staff=sessionStorage.getItem(roleKey)==='secretaria';
+ const owner={id:'demo-fixture-user',email:'demo@example.test'};
+ const member={id:'demo-fixture-staff',email:'secretaria@example.test'};
+ const user=staff?member:owner;
+ const clinic={id:'demo-fixture-clinic',user_id:owner.id,status:fixtureState==='revogada'?'rejeitado':'aprovado',nome_cli:'Clínica Demonstração',nome_resp:'Equipe de demonstração',cor_marca:null,expira_em:fixtureState==='vencida'?'2020-01-01T00:00:00Z':null,telefone:'',email:user.email};
  const now=new Date(), date=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
  const copy=x=>JSON.parse(JSON.stringify(x));
  const ci=clinic.id;
  const pts=['Paciente Ana (teste)','Paciente Bruno (teste)','Paciente Camila (teste)','Paciente Daniel (teste)'].map((nome,i)=>({id:i+1,clinica_id:ci,nome,telefone:'',email:'',cpf:'',nascimento:'1990-01-01',plano:'Particular',notas:'Registro de teste',prontuarios:[],arquivado:false}));
  const profs=[{id:1,clinica_id:ci,nome:'Dentista demonstração',especialidade:'Clínica geral',cro:'',cor:'#d4735a',principal:true}];
  const appts=pts.map((p,i)=>({id:i+1,clinica_id:ci,paciente_id:p.id,nome:p.nome,data:date,horario:['08:30','10:00','14:00','15:30'][i],duracao:30,procedimento:['Avaliação inicial','Limpeza','Manutenção ortodôntica','Retorno'][i],telefone:'',prof_id:1,prof_nome:profs[0].nome,obs:i<2?'<!--AGSTATUS:'+['compareceu','confirmado'][i]+':AGSTATUS-->':''}));
- const tables={clinicas:[clinic],clinica_membros:[],agendamentos:appts,profissionais:profs,pacientes:pts,anamneses:[],anamnese_links:[],lista_espera:[],procedimentos_dentes:[],atendimentos_odonto:[],plano_tratamento:[],log_atividades:[],
+ const tables={clinicas:[clinic],clinica_membros:[{id:1,user_id:member.id,clinica_id:ci,papel:'secretaria'}],agendamentos:appts,profissionais:profs,pacientes:pts,anamneses:[],anamnese_links:[],lista_espera:[],procedimentos_dentes:[],atendimentos_odonto:[],plano_tratamento:[],log_atividades:[],
  financeiro_config:[{id:1,clinica_id:ci,procs:'[]',mats:'[]',estoque:JSON.stringify({5:{atual:37,min:20,compra:100},8:{atual:12,min:20,compra:100}}),proc_insumos:'{}',vendas:'[]',despesas:'[]',combos:'[]',updated_at:new Date().toISOString()}]};
 
  const auditWrites=[];let auditBefore=null;
@@ -62,8 +68,8 @@
   };return q
  }
  const session=()=>sessionStorage.getItem(sessionKey)==='1'?{user,access_token:'fixture-only-not-a-real-token'}:null;
- const api={auth:{getSession:async()=>({data:{session:session()},error:null}),signInWithPassword:async({email})=>{if(email!==user.email)return {data:null,error:{message:'Use apenas a conta fictícia exibida.'}};sessionStorage.setItem(sessionKey,'1');return {data:{user,session:session()},error:null}},signOut:async()=>{sessionStorage.removeItem(sessionKey);return {error:null}},signUp:async()=>({error:err}),resetPasswordForEmail:async()=>({error:err}),updateUser:async()=>({error:err}),getUser:async()=>({data:{user},error:null}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})},
- from:createQuery,rpc:async(name)=>({data:name==='rwdent_minha_clinica'?copy(clinic):false,error:null}),
+ const api={auth:{getSession:async()=>({data:{session:session()},error:null}),signInWithPassword:async({email})=>{if(email!==owner.email&&email!==member.email)return {data:null,error:{message:'Use apenas a conta fictícia exibida.'}};sessionStorage.setItem(sessionKey,'1');return {data:{user,session:session()},error:null}},signOut:async()=>{sessionStorage.removeItem(sessionKey);return {error:null}},signUp:async()=>({error:err}),resetPasswordForEmail:async()=>({error:err}),updateUser:async()=>({error:err}),getUser:async()=>({data:{user},error:null}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})},
+ from:createQuery,rpc:async(name)=>({data:(name==='rwdent_minha_clinica'||name==='rwdent_minha_clinica_v2')?copy({...clinic,feature_alinhadores:false}):false,error:null}),
  storage:{from:()=>({list:async()=>({data:[],error:null}),upload:async()=>({error:err}),remove:async()=>({error:err}),createSignedUrl:async()=>({data:null,error:err}),getPublicUrl:()=>({data:{publicUrl:''}})})}};
  window.supabase={createClient:()=>api};
  // Second safety barrier in addition to connect-src 'none' in both HTML documents.

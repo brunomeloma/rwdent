@@ -25,34 +25,21 @@ let currentUser = null;
 let clinicaId = null;       // ID da clínica do usuário logado (multi-tenant)
 let clinicaData = null;     // Dados completos da clínica
 let _isRhaizaClinic = false; // Recursos exclusivos da clínica Rhaiza
-// Papel do login nesta clínica: 'dono' (padrão) ou 'secretaria'. A secretária
-// tem login próprio e NÃO enxerga as telas financeiras (as mesmas que já ficam
-// atrás do PIN). A trava real é a RLS do banco (clinica_membros); isto aqui só
-// controla o que aparece na tela dela.
+// Papéis locais: equipe tem as mesmas operações clínicas e financeiras.
+// Gestão da conta titular (usuários, assinatura, identidade e backup) e administração global são distintas.
 let _papelUsuario = 'dono';
+let _siteAdminAllowed = false;
 function _ehSecretaria(){ return _papelUsuario === 'secretaria'; }
-
-// Esconde da secretária as MESMAS telas que já ficam atrás do PIN financeiro:
-// Painel Financeiro (que contém Produtividade e Comissões) e o faturamento
-// acumulado da Home. Para o dono, não faz nada. A trava de verdade é a RLS do
-// banco; isto é a camada visual.
+function _titularDaClinica(){
+  return _papelUsuario === 'dono' && !!currentUser?.id && currentUser.id === clinicaData?.user_id;
+}
 function aplicarGatingSecretaria(){
   const sec = _ehSecretaria();
-  // Entradas de menu que levam ao Painel Financeiro
-  document.querySelectorAll('[data-tab="financeiro"], [onclick*="switchTab(\'financeiro\')"]').forEach(el=>{
-    el.style.display = sec ? 'none' : '';
-  });
-  // Bloco de configurar PIN financeiro em Configurações (não faz sentido pra ela)
+  // O financeiro é uma área operacional da clínica também para a equipe.
+  document.querySelectorAll('[data-tab="financeiro"], [onclick*="switchTab(\'financeiro\')"]').forEach(el=>{ el.style.display = ''; });
   document.querySelectorAll('.dono-only').forEach(el=>{ el.style.display = sec ? 'none' : ''; });
-  // Na tela de Configurações, a secretária só enxerga "Alterar senha" e
-  // "Aparência" (o resto é dono-only). O título "Configurações da Clínica"
-  // ficaria enganoso, então vira "Minha conta" pra ela.
-  const _cfgTit = document.getElementById('cfg-titulo');
-  if(_cfgTit) _cfgTit.textContent = sec ? 'Minha conta' : 'Configurações da Clínica';
-  // Se por algum motivo ela estiver na aba financeiro, tira dela
-  if(sec && document.getElementById('tab-financeiro')?.style.display !== 'none'){
-    switchTab('home');
-  }
+  const title = document.getElementById('cfg-titulo');
+  if(title) title.textContent = 'Configurações da Clínica';
   if(typeof renderHomeStats === 'function' && document.getElementById('tab-home')) renderHomeStats();
 }
 // Só usado pra mostrar/esconder botão na tela mais rápido (evita esperar
@@ -71,7 +58,7 @@ const _ADMIN_IDS = ['09f21b22-76c8-4aee-8af4-9fc292ff08d4','b39d8b67-0610-4708-9
 // e isto controla só o que a tela mostra — o poder real é gateado no servidor).
 const _ADMIN_GERAL_EMAILS = ['brunomeloma54@gmail.com'];
 function _ehAdminGeral(){
-  return !!currentUser && _ADMIN_GERAL_EMAILS.includes((currentUser.email||'').toLowerCase());
+  return !_ehSecretaria() && _siteAdminAllowed && !!currentUser && _ADMIN_GERAL_EMAILS.includes((currentUser.email||'').toLowerCase());
 }
 
 // Transforma a tela na conta administrativa do site: esconde TUDO de clínica
@@ -226,6 +213,7 @@ async function checkClinicaApproval(){
   const errEl = document.getElementById('login-err');
   let cli = null;
   _papelUsuario = 'dono';
+  _siteAdminAllowed = false;
 
   // 1) MEMBRO primeiro: sou secretária de alguma clínica? Isto tem PRIORIDADE
   //    sobre "ser dono" de propósito: criar um login dispara um gatilho no banco
@@ -245,13 +233,16 @@ async function checkClinicaApproval(){
   if(_vinc){
     // Carrega a clínica por uma função que devolve SÓ colunas seguras (nome,
     // logo, cor, status) — nunca email/telefone/assinatura/user_id do dono.
-    let cliMembro = null, _msg = '';
+    let cliMembro = null, _msg = '', legado = false;
     try{
-      const r = await _sb.rpc('rwdent_minha_clinica');
+      let r = await _sb.rpc('rwdent_minha_clinica_v2');
+      // Durante a migração, a RPC nova pode ainda não existir. Só nesse caso usamos a v1.
+      legado = !!r.error && (['PGRST202','42883'].includes(r.error.code) || /could not find.*function|function.*does not exist/i.test(r.error.message||''));
+      if(legado) r = await _sb.rpc('rwdent_minha_clinica');
       if(r.error) _msg = r.error.message;
-      cliMembro = Array.isArray(r.data) ? r.data[0] : r.data;
+      else cliMembro = Array.isArray(r.data) ? r.data[0] : r.data;
     }catch(e){ _msg = e?.message || 'função indisponível'; }
-    if(!cliMembro){
+    if(!cliMembro && legado){
       const r2 = await _sb.from('clinicas').select('*').eq('id', _vinc.clinica_id).maybeSingle();
       cliMembro = r2.data;
       if(!cliMembro && r2.error) _msg = _msg || r2.error.message;
@@ -281,7 +272,8 @@ async function checkClinicaApproval(){
   }
   if(cli.status !== 'aprovado'){
     await _sb.auth.signOut(); currentUser=null;
-    window.location.replace('index.html?msg=pendente');
+    const motivo = cli.status==='pendente' ? 'pendente' : 'clinica_revogada';
+    window.location.replace('index.html?msg='+motivo);
     return false;
   }
   // Secretária + clínica vencida: ela não paga, então é bloqueada com aviso (não
@@ -297,20 +289,25 @@ async function checkClinicaApproval(){
   // Diagnóstico: deixa claro no console QUAL conta e QUAL clínica carregaram —
   // ajuda a flagrar confusão de sessão entre contas (abrir F12 → Console).
   try{ console.log('[RWDent] login:', currentUser.email, '| papel:', _papelUsuario, '| clínica:', cli.nome_cli, '('+cli.id+')'); }catch(e){}
-  // Aplica o gating de secretária (esconde financeiro) assim que sabemos o papel.
+  // Aplica as permissões visuais da conta de equipe.
   aplicarGatingSecretaria();
   // Atualiza nome da clínica na interface
   const el = document.getElementById('header-clinica');
   if(el) el.textContent = cli.nome_cli || 'Minha Clínica';
   aplicarBranding();
   // Recursos exclusivos da Rhaiza: alinhadores e aparelhos
-  const _isMainClinic = cli.user_id === 'b39d8b67-0610-4708-9733-104db7f0307b';
+  const _isMainClinic = cli.feature_alinhadores === true || cli.user_id === 'b39d8b67-0610-4708-9733-104db7f0307b';
   _isRhaizaClinic = _isMainClinic;
   document.querySelectorAll('[data-tab="invisalign_apresentacao"], [onclick*="invisalign"], .rhaiza-only').forEach(b=>{
     b.style.display = _isMainClinic ? '' : 'none';
   });
-  // Admin panel — apenas para o administrador
-  const _isAdmin = _ADMIN_IDS.includes(cli.user_id);
+  // O painel global depende da identidade da sessão, não do dono da clínica.
+  // Um membro de uma clínica administrada por um admin nunca herda esta permissão.
+  if(_titularDaClinica()){
+    try{ const r = await _sb.rpc('rwdent_is_admin'); _siteAdminAllowed = !r.error && r.data === true; }
+    catch(e){ _siteAdminAllowed = false; }
+  }
+  const _isAdmin = _siteAdminAllowed && _titularDaClinica();
   document.querySelectorAll('.admin-only').forEach(b=>{
     b.style.display = _isAdmin ? '' : 'none';
   });
@@ -395,6 +392,7 @@ function aplicarBranding(){
 }
 
 async function uploadLogoClinica(file){
+  if(!_titularDaClinica()){ showToast('Gestão da conta reservada ao titular da clínica.','warn'); return; }
   if(!file) return;
   if(!file.type.startsWith('image/')){ showToast('Envie um arquivo de imagem.','error'); return; }
   if(file.size > 3*1024*1024){ showToast('A logo deve ter até 3 MB.','error'); return; }
@@ -421,6 +419,7 @@ async function uploadLogoClinica(file){
 }
 
 async function removerLogoClinica(){
+  if(!_titularDaClinica()){ showToast('Gestão da conta reservada ao titular da clínica.','warn'); return; }
   if(!confirm('Remover a logo da clínica?')) return;
   showLoading(true);
   const { error } = await _sb.from('clinicas').update({ logo_url: null }).eq('id', clinicaId);
@@ -436,6 +435,7 @@ async function removerLogoClinica(){
 // Salva só a cor da marca, sem precisar rolar até "Salvar alterações"
 // lá em cima e submeter o formulário inteiro de novo.
 async function salvarCorMarca(){
+  if(!_titularDaClinica()){ showToast('Gestão da conta reservada ao titular da clínica.','warn'); return; }
   const cor_marca = document.getElementById('cfg-cor-marca')?.value || null;
   showLoading(true);
   let { error } = await _sb.from('clinicas').update({ cor_marca }).eq('id', clinicaId);
@@ -453,7 +453,7 @@ let _adminClinics = [];
 let _adminFilterStatus = 'todos';
 
 async function loadAdminPanel(){
-  if(!_ADMIN_IDS.includes(currentUser?.id)) return;
+  if(!_siteAdminAllowed || !_titularDaClinica()) return;
   const { data: isDbAdmin } = await _sb.rpc('rwdent_is_admin');
   if(!isDbAdmin){ showToast('Acesso admin negado pelo servidor.','error'); return; }
   showLoading(true);
@@ -743,6 +743,7 @@ function _sessionStartTimer(){
     if(session){
       currentUser=session.user;
       const ok = await checkClinicaApproval();
+      if(!ok) return; // a função já redirecionou com o motivo de bloqueio
       if(ok){
         // Verifica expiração da conta (trial/assinatura)
         if(clinicaData.expira_em){
@@ -931,7 +932,7 @@ function toggleMobileMore(){
 }
 
 // O antigo PIN financeiro foi aposentado: agora a secretária tem LOGIN PRÓPRIO
-// (perfil 'secretaria', ver aplicarGatingSecretaria), que esconde o financeiro
+// (perfil de equipe, ver aplicarGatingSecretaria), com acesso operacional à clínica
 // pela identidade dela — sem PIN compartilhado. No login do DONO o faturamento
 // aparece sempre, então _finVerificado nasce true. As funções de PIN abaixo
 // ficam sem uso, mas foram mantidas inertes pra não quebrar chamadas antigas;
@@ -995,6 +996,7 @@ async function _secApi(body){
   return { ok: resp.ok, json };
 }
 async function secCriar(){
+  if(!_titularDaClinica()){ showToast('Gestão da conta reservada ao titular da clínica.','warn'); return; }
   const email = (document.getElementById('sec-email')?.value||'').trim();
   const senha = (document.getElementById('sec-senha')?.value||'');
   if(!email || !senha){ showToast('Preencha e-mail e senha da secretária.','warn'); return; }
@@ -1008,6 +1010,7 @@ async function secCriar(){
   secCarregar();
 }
 async function secRemover(userId, email){
+  if(!_titularDaClinica()){ showToast('Gestão da conta reservada ao titular da clínica.','warn'); return; }
   if(!confirm(`Remover o acesso de ${email||'esta secretária'}? O login dela deixa de funcionar.`)) return;
   showLoading(true);
   const { ok, json } = await _secApi({ action:'remover', userId });
@@ -1027,6 +1030,7 @@ function _toggleSenha(inputId, btn){
 }
 
 async function secCarregar(){
+  if(!_titularDaClinica()){ return; }
   const el = document.getElementById('sec-lista');
   if(!el) return;
   const { ok, json } = await _secApi({ action:'listar' });
@@ -1117,11 +1121,7 @@ function switchTab(tab){
     document.body.style.overflow = '';
   }
   if(tab==='invisalign_apresentacao' && !_isRhaizaClinic) tab='home';
-  // Secretária nunca entra no Painel Financeiro (nem via PIN — ela não tem).
-  if(tab==='financeiro' && _ehSecretaria()){
-    showToast('Área financeira restrita ao responsável da clínica.','warn');
-    return;
-  }
+  if(tab==='admin' && (!_siteAdminAllowed || !_titularDaClinica())){ showToast('Painel de administração do site restrito.','warn'); return; }
   if(tab==='financeiro' && !_finVerificado){
     pedirFinPinFaturamento().then(ok=>{ if(ok) switchTab('financeiro'); });
     return;
@@ -1274,21 +1274,9 @@ function renderHomeStats(){
   // Usa o valor REALMENTE pago (não o total da venda) — uma venda parcelada
   // com só a entrada paga não deve contar como se tivesse sido paga inteira.
   const _fatMes = vendas.filter(v=>v.status==='finalizada'&&(v.data||v.dataFinal||'').slice(0,7)===_mesStat).reduce((a,v)=>a+vendaValorPago(v),0);
-  // Card de faturamento:
-  //  - Dono: faturamento do MÊS, atrás do PIN (cadeado se não verificado).
-  //  - Secretária: "Vendas de hoje" — só o dia, zera todo dia. Ela nunca vê o
-  //    acumulado do mês nem tem cadeado/PIN (não é área dela).
-  let _fatCard;
-  if(_ehSecretaria()){
-    const _vendasHoje = vendas.filter(v=>v.status==='finalizada'&&(v.dataFinal||v.data||'').slice(0,10)===hoje_str)
-                              .reduce((a,v)=>a+vendaValorPago(v),0);
-    _fatCard = `<div class="home-hero-stat"><div class="home-hero-stat-val">${fmtBRL(_vendasHoje)}</div><div class="home-hero-stat-lbl">Vendas de hoje</div></div>`;
-  } else {
-    const _fatMesHtml = _finVerificado
-      ? fmtBRL(_fatMes)
-      : `<span onclick="pedirFinPinFaturamento().then(ok=>{if(ok)renderHomeStats();})" style="cursor:pointer;" title="Digite o PIN financeiro pra ver">🔒</span>`;
-    _fatCard = `<div class="home-hero-stat"><div class="home-hero-stat-val">${_fatMesHtml}</div><div class="home-hero-stat-lbl">Faturamento do mês</div></div>`;
-  }
+  // Faturamento mensal faz parte das operações da clínica para os membros autorizados.
+  const _fatMesHtml = _finVerificado ? fmtBRL(_fatMes) : `<span onclick="pedirFinPinFaturamento().then(ok=>{if(ok)renderHomeStats();})" style="cursor:pointer;" title="Digite o PIN financeiro pra ver">🔒</span>`;
+  const _fatCard = `<div class="home-hero-stat"><div class="home-hero-stat-val">${_fatMesHtml}</div><div class="home-hero-stat-lbl">Faturamento do mês</div></div>`;
   document.getElementById('home-hero-stats').innerHTML = `
     ${_fatCard}
     <div class="home-hero-stat"><div class="home-hero-stat-val">${hoje_count}</div><div class="home-hero-stat-lbl">Consultas hoje</div></div>
@@ -1798,11 +1786,9 @@ function toggleFormProf(){ const el=document.getElementById('form-prof'); el.sty
 function renderProfissionais(){
   const c=document.getElementById('lista-profissionais');
   if(!c) return;
-  // Secretária vê a lista (pra saber quem atende) mas NÃO edita/exclui/cria —
-  // não pode mexer no dentista principal. A trava real é a RLS; aqui é a tela.
-  const _sec = _ehSecretaria();
-  // Esconde o botão/for de "adicionar profissional" pra ela
-  document.querySelectorAll('.prof-add-only').forEach(el=>{ el.style.display = _sec ? 'none' : ''; });
+  // Profissionais são parte da operação da própria clínica; o dono principal não pode ser apagado.
+  const _sec = !clinicaId || !currentUser;
+  document.querySelectorAll('.prof-add-only:not(#form-prof)').forEach(el=>{ el.style.display = _sec ? 'none' : ''; });
   c.innerHTML=profissionais.map(p=>`
     <div class="prof-card">
       <div class="patient-avatar" style="background:${p.cor}">${initials(p.nome)}</div>
@@ -1810,7 +1796,7 @@ function renderProfissionais(){
         <div class="name">${escapeHtml(p.nome)}${p.principal?' <span class="badge-principal">Principal</span>':''}</div>
         <div class="meta">${escapeHtml(p.especialidade)}${p.cro?' · '+escapeHtml(p.cro):''}</div>
       </div>
-      ${_sec?'':`<button class="btn-secondary" style="padding:6px 10px;" onclick="editarProfissional(${p.id})" title="Editar"><i class="ti ti-pencil"></i></button>`}
+       ${(_sec||(_ehSecretaria()&&p.principal))?'':`<button class="btn-secondary" style="padding:6px 10px;" onclick="editarProfissional(${p.id})" title="Editar"><i class="ti ti-pencil"></i></button>`}
       ${(_sec||p.principal)?'':`<button class="btn-danger" style="padding:6px 10px;" onclick="removerProfissional(${p.id})"><i class="ti ti-trash"></i></button>`}
     </div>
   `).join('');
@@ -1837,6 +1823,7 @@ async function adicionarProfissional(){
 
 function editarProfissional(id){
   const p = profissionais.find(x=>x.id===id); if(!p) return;
+  if(_ehSecretaria()&&p.principal){ showToast('Somente o titular pode editar o profissional principal.','warn'); return; }
   document.getElementById('p-nome').value = p.nome||'';
   document.getElementById('p-esp').value  = p.especialidade||'';
   document.getElementById('p-cro').value  = p.cro||'';
@@ -1849,6 +1836,7 @@ function editarProfissional(id){
 }
 
 async function salvarEdicaoProfissional(id){
+  if(_ehSecretaria()&&profissionais.find(p=>p.id===id)?.principal){ showToast('Somente o titular pode editar o profissional principal.','warn'); return; }
   const nome = document.getElementById('p-nome').value.trim();
   const esp  = document.getElementById('p-esp').value.trim();
   const cro  = document.getElementById('p-cro').value.trim();
@@ -1870,6 +1858,7 @@ async function salvarEdicaoProfissional(id){
 }
 
 async function removerProfissional(id){
+  if(profissionais.find(p=>p.id===id)?.principal){ showToast('O profissional principal não pode ser removido.','warn'); return; }
   if(agendamentos.some(a=>a.prof_id===id)){ showToast('Profissional possui agendamentos e não pode ser removido.','error'); return; }
   if(!confirm('Remover este profissional?')) return;
   showLoading(true);
@@ -8406,7 +8395,7 @@ function renderVendas(){
     const data = new Date(v.data).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit',year:'2-digit'})+' '+new Date(v.data).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
     const itensRes = (v.itens||[]).map(i=>(i.qtd>1?i.qtd+'× ':'')+escapeHtml(i.nome||'')+(i.dente?` (Dente ${i.dente})`:'')+(i.descDente?` — ${escapeHtml(i.descDente)}`:'')).join(', ');
     let acoes = `<button class="btn-secondary" style="padding:4px 8px;font-size:11px;" onclick="toggleVendaMat(${v.id})" title="Ver materiais"><i class="ti ti-box"></i></button>`;
-    if(!_ehSecretaria() && v.status!=='cancelada') acoes += `<button class="btn-secondary" style="padding:4px 8px;font-size:11px;color:#1565c0;" onclick="abrirEditarVenda(${v.id})" title="Editar (corrigir nome/valor)"><i class="ti ti-pencil"></i></button>`;
+    if(v.status!=='cancelada') acoes += `<button class="btn-secondary" style="padding:4px 8px;font-size:11px;color:#1565c0;" onclick="abrirEditarVenda(${v.id})" title="Editar (corrigir nome/valor)"><i class="ti ti-pencil"></i></button>`;
     if(v.status==='orcamento') acoes += `<button class="btn-secondary" style="padding:4px 8px;font-size:11px;color:#2e7d32;" onclick="finalizarVendaSalva(${v.id})" title="Finalizar venda"><i class="ti ti-circle-check"></i></button>`;
     if(v.status==='finalizada') acoes += `<button class="btn-secondary" style="padding:4px 8px;font-size:11px;color:#2e7d32;" onclick="gerarRecibo(${v.id})" title="Gerar recibo"><i class="ti ti-receipt"></i></button>`;
     if(v.status==='finalizada') acoes += `<button class="btn-secondary" style="padding:4px 8px;font-size:11px;color:#856404;" onclick="cancelarVenda(${v.id})" title="Cancelar venda"><i class="ti ti-arrow-back-up"></i></button>`;
@@ -8495,11 +8484,10 @@ async function devolverEstoqueVenda(id){
   renderVendas(); renderEstoque();
   if(!_eED) showToast('Estoque devolvido!');
 }
-// ── EDITAR VENDA (só dono — corrigir nome/valor/data por engano) ──
+// ── EDITAR VENDA (equipe da clínica — correção explícita) ──
 let _editVendaId = null;
 
 function abrirEditarVenda(id){
-  if(_ehSecretaria()){ showToast('Só o dono pode editar vendas já lançadas.','warn'); return; }
   const v = vendas.find(x=>x.id===id); if(!v) return;
   _editVendaId = id;
   document.getElementById('ev-paciente').value = v.pacienteNome||'';
@@ -8571,7 +8559,6 @@ function _evAtualizarTotal(){
 }
 
 async function salvarEdicaoVenda(){
-  if(_ehSecretaria()){ showToast('Só o dono pode editar vendas já lançadas.','warn'); return; }
   const v = vendas.find(x=>x.id===_editVendaId); if(!v){ closeModal('modal-editar-venda'); return; }
   const nome = document.getElementById('ev-paciente').value.trim();
   const data = document.getElementById('ev-data').value;
@@ -13744,6 +13731,7 @@ function calcValorLiquido(total, forma, parcelas){
 }
 
 async function salvarConfiguracoes(){
+  if(!_titularDaClinica()){ showToast('Gestão da conta reservada ao titular da clínica.','warn'); return; }
   const temTaxas = !!document.getElementById('cfg-taxa-debito');
   const taxasNovas = temTaxas && _financeiroCarregado ? lerTaxasConfiguracao() : null;
   if(temTaxas && _financeiroCarregado && !taxasNovas) return;
