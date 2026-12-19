@@ -9,7 +9,7 @@ const migrations=[
  'isolamento-clinica','protecao-estrutura','agenda-concorrencia','assinaturas-revisao',
  'anamnese-publica','financeiro-cas-finalizacao','nota-fiscal-atomica','mercadopago-eventos',
  'painel-tv','push-agendador-assinado','push-teste-dispositivo','estoque-lotes',
- 'orcamento-acompanhamento','importacao-pacientes-csv','agenda-online','portal-paciente','portal-limites'
+ 'orcamento-acompanhamento','importacao-pacientes-csv','agenda-online','portal-paciente','portal-limites','renewal-attempts'
 ];
 const quote=s=>'"'+s.replace(/"/g,'""')+'"';
 const full=t=>quote(t.schema)+'.'+quote(t.name);
@@ -21,8 +21,8 @@ function stripWrapper(string){
  if(!body.trim())throw Error('Migration vazia.');
  return body;
 }
-test('as 17 alterações têm exatamente um par de fronteiras',()=>{
- for(const name of migrations){const body=stripWrapper(readFileSync(resolve(__dirname,'../supabase',name+'-candidato.sql'),'utf8'));assert.ok(body.length>50);}
+test('as 18 alterações têm exatamente um par de fronteiras',()=>{
+ for(const name of migrations){const body=stripWrapper(readFileSync(resolve(__dirname,'../supabase',name==='renewal-attempts'?'renewal-attempts.sql':name+'-candidato.sql'),'utf8'));assert.ok(body.length>50);}
  assert.throws(()=>stripWrapper('begin;\nselect 1;\ncommit;\nbegin;\ncommit;'),/Wrapper/);
 });
 async function tableList(client){
@@ -63,7 +63,7 @@ async function guarded(client,mutateForTest){
  try{
    await client.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='30s'; SET LOCAL idle_in_transaction_session_timeout='30s';");
    const before=await snapshot(client);
-   for(const name of migrations){const body=stripWrapper(readFileSync(resolve(__dirname,'../supabase',name+'-candidato.sql'),'utf8'));await client.query(body);}
+   for(const name of migrations){const body=stripWrapper(readFileSync(resolve(__dirname,'../supabase',name==='renewal-attempts'?'renewal-attempts.sql':name+'-candidato.sql'),'utf8'));await client.query(body);}
    if(mutateForTest)await mutateForTest(client);
    await verify(client,before);
    await client.query('COMMIT');
@@ -82,10 +82,12 @@ test('transação integral: mutação fictícia aborta tudo; versão correta pre
   const old=await fingerprint(client,{schema:'public',name:'financeiro_config'},await columns(client,{schema:'public',name:'financeiro_config'}));
   await assert.rejects(()=>guarded(client,async c=>{await c.query("update public.financeiro_config set estoque='{}' where id=1")}),/Dados originais divergiram/);
   assert.equal((await client.query("select to_regclass('public.estoque_lotes') v")).rows[0].v,null);
+  assert.equal((await client.query("select to_regclass('public.rwdent_renewal_attempts') v")).rows[0].v,null);
   assert.deepEqual(await fingerprint(client,{schema:'public',name:'financeiro_config'},await columns(client,{schema:'public',name:'financeiro_config'})),old);
   const n=await guarded(client);
   assert.equal((await client.query("select to_regclass('public.estoque_lotes') v")).rows[0].v,'estoque_lotes');
+  assert.equal((await client.query("select to_regclass('public.rwdent_renewal_attempts') v")).rows[0].v,'rwdent_renewal_attempts');
   assert.deepEqual(await fingerprint(client,{schema:'public',name:'financeiro_config'},await columns(client,{schema:'public',name:'financeiro_config'})),old);
-  console.log(n+' tabelas originais preservadas, incluindo Auth/Storage sintéticos; falha injetada desfez as 17 alterações.');
+  console.log(n+' tabelas originais preservadas, incluindo Auth/Storage sintéticos; falha injetada desfez as 18 alterações.');
  }finally{await client.end();}
 });

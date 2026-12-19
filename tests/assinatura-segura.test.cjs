@@ -85,7 +85,7 @@ test('falha de persistência deixa entrega pendente para retry',async()=>{
 });
 function mockCheckout(options={}){
  const operations=[], reservations=new Set();
- const cli={id:clinic,user_id:holder,status:options.status||'aprovado',email:'fixture@invalid.example',
+ const cli={id:clinic,user_id:holder,status:options.status||'aprovado',email:options.email??'fixture@invalid.example',
   expira_em:new Date(Date.now()-60000).toISOString(),mp_subscription_id:options.previous??null};
  const admin={
   from(table){
@@ -104,11 +104,11 @@ function mockCheckout(options={}){
    return q;
   }
  };
- const mod=sandbox(bill,{createClient:(_u,key)=>key===env.SUPABASE_ANON_KEY?{auth:{getUser:async()=>({data:{user:{id:holder}}})},rpc:async()=>({data:!!options.admin})}:admin,
+ const mod=sandbox(bill,{overrides:options.overrides||{},createClient:(_u,key)=>key===env.SUPABASE_ANON_KEY?{auth:{getUser:async()=>({data:{user:{id:holder}}})},rpc:async()=>({data:!!options.admin})}:admin,
  fetch:async (url,request)=>{
   const out=options.checkoutUrl||'https://www.mercadopago.com.br/subscriptions/checkout?fixture=1';
   assert.equal(new URL(url).hostname,'api.mercadopago.com');
-  if(request.method==='POST'){operations.push('post');return {ok:true,json:async()=>({id:'nova-ficticia',init_point:out})};}
+  if(request.method==='POST'){operations.push('post');if(options.providerError)return {ok:false,status:options.providerError,json:async()=>({message:'fixture provider error'})};return {ok:true,status:200,json:async()=>({id:'nova-ficticia',init_point:out})};}
   return {ok:true,json:async()=>({id:optsPrevious(),external_reference:clinic,status:options.previousStatus||'pending'})};
  }});
  function optsPrevious(){return options.previous??null;}
@@ -134,4 +134,21 @@ test('checkout não é entregue sem vínculo salvo, origem confiável, titularid
 test('endpoint de exclusão definitiva não chama banco nem Auth',async()=>{
  const h=sandbox(del,{});
  assert.equal((await call(h,{method:'POST'})).status,423);
+});
+
+test('provider rejection keeps original reservation and blocks another POST',async()=>{
+ for(const status of [400,401,403,429,500,502]){
+  const f=mockCheckout({providerError:status});
+  assert.equal((await call(f.h,f.req)).status,502);
+  assert.equal((await call(f.h,f.req)).status,409);
+  assert.deepEqual(f.operations,['reserve','post']);
+ }
+});
+test('invalid local configuration never takes a payment reservation',async()=>{
+ for(const options of [{email:'invalid'},{overrides:{APP_URL:'not a url'}},{overrides:{APP_URL:'http://rwdent.com.br'}}]){
+  const f=mockCheckout(options);
+  const r=await call(f.h,f.req);
+  assert.ok(r.status===400||r.status===503);
+  assert.deepEqual(f.operations,[]);
+ }
 });

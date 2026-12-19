@@ -3074,7 +3074,7 @@
     _addMsg('bot','Veja pendências ou encontre a tela certa. A consulta local não cria cobranças nem envia dados. Para dúvidas de uso, escolha Perguntar à IA (ajuda geral).');
   }
 
-  const financeOk=()=>_financeiroCarregado && _finVerificado;
+  const financeOk=()=>_financeiroCarregado && _finVerificado && _titularDaClinica();
   const goto={
     lista:'Abrir agenda',agendar:'Abrir novo agendamento',estoque_fin:'Abrir estoque',
     vendas_fin:'Abrir vendas e orçamentos',procedimentos_fin:'Abrir tabela de procedimentos',
