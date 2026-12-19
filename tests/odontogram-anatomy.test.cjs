@@ -53,3 +53,7 @@ test('fine occlusal sites are distinct, mirrored, named and persist via plain-te
   assert.deepEqual(marker(16),['40','17']);assert.deepEqual(marker(26),['20','17']);
   assert.deepEqual(marker(46),['40','39']);assert.deepEqual(marker(36),['20','39']);
 });
+
+test('reversible extracted condition without losing the previous saved condition',()=>{assert.equal(a.conditionAfterClick('higido','extraido','higido'),'extraido');assert.equal(a.conditionAfterClick('extraido','extraido','restaurado'),'restaurado');assert.equal(a.conditionAfterClick('extraido','extraido','extraido'),'higido');});
+test('root link changes affect only a new draft, never prices or saved history',()=>{const prior={nome:'Registro',regions:['Raiz palatina'],_jaRegistrado:true};const draft={nome:'Endodontia',procId:25,preco:987.65,regions:[]};let x=a.regionLinks([prior,draft],'Raiz palatina',undefined,'untreated');assert.equal(x[1].preco,987.65);assert.deepEqual(x[1].regions,['Raiz palatina']);assert.deepEqual(draft.regions,[]);x=a.regionLinks(x,'Raiz palatina','treated',undefined);assert.deepEqual(x[1].regions,[]);assert.deepEqual(x[0],prior);assert.deepEqual(a.regionLinks([draft,{...draft,procId:26}],'Raiz palatina',undefined,'untreated').map(p=>p.regions),[[],[]]);});
+test('root catalog shortcuts match existing catalog terms, not diagnosis or price',()=>{assert.ok(a.rootCatalogMatches('Apicectomia com Obturação Retrógrada','apical'));assert.ok(a.rootCatalogMatches('Núcleo intrarradicular','pino'));assert.ok(!a.rootCatalogMatches('Clareamento','canal'));});

@@ -134,6 +134,21 @@
     return '<svg class="rw-dental-occlusal" viewBox="0 0 60 56" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="'+(n%10<=3?'Vista incisal':'Vista oclusal')+' do dente '+n+'">'+defs+'<g clip-path="url(#'+id+')">'+anatomy+faces+points+'</g><path d="'+p+'" transform="'+tr+'" fill="none" stroke="#998463" stroke-width=".9" pointer-events="none"/></svg>';
   }
   function cycle(map,area){const out={...(map||{})};if(!out[area])out[area]='untreated';else if(out[area]==='untreated')out[area]='treated';else delete out[area];return out;}
-  return {valid,isUpper,type,rootCount:count,rootNames,central,precision,regions,label,shortArea,toothName,frontal,occlusal,cycle,statusText};
+  function conditionAfterClick(current,chosen,saved){
+    return chosen!==current?chosen:current==='higido'?'higido':current!==saved?(saved||'higido'):'higido';
+  }
+  function regionLinks(list,area,before,after){
+    const fresh=list.filter(p=>!p._jaRegistrado);
+    return list.map(p=>{
+      if(p._jaRegistrado)return p;
+      const old=p.regions||[];
+      const next=!after?old.filter(x=>x!==area):!before&&fresh.length===1?[...new Set([...old,area])]:old;
+      return {...p,regions:next};
+    });
+  }
+  const rootFilters={canal:['endodont','canal','pulpotomia','pulpectomia'],retratamento:['retratamento','desobturacao'],apical:['apicectomia','parendodont','cirurgia apical'],pino:['intrarradicular','pino','nucleo'],extracao:['exodont','extracao','resto radicular','raiz residual']};
+  const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  function rootCatalogMatches(name,kind){return Boolean(rootFilters[kind]?.some(s=>norm(name).includes(s)));}
+  return {valid,isUpper,type,rootCount:count,rootNames,central,precision,regions,label,shortArea,toothName,frontal,occlusal,cycle,statusText,conditionAfterClick,regionLinks,rootCatalogMatches};
 });
 
