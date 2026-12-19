@@ -10,7 +10,7 @@ button,input{font:inherit}button{border:1px solid var(--line);border-radius:12px
 #voice-select{max-width:190px;border:1px solid var(--line);border-radius:9px;background:#301913;color:#fff;min-height:44px;font:inherit;padding:5px 8px}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #fff;outline-offset:3px}
 #pair{width:min(100%,540px);padding:24px;border:1px solid var(--line);border-radius:20px;background:#ffffff0b;text-align:left}#pair label{display:block;font-weight:650}
 #pair input{background:#301913;border:1px solid var(--line);border-radius:9px;padding:12px;margin:8px 0;width:100%;color:#fff}
-#pair p{color:var(--warm);line-height:1.5}#pair form{display:grid;gap:7px}
+#pair p{color:var(--warm);line-height:1.5}#pair form{display:grid;gap:7px}#pair-code{font-size:clamp(34px,7vw,76px);font-variant-numeric:tabular-nums;letter-spacing:.1em;text-align:center;font-weight:800;padding:12px 0}#pair-short{border-top:1px solid var(--line);margin-top:15px}#pair-generate,#pair-confirm{background:#fff5e9;color:#4e2219;font-weight:750}#pair details{margin:12px 0}#pair summary{cursor:pointer}
 #display{width:100%;min-width:0;padding:clamp(8px,3vw,40px);overflow-wrap:anywhere}
 #eyebrow{font-size:clamp(13px,2.2vw,36px);text-transform:uppercase;letter-spacing:.18em;color:var(--warm)}
 #numero{font-size:clamp(62px,min(25vw,40vh),355px);line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.04em;margin:.09em 0;font-weight:850}
@@ -20,7 +20,7 @@ footer{border-top:1px solid #fff3}
 @media(prefers-reduced-motion:no-preference){.novo{animation:appear .48s ease-out}@keyframes appear{from{opacity:.4;transform:scale(.97)}to{opacity:1;transform:scale(1)}}}
 </style></head><body>
 <header><div><strong>RWDent</strong><br><small>Painel da recepção</small></div><nav aria-label="Controles da tela"><button type="button" id="fullscreen">Tela cheia</button> <label id="voice-label" hidden>Voz <select id="voice-select" aria-label="Voz do painel"></select></label> <button type="button" id="sound" hidden>Ativar voz</button> <button type="button" id="chime-test" hidden>Testar sinal</button> <button type="button" id="mute" hidden>Silenciar</button> <button type="button" id="unpair" hidden>Desconectar</button></nav></header>
-<main><section id="pair"><h1>Parear esta TV</h1><p>Na clínica, abra o Painel de chamadas e gere uma chave. Digite ou cole aqui. A TV não usa sua senha do RWDent. No iPhone, abra no Safari, ajuste o volume de mídia e toque em Ativar voz ou Testar sinal nesta tela.</p><form id="form"><label for="token">Chave de exibição</label><input id="token" type="password" autocomplete="off" spellcheck="false" maxlength="64" required><button type="submit">Conectar TV</button></form><p id="pair-status" role="status"></p><button id="demo" type="button">Ver demonstração fictícia</button></section>
+<main><section id="pair"><h1>Conectar esta TV</h1><p>Gere um código aqui. Depois digite os números no painel de chamadas do RWDent no computador ou celular. A TV não precisa da sua senha.</p><button id="pair-generate" type="button">Gerar código de conexão</button><div id="pair-short" hidden><p>Digite este código no RWDent:</p><div id="pair-code" role="status" aria-live="polite"></div><p id="pair-expire">Válido por 5 minutos.</p><div id="pair-confirm-box" hidden><p>Conectar à clínica <strong id="pair-clinic"></strong>?</p><button id="pair-confirm" type="button">Confirmar conexão</button></div><button id="pair-cancel" type="button">Cancelar / gerar outro</button></div><p id="pair-status" role="status"></p><details><summary>Alternativa: chave manual</summary><form id="form"><label for="token">Chave de exibição</label><input id="token" type="password" autocomplete="off" spellcheck="false" maxlength="64" required><button type="submit">Conectar TV</button></form></details><button id="demo" type="button">Ver demonstração fictícia</button></section>
 <section id="display" aria-live="polite" hidden><div id="active" hidden><p id="eyebrow">Senha chamada</p><p id="numero"></p><p id="nome"></p></div><p id="idle">Aguarde a chamada</p></section></main>
 <footer><div><small id="state">Sala de espera</small><br><small id="sound-status" role="status" aria-live="polite"></small></div><button type="button" id="demo-next" hidden>Simular nova chamada</button></footer>
 <audio id="chime" preload="auto" src="rw-tv-chime.wav"></audio>
@@ -31,6 +31,49 @@ footer{border-top:1px solid #fff3}
 const $=id=>document.getElementById(id),stKey='rwdent-tv-pair-v1';
 const cfg=window.RWDENT_TV_CONFIG||{};
 let key='',poller=null,version=0,last=null,demo=false,demoNum=1,pollRequest=null,audioEnabled=false;
+let pairSecret='',pairTimer=null,pairRequest=null,pairEpoch=0,pairUntil=0,pairConfirmQueued=false;
+function stopPair(){pairEpoch++;clearTimeout(pairTimer);pairTimer=null;pairRequest?.abort();pairRequest=null;pairSecret='';pairUntil=0;pairConfirmQueued=false;$('pair-short').hidden=true;$('pair-confirm-box').hidden=true;$('pair-code').textContent='';$('pair-clinic').textContent='';$('pair-generate').hidden=false;$('pair-generate').disabled=false;$('pair-confirm').disabled=false;}
+async function pairRpc(name,payload){
+ const ab=new AbortController();pairRequest=ab;let timer;
+ try{
+  const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{ab.abort();reject(Error('tempo esgotado'));},6000);});
+  const response=await Promise.race([fetch(new URL('/rest/v1/rpc/'+name,cfg.url),{method:'POST',headers:{'Content-Type':'application/json','apikey':cfg.anonKey,'Authorization':'Bearer '+cfg.anonKey},body:JSON.stringify(payload),cache:'no-store',referrerPolicy:'no-referrer',signal:ab.signal}),timeout]);
+  if(!response.ok)throw Error('conexão');return await Promise.race([response.json(),timeout]);
+ }finally{clearTimeout(timer);if(pairRequest===ab)pairRequest=null;}
+}
+function finishPair(){
+ const token=pairSecret;if(!/^[a-f0-9]{64}$/.test(token))return;
+ stop();key=token;start();
+}
+async function pollPair(confirm=false){
+ if(!pairSecret||pairRequest)return;
+ const session=pairEpoch;if(Date.now()>pairUntil){stopPair();$('pair-status').textContent='Código vencido. Gere outro.';return;}
+ clearTimeout(pairTimer);
+ try{
+  const data=await pairRpc('rw_painel_tv_confirmar',{p_token:pairSecret,p_confirmar:confirm});
+  if(session!==pairEpoch)return;
+  if(data?.status==='conectada'){finishPair();return;}
+  if(data?.status==='expirado'||data?.status==='invalido'){stopPair();$('pair-status').textContent='Código vencido. Gere outro.';return;}
+  if(data?.status==='confirmar'){$('pair-clinic').textContent=String(data.clinica||'Clínica RWDent');$('pair-confirm-box').hidden=false;$('pair-status').textContent='Código aceito. Confirme se é sua clínica.';}
+  else $('pair-status').textContent='Aguardando conexão pelo computador ou celular…';
+ }catch{if(session===pairEpoch)$('pair-status').textContent='Sem confirmação ainda. Verificando novamente…';}
+ finally{if(session===pairEpoch&&pairSecret){if(pairConfirmQueued){pairConfirmQueued=false;pairTimer=setTimeout(()=>pollPair(true),0);}else{$('pair-confirm').disabled=false;pairTimer=setTimeout(()=>pollPair(),2200);}}}
+}
+$('pair-generate').onclick=async()=>{
+ if(pairRequest)return;
+ if(!window.crypto?.getRandomValues){$('pair-status').textContent='Este navegador não permite gerar uma chave segura. Use a opção manual ou outro dispositivo.';return;}
+ stopPair();const session=pairEpoch;$('pair-generate').disabled=true;$('pair-status').textContent='Gerando código…';
+ try{
+   const random=()=>Array.from(window.crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');
+   let data;for(let i=0;i<3;i++){pairSecret=random();data=await pairRpc('rw_painel_tv_pedir',{p_token:pairSecret});if(session!==pairEpoch)return;if(data?.status!=='colisao')break;}
+   if(data?.status!=='pendente'||!/^\d{8}$/.test(data.codigo))throw Error('código');
+   if(!Number.isFinite(Date.parse(data.vence_em)))throw Error('prazo');pairUntil=Date.now()+5*60*1000;
+   $('pair-code').textContent=data.codigo.slice(0,4)+' '+data.codigo.slice(4);$('pair-short').hidden=false;$('pair-generate').hidden=true;
+   $('pair-status').textContent='Aguardando conexão pelo computador ou celular…';pairTimer=setTimeout(()=>pollPair(),1000);
+ }catch{if(session===pairEpoch){stopPair();$('pair-status').textContent='Não foi possível gerar o código. Confira a conexão e tente novamente.';}}
+};
+$('pair-confirm').onclick=()=>{$('pair-confirm').disabled=true;if(pairRequest){pairConfirmQueued=true;return;}pollPair(true);};
+$('pair-cancel').onclick=()=>{stopPair();$('pair-status').textContent='Gere um novo código quando desejar.';};
 const voice=window.RWDENT_TV_VOICE?.create({
   synth:window.speechSynthesis,Utterance:window.SpeechSynthesisUtterance,
   status:s=>{$('sound-status').textContent=s;},fallback:()=>beep()
@@ -38,7 +81,7 @@ const voice=window.RWDENT_TV_VOICE?.create({
 try { key=sessionStorage.getItem(stKey)||''; } catch{}
 function clearKey(){key='';try{sessionStorage.removeItem(stKey)}catch{}}
 function showPair(msg=''){stop();clearKey();last=null;$('pair').hidden=false;$('display').hidden=true;$('sound').hidden=true;$('voice-label').hidden=true;$('chime-test').hidden=true;$('mute').hidden=true;$('unpair').hidden=true;$('demo-next').hidden=true;$('token').value='';$('pair-status').textContent=msg;$('state').textContent='Sala de espera';}
-function stop(){version++;clearInterval(poller);poller=null;demo=false;voice?.cancel();pollRequest?.abort();pollRequest=null;}
+function stop(){version++;clearInterval(poller);poller=null;demo=false;voice?.cancel();pollRequest?.abort();pollRequest=null;stopPair();}
 function display(status){
   $('pair').hidden=true;$('display').hidden=false;$('sound').hidden=false;refreshVoices();$('chime-test').hidden=false;$('mute').hidden=!audioEnabled;$('unpair').hidden=false;$('state').textContent=status;
 }
