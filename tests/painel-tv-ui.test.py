@@ -27,7 +27,7 @@ with sync_playwright() as pw:
   p.wait_for_timeout(250)
   p.locator('#rwtv-limpar').click()
   p.wait_for_function("document.querySelector('#rwtv-chamada').textContent.includes('Nenhuma chamada')")
-  p.locator('#rwtv-parear').evaluate("e=>e.closest('details').open=true")
+  p.locator('#rwtv-config-toggle').click()
   p.locator('#rwtv-parear').click()
   p.wait_for_function("document.querySelector('#rwtv-chave').value.length===64")
   p.locator('#rwtv-revogar').click()

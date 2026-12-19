@@ -7,17 +7,35 @@
     if(dialog) return;
     dialog=document.createElement('dialog');
     dialog.id='rw-painel-equipe';
-    dialog.style.cssText='border:1px solid #e7d1c6;border-radius:20px;padding:clamp(16px,4vw,28px);width:min(92vw,660px);max-height:calc(100dvh - 28px);overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;font:inherit;color:var(--dark,#272727);background:var(--surface,#fffdf8);box-shadow:0 20px 80px #4a2a1f40';
-    dialog.innerHTML=`<header style="display:flex;justify-content:space-between;gap:14px;align-items:start"><div><small style="color:#8e402b;font-weight:800">RECEPÇÃO · RWDENT</small><h2 style="margin:5px 0">Painel de chamadas</h2></div><button type="button" class="btn-secondary" id="rwtv-fechar" aria-label="Fechar">✕</button></header>
-      <p style="margin:10px 0 15px">Chame pela senha. Se você inserir o primeiro nome, ele aparece na TV e pode ser anunciado pela voz local do aparelho. Use apenas quando adequado à privacidade da recepção.</p>
-      <form id="rwtv-add" style="display:grid;gap:8px"><label for="rwtv-nome">Primeiro nome (opcional)</label><input id="rwtv-nome" autocomplete="off" maxlength="25" placeholder="Deixe em branco para usar só a senha" style="padding:11px;border:1px solid #d2ada0;border-radius:10px;font:inherit;font-size:16px"><button type="button" class="btn-secondary" id="rwtv-usar-nome" hidden>Usar primeiro nome da agenda</button><button type="submit" class="btn-primary">Gerar senha e adicionar à fila</button></form>
+    dialog.style.cssText='box-sizing:border-box;inset:0;margin:auto;border:1px solid var(--rw-line,#e7d1c6);border-radius:20px;padding:clamp(12px,3vw,24px);width:min(calc(100vw - 20px),660px);max-width:calc(100vw - 20px);max-height:calc(100dvh - 28px);overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;font:inherit;color:var(--dark,#272727);background:var(--surface,#fffdf8);box-shadow:0 20px 80px #4a2a1f40';
+    dialog.innerHTML=`<style>
+      #rw-painel-equipe [hidden]{display:none!important}
+      #rw-painel-equipe button:disabled{opacity:.48!important;cursor:default!important}
+      #rw-painel-equipe .rwtv-tv-card{border:1px solid var(--rw-line,#d8cbbf);background:var(--rw-paper,#f7f3ec);border-radius:13px;padding:12px;margin:12px 0}
+      #rw-painel-equipe .rwtv-tv-title{display:flex;justify-content:space-between;align-items:center;gap:7px;flex-wrap:wrap}
+      #rw-painel-equipe .rwtv-tv-actions{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:6px;margin-top:9px}
+      #rw-painel-equipe .rwtv-tv-actions>*{min-width:0;white-space:normal!important;text-align:center;display:flex;align-items:center;justify-content:center;min-height:44px;padding:8px 7px!important;font-size:13px!important;line-height:1.25}
+      #rw-painel-equipe .rwtv-tv-actions>a{text-decoration:none}
+      #rw-painel-equipe .rwtv-pair-state{font-size:11px;color:var(--rw-muted,#6b675e)}
+      #rw-painel-equipe #rwtv-config{margin-top:10px;border-top:1px solid var(--rw-line,#e4d3c6);padding-top:10px}
+      #rw-painel-equipe #rwtv-config p{font-size:12px;line-height:1.45;margin:0 0 9px}
+      #rw-painel-equipe #rwtv-status{background:var(--rw-paper,#f7f3ec);border-radius:8px;padding:8px 10px;min-height:20px;font-size:12px;margin:8px 0}
+      @media(max-width:360px){#rw-painel-equipe .rwtv-tv-actions{grid-template-columns:1fr}}
+      </style><header style="display:flex;justify-content:space-between;gap:14px;align-items:start"><div><small style="color:#8e402b;font-weight:800">RECEPÇÃO · RWDENT</small><h2 style="margin:5px 0">Painel de chamadas</h2></div><button type="button" class="btn-secondary" id="rwtv-fechar" aria-label="Fechar">✕</button></header>
+      <section class="rwtv-tv-card" aria-label="Configuração da TV e da voz">
+        <div class="rwtv-tv-title"><strong>TV da recepção</strong><span id="rwtv-pair-state" class="rwtv-pair-state" role="status">Verificando chave…</span></div>
+        <div class="rwtv-tv-actions"><a id="rwtv-open-screen" class="btn-primary" href="painel-tv.html" target="_blank" rel="noopener">▣ Abrir TV / testar voz</a><button type="button" class="btn-secondary" id="rwtv-config-toggle" aria-controls="rwtv-config" aria-expanded="false">Conectar / configurar TV</button></div>
+        <div id="rwtv-config" hidden><p>Gere uma chave de 8 horas e digite na TV. Uma nova chave desconecta a anterior. Na tela de exibição, escolha a voz, ative e teste o sinal.</p><div style="display:flex;gap:7px;flex-wrap:wrap"><button type="button" class="btn-secondary" id="rwtv-parear">Gerar chave de 8 horas</button><button type="button" class="btn-secondary" id="rwtv-revogar">Desconectar TV</button></div><label id="rwtv-chave-label" hidden style="margin-top:10px;display:block">Copie ou digite na TV (não compartilhe): <input id="rwtv-chave" readonly autocomplete="off" style="width:100%;padding:8px;font:inherit;font-size:16px"></label></div>
+      </section>
+      <p style="margin:8px 0 12px;font-size:13px;line-height:1.45">Chame pela senha ou pelo primeiro nome, se adequado à privacidade da recepção. O áudio sai na tela de exibição.</p>
+      <form id="rwtv-add" style="display:grid;gap:8px"><label for="rwtv-nome">Primeiro nome (opcional)</label><input id="rwtv-nome" autocomplete="off" maxlength="25" placeholder="Ex.: Marina (opcional)" style="padding:11px;border:1px solid #d2ada0;border-radius:10px;font:inherit;font-size:16px"><button type="button" class="btn-secondary" id="rwtv-usar-nome" hidden>Usar primeiro nome da agenda</button><button type="submit" class="btn-primary">Gerar senha e adicionar à fila</button></form>
       <h3 style="margin:20px 0 8px">Na tela agora</h3><div id="rwtv-chamada" style="font-size:21px;font-weight:800;color:#7a3020">—</div>
       <div style="margin:13px 0;display:flex;gap:7px;flex-wrap:wrap"><button type="button" class="btn-primary" id="rwtv-chamar">Chamar próxima</button><button type="button" class="btn-secondary" id="rwtv-repetir">Repetir</button><button type="button" class="btn-secondary" id="rwtv-limpar">Limpar TV</button></div>
-      <h3>Fila de espera <span id="rwtv-contagem"></span></h3><ol id="rwtv-fila"></ol>
-      <details style="border-top:1px solid #ead8ce;padding-top:12px"><summary style="cursor:pointer;font-weight:700">Configurar TV da sala de espera</summary><p>Abra a tela da TV no navegador da televisão. Gere uma chave para usar naquele aparelho, sem entrar com a conta da clínica. Gerar outra chave desconecta a anterior. Na tela de exibição, toque em Ativar voz e depois em Testar sinal. O som sai no aparelho que exibe a chamada, não neste controle.</p><div style="display:flex;gap:7px;flex-wrap:wrap"><a class="btn-secondary" href="painel-tv.html" target="_blank" rel="noopener">Abrir tela TV</a><button type="button" class="btn-secondary" id="rwtv-parear">Gerar chave de 8 horas</button><button type="button" class="btn-secondary" id="rwtv-revogar">Desconectar TV</button></div><label id="rwtv-chave-label" hidden style="margin-top:10px">Copie ou digite na TV (não compartilhe): <input id="rwtv-chave" readonly autocomplete="off" style="width:100%;padding:8px;font:inherit"></label></details>
-      <p id="rwtv-status" role="status" aria-live="polite" style="min-height:22px;font-size:13px"></p>`;
+      <p id="rwtv-status" role="status" aria-live="polite"></p>
+      <h3>Fila de espera <span id="rwtv-contagem"></span></h3><ol id="rwtv-fila"></ol>`;
     document.body.append(dialog);
     by('rwtv-fechar').onclick=()=>dialog.close();
+    by('rwtv-config-toggle').onclick=()=>{const panel=by('rwtv-config');panel.hidden=!panel.hidden;by('rwtv-config-toggle').setAttribute('aria-expanded',String(!panel.hidden));by('rwtv-config-toggle').textContent=panel.hidden?'Conectar / configurar TV':'Ocultar configuração';};
     dialog.addEventListener('close',()=>{clearInterval(refreshTimer);epoch++;stopOperation();by('rwtv-chave').value='';by('rwtv-chave-label').hidden=true;});
     by('rwtv-usar-nome').onclick=()=>{by('rwtv-nome').value=selectedName;};
     by('rwtv-add').onsubmit=async e=>{
@@ -42,6 +60,7 @@
     const q=Array.isArray(state?.fila)?state.fila:[];
     by('rwtv-contagem').textContent='('+q.length+')';
     by('rwtv-chamada').textContent=state?.atual?rotulo(state.atual):'Nenhuma chamada';
+    by('rwtv-pair-state').textContent=!state?'Verificando chave…':state.pareada?'Chave da TV ativa':'TV ainda sem chave';
     by('rwtv-fila').replaceChildren(...q.map(it=>{const el=document.createElement('li');el.textContent=rotulo(it);return el;}));
     const working=!!operation&&operation.acao!=='listar';
     by('rwtv-parear').disabled=working||!state?.dono;by('rwtv-revogar').disabled=working||!state?.dono||!state?.pareada;
@@ -83,8 +102,8 @@
     stopOperation();context={client,clinicaId};create();state=null;uncertain=false;epoch++;
     selectedName=String(primeiroNome||'').trim().split(/\s+/)[0].slice(0,25);
     by('rwtv-usar-nome').hidden=!selectedName;
-    by('rwtv-nome').value='';by('rwtv-nome').placeholder=selectedName?'Opcional: '+selectedName:'Deixe em branco para usar só a senha';
-    by('rwtv-chave').value='';by('rwtv-chave-label').hidden=true;paint();announce('Sincronizando…');by('rwtv-status').dataset.offline='1';
+    by('rwtv-nome').value='';by('rwtv-nome').placeholder=selectedName?'Opcional: '+selectedName:'Ex.: Marina (opcional)';
+    by('rwtv-chave').value='';by('rwtv-chave-label').hidden=true;by('rwtv-config').hidden=true;by('rwtv-config-toggle').setAttribute('aria-expanded','false');by('rwtv-config-toggle').textContent='Conectar / configurar TV';paint();announce('Sincronizando…');by('rwtv-status').dataset.offline='1';
     if(!dialog.open) dialog.showModal();
     clearInterval(refreshTimer);operar('listar');refreshTimer=setInterval(()=>operar('listar'),3000);return true;
   },close(){if(dialog?.open)dialog.close();context=null;state=null;}};
