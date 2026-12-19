@@ -7,7 +7,7 @@ header,footer{padding:clamp(15px,3vw,48px);display:flex;align-items:center;justi
 strong{letter-spacing:.02em;font-size:clamp(20px,2.4vw,44px)}small{color:var(--warm)}
 main{display:grid;place-items:center;text-align:center;padding:12px 20px}
 button,input{font:inherit}button{border:1px solid var(--line);border-radius:12px;min-height:44px;padding:9px 14px;background:#fff3e910;color:inherit;cursor:pointer}button:hover{background:#fff3e92a}
-button:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:3px}
+#voice-select{max-width:190px;border:1px solid var(--line);border-radius:9px;background:#301913;color:#fff;min-height:44px;font:inherit;padding:5px 8px}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #fff;outline-offset:3px}
 #pair{width:min(100%,540px);padding:24px;border:1px solid var(--line);border-radius:20px;background:#ffffff0b;text-align:left}#pair label{display:block;font-weight:650}
 #pair input{background:#301913;border:1px solid var(--line);border-radius:9px;padding:12px;margin:8px 0;width:100%;color:#fff}
 #pair p{color:var(--warm);line-height:1.5}#pair form{display:grid;gap:7px}
@@ -19,34 +19,37 @@ button:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:3
 footer{border-top:1px solid #fff3}
 @media(prefers-reduced-motion:no-preference){.novo{animation:appear .48s ease-out}@keyframes appear{from{opacity:.4;transform:scale(.97)}to{opacity:1;transform:scale(1)}}}
 </style></head><body>
-<header><div><strong>RWDent</strong><br><small>Painel da recepção</small></div><nav aria-label="Controles da tela"><button type="button" id="fullscreen">Tela cheia</button> <button type="button" id="sound" hidden>Ativar voz e som</button> <button type="button" id="mute" hidden>Silenciar</button> <button type="button" id="unpair" hidden>Desconectar</button></nav></header>
-<main><section id="pair"><h1>Parear esta TV</h1><p>Na clínica, abra o Painel de chamadas e gere uma chave. Digite ou cole aqui. A TV não usa sua senha do RWDent.</p><form id="form"><label for="token">Chave de exibição</label><input id="token" type="password" autocomplete="off" spellcheck="false" maxlength="64" required><button type="submit">Conectar TV</button></form><p id="pair-status" role="status"></p><button id="demo" type="button">Ver demonstração fictícia</button></section>
+<header><div><strong>RWDent</strong><br><small>Painel da recepção</small></div><nav aria-label="Controles da tela"><button type="button" id="fullscreen">Tela cheia</button> <label id="voice-label" hidden>Voz <select id="voice-select" aria-label="Voz do painel"></select></label> <button type="button" id="sound" hidden>Ativar voz</button> <button type="button" id="chime-test" hidden>Testar sinal</button> <button type="button" id="mute" hidden>Silenciar</button> <button type="button" id="unpair" hidden>Desconectar</button></nav></header>
+<main><section id="pair"><h1>Parear esta TV</h1><p>Na clínica, abra o Painel de chamadas e gere uma chave. Digite ou cole aqui. A TV não usa sua senha do RWDent. No iPhone, abra no Safari, ajuste o volume de mídia e toque em Ativar voz ou Testar sinal nesta tela.</p><form id="form"><label for="token">Chave de exibição</label><input id="token" type="password" autocomplete="off" spellcheck="false" maxlength="64" required><button type="submit">Conectar TV</button></form><p id="pair-status" role="status"></p><button id="demo" type="button">Ver demonstração fictícia</button></section>
 <section id="display" aria-live="polite" hidden><div id="active" hidden><p id="eyebrow">Senha chamada</p><p id="numero"></p><p id="nome"></p></div><p id="idle">Aguarde a chamada</p></section></main>
 <footer><div><small id="state">Sala de espera</small><br><small id="sound-status" role="status" aria-live="polite"></small></div><button type="button" id="demo-next" hidden>Simular nova chamada</button></footer>
+<audio id="chime" preload="auto" src="rw-tv-chime.wav"></audio>
 <script src="painel-tv-config.js"></script>
-<script src="rw-tv-voice.js"></script>
+<script src="rw-tv-voice.js?v=3"></script>
 <script>
 'use strict';
 const $=id=>document.getElementById(id),stKey='rwdent-tv-pair-v1';
 const cfg=window.RWDENT_TV_CONFIG||{};
-let key='',poller=null,version=0,last=null,demo=false,demoNum=1,ac=null,isPolling=false,audioEnabled=false;
+let key='',poller=null,version=0,last=null,demo=false,demoNum=1,pollRequest=null,audioEnabled=false;
 const voice=window.RWDENT_TV_VOICE?.create({
   synth:window.speechSynthesis,Utterance:window.SpeechSynthesisUtterance,
   status:s=>{$('sound-status').textContent=s;},fallback:()=>beep()
 });
 try { key=sessionStorage.getItem(stKey)||''; } catch{}
 function clearKey(){key='';try{sessionStorage.removeItem(stKey)}catch{}}
-function showPair(msg=''){stop();clearKey();last=null;$('pair').hidden=false;$('display').hidden=true;$('sound').hidden=true;$('mute').hidden=true;$('unpair').hidden=true;$('demo-next').hidden=true;$('token').value='';$('pair-status').textContent=msg;$('state').textContent='Sala de espera';}
-function stop(){version++;clearInterval(poller);poller=null;demo=false;voice?.cancel();}
+function showPair(msg=''){stop();clearKey();last=null;$('pair').hidden=false;$('display').hidden=true;$('sound').hidden=true;$('voice-label').hidden=true;$('chime-test').hidden=true;$('mute').hidden=true;$('unpair').hidden=true;$('demo-next').hidden=true;$('token').value='';$('pair-status').textContent=msg;$('state').textContent='Sala de espera';}
+function stop(){version++;clearInterval(poller);poller=null;demo=false;voice?.cancel();pollRequest?.abort();pollRequest=null;}
 function display(status){
-  $('pair').hidden=true;$('display').hidden=false;$('sound').hidden=false;$('mute').hidden=!audioEnabled;$('unpair').hidden=false;$('state').textContent=status;
+  $('pair').hidden=true;$('display').hidden=false;$('sound').hidden=false;refreshVoices();$('chime-test').hidden=false;$('mute').hidden=!audioEnabled;$('unpair').hidden=false;$('state').textContent=status;
 }
 function beep(){
-  if(!audioEnabled||!ac||ac.state!=='running')return;
-  const t=ac.currentTime;
-  [523.25,659.25].forEach((freq,i)=>{const osc=ac.createOscillator(),g=ac.createGain(),when=t+i*.18;
-    osc.frequency.value=freq;g.gain.setValueAtTime(.001,when);g.gain.exponentialRampToValueAtTime(.06,when+.02);g.gain.exponentialRampToValueAtTime(.001,when+.24);osc.connect(g).connect(ac.destination);osc.start(when);osc.stop(when+.25);});
+ if(!audioEnabled)return;
+ const sound=$('chime');
+ try{sound.pause();sound.currentTime=0;const playing=sound.play();
+   if(playing&&typeof playing.catch==='function')playing.catch(()=>{$('sound-status').textContent='Toque em Testar sinal para liberar o áudio no aparelho.';});
+ }catch{$('sound-status').textContent='Toque em Testar sinal e confira o volume.';}
 }
+
 function render(call, status, animate=false){
   const n=call?.numero; const good=Number.isSafeInteger(n)&&n>0;
   $('active').hidden=!good;$('idle').hidden=good;
@@ -59,23 +62,23 @@ function render(call, status, animate=false){
   }else if(!good){if(status!=='Sem conexão'){last='';voice?.cancel();}}
 }
 async function refresh(initial=false){
-  if(isPolling||demo||!key) return;
+  if(pollRequest||demo||!key) return;
   if(!cfg.url||!cfg.anonKey){showPair('A sincronização ainda não foi configurada neste ambiente. A demonstração fictícia está disponível.');return;}
-  const id=version;isPolling=true;
-  const ab=new AbortController(),timer=setTimeout(()=>ab.abort(),5000);
+  const id=version,ab=new AbortController();pollRequest=ab;
+  let timer;const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{ab.abort();reject(Error('tempo esgotado'));},5000);});
   try{
-    const res=await fetch(new URL('/rest/v1/rpc/rw_painel_tv_exibir',cfg.url),{
+    const res=await Promise.race([fetch(new URL('/rest/v1/rpc/rw_painel_tv_exibir',cfg.url),{
       method:'POST',headers:{'Content-Type':'application/json','apikey':cfg.anonKey,'Authorization':'Bearer '+cfg.anonKey},
       body:JSON.stringify({p_token:key}),cache:'no-store',referrerPolicy:'no-referrer',signal:ab.signal
-    });
+    }),timeout]);
     if(id!==version) return;
     if(!res.ok) throw Error('conexão');
-    const data=await res.json();if(id!==version)return;
+    const data=await Promise.race([res.json(),timeout]);if(id!==version)return;
     if(!data){showPair('Chave inválida, revogada ou expirada. Gere outra no painel da recepção.');return;}
     try{sessionStorage.setItem(stKey,key)}catch{}
     display('Recepção · TV conectada');render(data,'Recepção · TV conectada',!initial);
   }catch{if(id===version){if(initial){showPair('Não foi possível conectar. Confira a internet e tente novamente.');}else render(null,'Sem conexão');}}
-  finally{clearTimeout(timer);isPolling=false;}
+  finally{clearTimeout(timer);if(pollRequest===ab)pollRequest=null;}
 }
 function start(){const id=version;refresh(true).then(()=>{if(id===version&&key)poller=setInterval(()=>refresh(),3000);});}
 $('form').onsubmit=e=>{e.preventDefault();const token=$('token').value.trim().toLowerCase();
@@ -84,14 +87,29 @@ $('form').onsubmit=e=>{e.preventDefault();const token=$('token').value.trim().to
 };
 $('unpair').onclick=()=>showPair();
 $('fullscreen').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if(document.documentElement.requestFullscreen)await document.documentElement.requestFullscreen();else $('state').textContent='Use a opção de tela cheia do navegador.';}catch{$('state').textContent='Use a opção de tela cheia do navegador.';}};
-$('sound').onclick=async()=>{
-  audioEnabled=true;$('mute').hidden=false;$('sound').textContent='Testar voz e som';
-  // Activate synthesis directly in this user gesture. Only a local Portuguese voice is allowed.
-  const spoke=voice?.test();
-  try{const Audio=window.AudioContext||window.webkitAudioContext;if(Audio){ac=ac||new Audio();await ac.resume();if(!spoke)beep();}else if(!spoke)$('sound-status').textContent='Este aparelho não disponibiliza voz local nem som de chamada.';}
-  catch{if(!spoke)$('sound-status').textContent='Não foi possível ativar o som. Confira a saída de áudio do aparelho.';}
+function refreshVoices(){
+ const select=$('voice-select'),opts=voice?.voices()||[];
+ const old=select.value;
+ $('voice-label').hidden=$('display').hidden||!opts.length;
+ if(select.dataset.options===JSON.stringify(opts.map(v=>v.voiceURI)))return;
+ select.dataset.options=JSON.stringify(opts.map(v=>v.voiceURI));select.replaceChildren(...opts.map(v=>{const o=document.createElement('option');o.value=v.voiceURI;o.textContent=v.name+' ('+v.lang+')';return o;}));
+ if(opts.some(v=>v.voiceURI===old))select.value=old;
+}
+$('voice-select').onchange=()=>{voice?.setVoice($('voice-select').value);$('sound-status').textContent='Voz escolhida. Toque em Testar voz.';};
+try{window.speechSynthesis?.addEventListener?.('voiceschanged',refreshVoices);}catch{}
+$('sound').onclick=()=>{
+ audioEnabled=true;$('mute').hidden=false;$('sound').textContent='Testar voz';
+ refreshVoices();voice?.setVoice($('voice-select').value);
+ $('sound-status').textContent='Testando a voz…';
+ if(!voice?.test()){$('sound-status').textContent='Voz indisponível neste navegador. Toque em Testar sinal.';}
 };
-$('mute').onclick=()=>{audioEnabled=false;voice?.mute();$('sound').textContent='Ativar voz e som';$('mute').hidden=true;$('sound-status').textContent='Áudio silenciado nesta TV.';};
+$('chime-test').onclick=()=>{
+ audioEnabled=true;$('mute').hidden=false;
+ $('sound-status').textContent='Testando sinal. Confira o volume de mídia.';
+ beep();
+};
+$('mute').onclick=()=>{audioEnabled=false;voice?.mute();$('chime').pause();$('sound').textContent='Ativar voz';$('mute').hidden=true;$('sound-status').textContent='Áudio silenciado nesta TV.';};
+
 $('demo').onclick=()=>{stop();clearKey();demo=true;last='';demoNum=1;display('Demonstração fictícia');$('demo-next').hidden=false;render({numero:demoNum,primeiro_nome:null,chamado_em:demoNum},'Demonstração fictícia');};
 $('demo-next').onclick=()=>{demoNum++;render({numero:demoNum,primeiro_nome:demoNum%2===0?'Marina':null,chamado_em:demoNum},'Demonstração fictícia',true);};
 if(/^[a-f0-9]{64}$/.test(key))start();

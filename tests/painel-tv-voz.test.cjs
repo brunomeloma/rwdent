@@ -11,6 +11,7 @@ test('voz local somente depois da ativação e sem sobrenomes',()=>{
  engine.mute();assert.equal(engine.announce({numero:12}),false);
 });
 test('sem voz portuguesa local, o nome nunca é passado ao sintetizador remoto',()=>{
- const engine=v.create({synth:{getVoices:()=>[{lang:'pt-BR',localService:false}],speak(){throw Error('remoto')}},Utterance:class{}});
- assert.equal(engine.test(),false);assert.equal(engine.announce({numero:5,primeiro_nome:'Marina'}),false);
+ const spoken=[];const engine=v.create({synth:{getVoices:()=>[{lang:'pt-BR',localService:false}],speak(u){spoken.push(u.text);u.onstart();u.onend();}},Utterance:class{constructor(text){this.text=text}}});
+ assert.equal(engine.test(),true);assert.equal(engine.announce({numero:5,primeiro_nome:'Marina'}),false);
+ assert.equal(spoken.length,1);assert.doesNotMatch(spoken[0],/Marina/);
 });
