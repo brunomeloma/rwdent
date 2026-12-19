@@ -33,6 +33,18 @@
     {
       "source": "/privacidade",
       "destination": "/privacidade.html"
+    },
+    {
+      "source": "/api/mercadopago-criar-assinatura",
+      "destination": "/api/mercadopago-desativado"
+    },
+    {
+      "source": "/api/mercadopago-renovar",
+      "destination": "/api/mercadopago-desativado"
+    },
+    {
+      "source": "/api/mercadopago-webhook",
+      "destination": "/api/mercadopago-desativado"
     }
   ],
   "headers": [

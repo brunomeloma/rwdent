@@ -5,13 +5,12 @@ const {createHmac,timingSafeEqual}=require('node:crypto');
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
-const web=fs.readFileSync(path.join(__dirname,'../api/mercadopago-webhook.js'),'utf8');
 const bill=fs.readFileSync(path.join(__dirname,'../lib/rwdent-billing.js'),'utf8');
 const del=fs.readFileSync(path.join(__dirname,'../api/admin-deletar-clinica.js'),'utf8');
 const clinic='00000000-0000-4000-8000-000000000101';
 const holder='00000000-0000-4000-8000-000000000102';
 const secret='fixture-signing-key-not-real';
-const env={RWDENT_ENABLE_LEGACY_MP_WEBHOOK:'1',SUPABASE_URL:'https://fixture.invalid',SUPABASE_SERVICE_ROLE_KEY:'fixture-service',SUPABASE_ANON_KEY:'fixture-anon',MERCADOPAGO_ACCESS_TOKEN:'fixture-provider',MERCADOPAGO_WEBHOOK_SECRET:secret};
+const env={SUPABASE_URL:'https://fixture.invalid',SUPABASE_SERVICE_ROLE_KEY:'fixture-service',SUPABASE_ANON_KEY:'fixture-anon',MERCADOPAGO_ACCESS_TOKEN:'fixture-provider',MERCADOPAGO_WEBHOOK_SECRET:secret};
 function sandbox(code,{createClient=()=>{throw Error('db desautorizado');},fetch=()=>{throw Error('rede desautorizada');},overrides={}}={}){
  const c={module:{exports:{}},require:n=>n==='crypto'?{createHmac,timingSafeEqual}:{createClient},fetch,process:{env:{...env,...overrides}},
   Date,Buffer,AbortSignal,URL,console:{warn(){}},JSON};
@@ -24,65 +23,6 @@ async function call(handler,req){
  await handler(req,r);
  return output;
 }
-function signed(type,id='500',timestamp=Date.now()){
- const ts=String(Math.floor(timestamp/1000)),reqId='fixture-request';
- const h=createHmac('sha256',secret).update('id:'+id.toLowerCase()+';request-id:'+reqId+';ts:'+ts+';').digest('hex');
- return {method:'POST',query:{'data.id':id,type},body:{type,data:{id}},headers:{'x-request-id':reqId,'x-signature':'ts='+ts+',v1='+h}};
-}
-function mockPayment(options={}){
- const observed=[],receipt=[];
- const start=new Date(Date.now()-86400000).toISOString();
- const sub={id:'assinatura-ficticia',status:'authorized',date_created:start,external_reference:clinic,
-   auto_recurring:{frequency:1,frequency_type:'months',transaction_amount:69.9,currency_id:'BRL'}};
- if(options.trial) sub.auto_recurring.free_trial={frequency:3,frequency_type:'days'};
- const data={'/authorized_payments/500':{id:500,preapproval_id:sub.id,transaction_amount:69.9,currency_id:'BRL',payment:{id:600}},
-  '/v1/payments/600':{id:600,status:'approved',currency_id:'BRL',transaction_amount:options.badAmount?68:69.9,
-  date_approved:start,transaction_amount_refunded:options.refunded?69.9:0},
-  '/authorized_payments/search?payment_id=600&limit=2':{results:[{id:500,payment:{id:600}}]},
-  ['/preapproval/'+sub.id]:sub};
- const h=sandbox(web,{createClient:()=>({rpc:async(name,args)=>{receipt.push({name,args});return options.dbError?{error:{message:'fixture'}}:{data:'aplicado'};}}),
-  fetch:async url=>{const u=new URL(url);assert.equal(u.hostname,'api.mercadopago.com');observed.push(u.pathname+u.search);
-   assert.ok(data[u.pathname+u.search]);return {ok:true,json:async()=>data[u.pathname+u.search]};}});
- return {h,receipt,observed,start};
-}
-test('aviso sem assinatura, assinaturas inválidas, ID divergente, expiração ou método indevido não consultam provedor',async()=>{
- const h=sandbox(web,{});
- const no=signed('payment','600');no.headers={};
- assert.equal((await call(h,no)).status,401);
- const altered=signed('payment','600');altered.body.data.id='601';
- assert.equal((await call(h,altered)).status,401);
- const malformed=signed('payment','600');malformed.headers['x-signature']+='00';
- assert.equal((await call(h,malformed)).status,401);
- assert.equal((await call(h,signed('payment','600',Date.now()-9*86400000))).status,401);
- assert.equal((await call(h,{method:'GET'})).status,405);
-});
-test('assinatura apenas autorizada não libera mensalidade; trial explícito usa data do provedor',async()=>{
- const a=mockPayment(), r=await call(a.h,signed('subscription_preapproval','assinatura-ficticia'));
- assert.equal(r.status,200);assert.equal(a.receipt.length,0);
- const f=mockPayment({trial:true});
- assert.equal((await call(f.h,signed('subscription_preapproval','assinatura-ficticia'))).status,200);
- assert.equal(f.receipt[0].args.p_tipo,'trial');
- assert.equal(f.receipt[0].args.p_inicio,f.start);
-});
-test('pagamento recorrente precisa de comprovante na mesma assinatura e mantém chave canônica do pagamento',async()=>{
- const f=mockPayment();
- assert.equal((await call(f.h,signed('subscription_authorized_payment'))).status,200);
- assert.equal((await call(f.h,signed('payment','600'))).status,200);
- assert.equal(f.receipt[0].args.p_evento,'600');
- assert.equal(f.receipt[1].args.p_evento,'600');
- assert.equal(f.receipt[0].args.p_inicio,f.start);
- assert.equal(f.receipt[0].args.p_assinatura,'assinatura-ficticia');
- assert.equal(f.receipt[0].args.p_clinica,clinic);
- for(const params of [{badAmount:true},{refunded:true}]){
-  const wrong=mockPayment(params);
-  assert.equal((await call(wrong.h,signed('subscription_authorized_payment'))).status,200);
-  assert.equal(wrong.receipt.length,0);
- }
-});
-test('falha de persistência deixa entrega pendente para retry',async()=>{
- const f=mockPayment({dbError:true});
- assert.equal((await call(f.h,signed('subscription_authorized_payment'))).status,503);
-});
 function mockCheckout(options={}){
  const operations=[], reservations=new Set();
  const cli={id:clinic,user_id:holder,status:options.status||'aprovado',email:options.email??'fixture@invalid.example',
@@ -150,12 +90,5 @@ test('invalid local configuration never takes a payment reservation',async()=>{
   const r=await call(f.h,f.req);
   assert.ok(r.status===400||r.status===503);
   assert.deepEqual(f.operations,[]);
- }
-});
-test('webhook desligado por padrao nunca acessa a rede nem o banco',async()=>{
- const h=sandbox(web,{overrides:{RWDENT_ENABLE_LEGACY_MP_WEBHOOK:undefined}});
- for(const req of [signed('payment','600'),{method:'POST'},{method:'GET'}]){
-  const r=await call(h,req);
-  assert.equal(r.status,410);assert.equal(r.data.code,'WEBHOOK_DESATIVADO');
  }
 });
