@@ -1,0 +1,44 @@
+{
+  "release": "rwdent-sem-mercado-pago",
+  "productionBaseline": "19a98fd0bf43264680fc55fe7396b1e76f957f8b",
+  "migrations": [
+    "supabase/isolamento-clinica-candidato.sql",
+    "supabase/protecao-estrutura-candidato.sql",
+    "supabase/agenda-concorrencia-candidato.sql",
+    "supabase/assinaturas-revisao-candidato.sql",
+    "supabase/anamnese-publica-candidato.sql",
+    "supabase/financeiro-cas-finalizacao-candidato.sql",
+    "supabase/nota-fiscal-atomica-candidato.sql",
+    "supabase/painel-tv-candidato.sql",
+    "supabase/estoque-lotes-candidato.sql",
+    "supabase/orcamento-acompanhamento-candidato.sql",
+    "supabase/importacao-pacientes-csv-candidato.sql",
+    "supabase/agenda-online-candidato.sql",
+    "supabase/portal-paciente-candidato.sql",
+    "supabase/portal-limites-candidato.sql",
+    "supabase/clinicas-sem-exclusao-candidato.sql"
+  ],
+  "external": {
+    "mercadoPago": false,
+    "push": "baseline-unchanged"
+  },
+  "evidence": {
+    "syntheticFreshPostgres": {
+      "migrations": 15,
+      "originalTablesPreserved": 22
+    },
+    "ocr": {
+      "provider": "Gemini",
+      "http": 200,
+      "kit": [
+        3,
+        3
+      ]
+    },
+    "localRegressionTests": {
+      "passed": 40,
+      "failed": 0
+    }
+  },
+  "note": "Candidato local. Não disparar publicação nem aplicar migrações automaticamente. Manter rota, service worker e agendador de push oficiais."
+}

@@ -1,23 +1,29 @@
 {
-  "name": "RWDent - Gestao Odontologica",
+  "name": "RWDent - Gestão Odontológica",
   "short_name": "RWDent",
-  "description": "Sistema de gestao odontologica completo",
+  "description": "Sistema de gestão odontológica completo",
   "start_url": "/app.html",
   "display": "standalone",
-  "background_color": "#fdf6f3",
-  "theme_color": "#d4735a",
+  "background_color": "#F7F4EE",
+  "theme_color": "#303536",
   "icons": [
     {
-      "src": "/img/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
+      "src": "/img/icon-192.png?v=tr-20261218",
       "purpose": "any"
     },
     {
-      "src": "/img/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
+      "src": "/img/icon-512.png?v=tr-20261218",
       "purpose": "any"
+    },
+    {
+      "sizes": "512x512",
+      "type": "image/png",
+      "src": "/img/icon-maskable-512.png?v=tr-20261218",
+      "purpose": "maskable"
     }
   ]
 }

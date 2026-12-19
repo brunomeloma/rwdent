@@ -1,15 +1,10 @@
-<svg width="64" height="64" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#d4735a"/>
-      <stop offset="100%" stop-color="#7a3020"/>
-    </linearGradient>
-    <linearGradient id="tooth" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="100%" stop-color="#fdf0eb"/>
-    </linearGradient>
-  </defs>
-  <rect width="200" height="200" rx="46" fill="url(#bg)"/>
-  <path d="M100,56 C72,56 55,74 57,100 C58,113 64,119 64,132 C64,156 73,176 85,176 C92,176 94,162 98,144 C99,140 101,140 102,144 C106,162 108,176 115,176 C127,176 136,156 136,132 C136,119 142,113 143,100 C145,74 128,56 100,56 Z" fill="url(#tooth)"/>
-  <ellipse cx="82" cy="82" rx="14" ry="20" fill="#ffffff" opacity="0.35"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Monograma TR">
+  <rect width="512" height="512" rx="112" fill="#303536"/>
+  <g transform="translate(36 36) scale(5.8)" fill="none" stroke="#FFFAF1" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="18" y1="14" x2="54" y2="14"/>
+    <line x1="22" y1="14" x2="22" y2="62"/>
+    <line x1="33" y1="14" x2="33" y2="62"/>
+    <path d="M33 14 Q58 14 58 33 Q58 51 33 51"/>
+    <line x1="33" y1="51" x2="56" y2="62"/>
+  </g>
 </svg>

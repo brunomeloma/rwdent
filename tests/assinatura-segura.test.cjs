@@ -11,7 +11,7 @@ const del=fs.readFileSync(path.join(__dirname,'../api/admin-deletar-clinica.js')
 const clinic='00000000-0000-4000-8000-000000000101';
 const holder='00000000-0000-4000-8000-000000000102';
 const secret='fixture-signing-key-not-real';
-const env={SUPABASE_URL:'https://fixture.invalid',SUPABASE_SERVICE_ROLE_KEY:'fixture-service',SUPABASE_ANON_KEY:'fixture-anon',MERCADOPAGO_ACCESS_TOKEN:'fixture-provider',MERCADOPAGO_WEBHOOK_SECRET:secret};
+const env={RWDENT_ENABLE_LEGACY_MP_WEBHOOK:'1',SUPABASE_URL:'https://fixture.invalid',SUPABASE_SERVICE_ROLE_KEY:'fixture-service',SUPABASE_ANON_KEY:'fixture-anon',MERCADOPAGO_ACCESS_TOKEN:'fixture-provider',MERCADOPAGO_WEBHOOK_SECRET:secret};
 function sandbox(code,{createClient=()=>{throw Error('db desautorizado');},fetch=()=>{throw Error('rede desautorizada');},overrides={}}={}){
  const c={module:{exports:{}},require:n=>n==='crypto'?{createHmac,timingSafeEqual}:{createClient},fetch,process:{env:{...env,...overrides}},
   Date,Buffer,AbortSignal,URL,console:{warn(){}},JSON};
@@ -150,5 +150,12 @@ test('invalid local configuration never takes a payment reservation',async()=>{
   const r=await call(f.h,f.req);
   assert.ok(r.status===400||r.status===503);
   assert.deepEqual(f.operations,[]);
+ }
+});
+test('webhook desligado por padrao nunca acessa a rede nem o banco',async()=>{
+ const h=sandbox(web,{overrides:{RWDENT_ENABLE_LEGACY_MP_WEBHOOK:undefined}});
+ for(const req of [signed('payment','600'),{method:'POST'},{method:'GET'}]){
+  const r=await call(h,req);
+  assert.equal(r.status,410);assert.equal(r.data.code,'WEBHOOK_DESATIVADO');
  }
 });

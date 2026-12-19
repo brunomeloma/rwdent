@@ -1,0 +1,4 @@
+Recorte de promoção de push (19a98fd0bf43264680fc55fe7396b1e76f957f8b)
+
+- Manter api/enviar-lembretes.js, api/push-subscribe.js e sw.js inalterados no main: excluir os três da promoção, sem copiar versões antigas como alteração. Conferir objetos contra a referência oficial. A árvore candidata ainda contém versões experimentais; não publicar a pasta inteira. Preservar o escopo /, paths /app.html e /sw.js, domínio, VAPID e cron existente.
+- Excluir do rollout SQL push-agendador-assinado-candidato.sql e push-teste-dispositivo-candidato.sql. Não reexecutar supabase/push-agendador.sql nem supabase/push-notificacoes.sql. Manter o isolamento de push_subscriptions, que não muda o acesso oficial por service role. Não requer reinstalar ou ativar de novo o app do iPhone. Novo teste de push e HMAC ficam para corte posterior coordenado.

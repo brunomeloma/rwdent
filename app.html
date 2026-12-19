@@ -1,7 +1,6 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-<style>#rw-push-testar[hidden],#rw-push-desativar[hidden]{display:none!important}</style>
 <meta charset="UTF-8" />
 <script>
   if (new URLSearchParams(location.hash.slice(1)).get('type') === 'recovery') {
@@ -11,16 +10,16 @@
   }
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-<meta name="theme-color" content="#d4735a" />
+<meta name="theme-color" content="#303536" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <meta name="referrer" content="strict-origin-when-cross-origin" />
 <meta http-equiv="X-Content-Type-Options" content="nosniff" />
 <meta name="description" content="RWDent — Sistema de gestão odontológica completo para sua clínica." />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-<link rel="icon" type="image/png" sizes="32x32" href="/img/icon-32.png" />
-<link rel="apple-touch-icon" sizes="180x180" href="/img/icon-180.png" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=tr-20261218" />
+<link rel="icon" type="image/png" sizes="32x32" href="/img/icon-32.png?v=tr-20261218" />
+<link rel="apple-touch-icon" sizes="180x180" href="/img/icon-180.png?v=tr-20261218" />
 <link rel="manifest" href="/manifest.json" />
 <title>RWDent — Gestão Odontológica</title>
 <!-- build:202606120507 -->
@@ -43,6 +42,7 @@
 </script>
 
 <link rel="stylesheet" href="app.css?v=14"/>
+<link rel="stylesheet" href="rw-patient-directory.css?v=1"/>
 <link rel="stylesheet" href="rw-stock-forecast.css?v=1"/>
 <link rel="stylesheet" href="rw-mobile-quick.css?v=3"/>
 <link rel="stylesheet" href="rw-clinic-onboarding.css?v=1"/>
@@ -573,18 +573,15 @@
             <button class="btn-primary" id="save-patient-btn" onclick="adicionarPaciente()"><i class="ti ti-check"></i> Salvar paciente</button>
           </div>
         </div>
-        <div style="position:relative;z-index:210;">
-          <i class="ti ti-search" style="position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--rose-text);font-size:17px;pointer-events:none;"></i>
-          <input type="text" id="busca-paciente" placeholder="Nome, CPF ou telefone..."
-            style="padding-left:42px;font-size:14px;width:100%;box-sizing:border-box;"
-            oninput="renderPatientDropdown()"
-            onfocus="renderPatientDropdown()"
-            onblur="setTimeout(()=>{const d=document.getElementById('pac-dropdown');if(d)d.style.display='none'},200)"
-            autocomplete="off" />
-          <div id="pac-dropdown" style="display:none;position:absolute;top:calc(100% + 4px);left:0;right:0;background:#fff;border:1.5px solid var(--rose-light);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.10);z-index:200;max-height:340px;overflow-y:auto;"></div>
+        <div class="rw-patient-directory-toolbar">
+          <div class="rw-patient-directory-search">
+            <i class="ti ti-search" aria-hidden="true"></i>
+            <input type="search" id="busca-paciente" placeholder="Nome, CPF ou telefone..." aria-label="Buscar pacientes por nome, CPF ou telefone" aria-controls="lista-pacientes" oninput="renderPatientDropdown()" autocomplete="off"/>
+          </div>
+          <label class="rw-patient-directory-archive"><input type="checkbox" id="pac-mostrar-arquivados" onchange="renderPatientDropdown()"/> Mostrar pacientes arquivados</label>
         </div>
-        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--rose-text);margin-top:6px;cursor:pointer;"><input type="checkbox" id="pac-mostrar-arquivados" onchange="renderPatientDropdown()" style="accent-color:var(--rose);"/> Mostrar pacientes arquivados</label>
-        <div class="patient-list" id="lista-pacientes" style="display:none;"></div>
+        <div id="pac-dropdown" style="display:none;" hidden></div>
+        <section id="lista-pacientes" aria-label="Diretório de pacientes"></section>
       </div>
       <div id="painel-paciente" style="display:none;"></div>
     </div>
@@ -2182,10 +2179,7 @@
           <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
             <label style="font-size:13px;color:var(--rose-text);">Notificação no navegador</label>
             <button id="btn-notif" onclick="ativarNotificacoes()" class="btn-secondary" style="padding:8px 16px;font-size:13px;"><i class="ti ti-bell-ringing"></i> Ativar</button>
-            <button hidden type="button" id="rw-push-testar" class="btn-secondary" onclick="rwPushTestarAparelho()"><i class="ti ti-bell"></i> Enviar notificação de teste</button>
-            <button hidden type="button" id="rw-push-desativar" class="btn-secondary" onclick="rwPushDesativarAparelho()"><i class="ti ti-bell-off"></i> Desativar neste aparelho</button>
           </div>
-          <p id="rw-push-status" role="status" aria-live="polite" style="font-size:11px;color:var(--rose-text);margin-top:6px;"></p>
           <p id="notif-desc-antecedencia" style="font-size:11px;color:var(--rose-text);margin-top:6px;">Recebe um alerta 15 minutos antes de cada consulta — <strong>mesmo com o app fechado</strong>. Ative em cada aparelho que você quiser ser avisado (celular e/ou computador).</p>
           <p style="font-size:11px;color:#8a6d00;background:#fff8e1;border:1px solid #ffe082;border-radius:8px;padding:8px 10px;margin-top:8px;"><i class="ti ti-device-mobile"></i> <strong>No iPhone:</strong> antes de ativar, abra o RWDent como app. Toque em <strong>Compartilhar</strong> (o quadradinho com a seta pra cima) → <strong>"Adicionar à Tela de Início"</strong>, e abra o sistema pelo ícone que aparecer. Depois toque em Ativar. Precisa de iPhone com iOS 16.4 ou mais novo.</p>
 
@@ -2304,7 +2298,8 @@
 <script src="rw-invoice-review.js?v=3"></script>
 <script src="painel-tv-controle.js?v=2"></script>
 <script src="rw-backup-completo.js?v=2"></script>
-<script src="app.js?v=116"></script>
+<script src="rw-patient-directory.js?v=2"></script>
+<script src="app.js?v=117"></script>
 <script src="rw-calendar.js?v=4"></script>
 <script src="rw-online-booking-staff.js?v=1" defer></script>
 <script src="rw-shell.js?v=5" defer></script>
@@ -3074,7 +3069,7 @@
     _addMsg('bot','Veja pendências ou encontre a tela certa. A consulta local não cria cobranças nem envia dados. Para dúvidas de uso, escolha Perguntar à IA (ajuda geral).');
   }
 
-  const financeOk=()=>_financeiroCarregado && _finVerificado && _titularDaClinica();
+  const financeOk=()=>_financeiroCarregado && _finVerificado;
   const goto={
     lista:'Abrir agenda',agendar:'Abrir novo agendamento',estoque_fin:'Abrir estoque',
     vendas_fin:'Abrir vendas e orçamentos',procedimentos_fin:'Abrir tabela de procedimentos',

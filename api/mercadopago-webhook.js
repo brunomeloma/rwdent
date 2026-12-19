@@ -57,6 +57,14 @@ async function applyReceipt(sb, record){
   return data;
 }
 module.exports=async function handler(req,res){
+  // A versão sem checkout mantém a integração de entrada desligada.
+  // Só reativar após homologar o provedor e a migração de eventos, sem
+  // reutilizar credenciais de produção em ambientes de teste.
+  if(env('RWDENT_ENABLE_LEGACY_MP_WEBHOOK')!=='1'){
+    res.setHeader('Content-Type','application/json');
+    res.setHeader('Cache-Control','no-store');
+    return res.status(410).json({code:'WEBHOOK_DESATIVADO',error:'Integração de pagamento desativada nesta versão.'});
+  }
   res.setHeader('Content-Type','application/json');
   res.setHeader('Cache-Control','no-store');
   if(req.method!=='POST') return res.status(405).json({error:'Método não permitido.'});

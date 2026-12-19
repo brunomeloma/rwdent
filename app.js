@@ -18,6 +18,7 @@ const _sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
 let agendamentos = [];
 let profissionais = [];
 let pacientes = [];
+let _rwPatientDirectoryStatus="loading", _rwPatientDirectoryScope=null, _rwPatientDirectoryPage=1;
 let listaEspera = [];
 let selectedPatientId = null;
 let editingPatientId = null;
@@ -70,7 +71,7 @@ function aplicarGatingSecretaria(){
 // Só usado pra mostrar/esconder botão na tela mais rápido (evita esperar
 // uma chamada ao servidor só pra saber se mostra o menu Admin). NÃO é a
 // trava de segurança de verdade — cada ação de admin (loadAdminPanel,
-// api/mercadopago-criar-assinatura, api/admin-reset-demo-password) refaz a
+// api/admin-reset-demo-password) refaz a
 // checagem real no servidor via rpc('rwdent_is_admin')/RLS, que lê da
 // tabela admin_users. Se esta lista ficar desatualizada, o pior caso é
 // alguém não ver um botão que deveria — nunca conseguir uma ação que não
@@ -652,10 +653,6 @@ function renderAdminTable(){
     } else {
       actions = `<button class="admin-btn aprovar" onclick="adminAprovar('${c.id}')"><i class="ti ti-check"></i> Aprovar</button>`;
     }
-    // Assinatura mensal via Mercado Pago — gera o link, a aprovação depois
-    // acontece sozinha quando o pagamento cair (api/mercadopago-webhook.js).
-    actions += ` <button class="admin-btn" style="background:#e8f5e9;color:#2e7d32;border-color:#a5d6a7;" onclick="adminGerarAssinatura('${c.id}',false)" title="Gera o link de assinatura mensal (R$69,90) pra mandar no WhatsApp"><i class="ti ti-credit-card"></i> Assinatura</button>`;
-    actions += ` <button class="admin-btn" style="background:#e3f2fd;color:#1565c0;border-color:#90caf9;" onclick="adminGerarAssinatura('${c.id}',true)" title="Gera link de teste grátis (3 dias) — cliente cadastra o cartão mas só é cobrado se não cancelar"><i class="ti ti-gift"></i> Teste grátis</button>`;
     // Pagamento combinado direto no Pix (fora do Mercado Pago): não tem
     // webhook nenhum avisando o servidor, então libera manualmente aqui —
     // mesmo prazo de 31 dias que um ciclo pago de verdade.
@@ -714,32 +711,6 @@ async function adminAprovar(id){
 }
 async function adminDeletarClinica(){
  showToast('Exclusão definitiva desativada para proteger prontuários e dados. Use Revogar para suspender o acesso.','warn');
-}
-
-async function adminGerarAssinatura(clinicaId, trial){
-  showLoading(true);
-  try{
-    const { data:{ session } } = await _sb.auth.getSession();
-    const resp = await fetch('/api/mercadopago-criar-assinatura', {
-      method:'POST',
-      headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+(session?.access_token||'') },
-      body: JSON.stringify({ clinicaId, trial: !!trial })
-    });
-    const json = await resp.json();
-    showLoading(false);
-    if(!resp.ok){ showToast('Erro: '+(json.error||'falha ao gerar assinatura'),'error'); return; }
-    navigator.clipboard?.writeText(json.link).catch(()=>{});
-    // Aprovação real acontece sozinha quando o Mercado Pago confirmar o
-    // pagamento (webhook) — este link só inicia a autorização da assinatura.
-    const msg = trial
-      ? 'Link do teste grátis (3 dias, já copiado — Ctrl+C se precisar de novo). Manda pro cliente no WhatsApp. Ele cadastra o cartão mas só é cobrado se não cancelar em 3 dias:'
-      : 'Link da assinatura mensal (já copiado — Ctrl+C se precisar de novo). Manda pro cliente no WhatsApp. A clínica é aprovada sozinha assim que ele autorizar o pagamento:';
-    prompt(msg, json.link);
-    showToast('Link gerado e copiado!');
-  } catch(e){
-    showLoading(false);
-    showToast('Erro ao gerar assinatura: '+e.message,'error');
-  }
 }
 
 // Libera acesso completo (31 dias, mesmo prazo de um ciclo pago de verdade)
@@ -892,9 +863,13 @@ function _sessionStartTimer(){
 // LOAD DATA FROM SUPABASE
 // ══════════════════════════════════════════════════════
 async function loadAll(){
+  const patientLoadClinic=clinicaId;
+  _rwPatientDirectoryScope=patientLoadClinic;
+  _rwPatientDirectoryStatus="loading";
+  renderPatients();
   showLoading(true);
   try {
-    const [{ data: ag }, { data: pr }, { data: pa }] = await Promise.all([
+    const [{ data: ag }, { data: pr }, { data: pa, error: patientLoadError }] = await Promise.all([
       _sb.from('agendamentos').select('*').eq('clinica_id', clinicaId).order('data').order('horario'),
       _sb.from('profissionais').select('*').eq('clinica_id', clinicaId).order('id'),
       _sb.from('pacientes').select('*, prontuarios(*)').eq('clinica_id', clinicaId)
@@ -911,6 +886,10 @@ async function loadAll(){
       profissionais = pr;
     }
     pacientes = (pa||[]).map(p=>({ ...p, prontuarios: p.prontuarios||[] }));
+    if(clinicaId===patientLoadClinic){
+      _rwPatientDirectoryStatus=patientLoadError||!Array.isArray(pa)?"error":"ready";
+      renderPatients();
+    }
     // Carrega anamneses da tabela separada e mescla
     try {
       const { data: anList } = await _sb.from('anamneses').select('*').eq('clinica_id', clinicaId);
@@ -938,6 +917,7 @@ async function loadAll(){
     await loadFinanceiro();
     initApp();
   } catch(e){
+    if(clinicaId===patientLoadClinic&&_rwPatientDirectoryStatus==="loading"){_rwPatientDirectoryStatus="error";renderPatients();}
     showToast('Erro ao carregar dados: '+e.message,'error');
   }
   showLoading(false);
@@ -2210,45 +2190,38 @@ async function adicionarPaciente(){
 }
 
 function renderPatientDropdown(){
-  const input = document.getElementById('busca-paciente');
-  const dropdown = document.getElementById('pac-dropdown');
-  if(!input || !dropdown) return;
-  const busca = input.value.toLowerCase().trim();
-  if(!busca){ dropdown.style.display='none'; return; }
-  const _mostrarArq = document.getElementById('pac-mostrar-arquivados')?.checked;
-  const filtrados = pacientes.filter(p =>
-    (_mostrarArq || !p.arquivado) &&
-    (_norm(p.nome).includes(_norm(busca)) ||
-    (p.cpf||'').includes(busca) ||
-    (p.telefone||'').includes(busca))
-  ).slice(0,10);
-  if(!filtrados.length){
-    dropdown.innerHTML = `<div style="padding:14px;text-align:center;font-size:13px;color:var(--rose-text);"><i class="ti ti-user-off"></i> Nenhum paciente encontrado.</div>`;
-    dropdown.style.display='block'; return;
+  const input=document.getElementById('busca-paciente');
+  if(selectedPatientId!=null){
+    const query=input?.value||'';
+    voltarListaPacientes();
+    if(input){input.value=query;input.focus();}
   }
-  dropdown.innerHTML = filtrados.map(p=>`
-    <div onmousedown="abrirPacienteDetalhe(${p.id})"
-      style="display:flex;align-items:center;gap:10px;padding:10px 14px;cursor:pointer;border-bottom:1px solid var(--rose-light);transition:background .15s;"
-      onmouseover="this.style.background='#fdf0ec'" onmouseout="this.style.background=''">
-      <div style="width:36px;height:36px;border-radius:10px;background:#${hashColor(p.nome)};display:grid;place-items:center;color:#fff;font-weight:800;font-size:13px;flex-shrink:0;">${initials(p.nome)}</div>
-      <div style="flex:1;min-width:0;">
-        <div style="font-size:13px;font-weight:700;color:var(--rose-dark);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(p.nome)}${p.arquivado?' <span style="background:#fca5a5;color:#7f1d1d;font-size:9px;padding:1px 6px;border-radius:4px;font-weight:700;">ARQUIVADO</span>':''}</div>
-        <div style="font-size:11px;color:var(--rose-text);">${escapeHtml(p.telefone||'Sem telefone')}${p.cpf?' · '+escapeHtml(p.cpf):''}</div>
-      </div>
-      <i class="ti ti-chevron-right" style="color:var(--rose-light);font-size:15px;flex-shrink:0;"></i>
-    </div>
-  `).join('');
-  // remove última borda
-  const items = dropdown.querySelectorAll('div[onmousedown]');
-  if(items.length) items[items.length-1].style.borderBottom='none';
-  dropdown.style.display='block';
+  _rwPatientDirectoryPage=1;
+  renderPatients();
 }
 
 function renderPatients(){
-  // mantida para compatibilidade com outras chamadas internas
-  renderPatientDropdown();
+  const node=document.getElementById('lista-pacientes');
+  if(!node)return;
+  node.style.display=selectedPatientId!=null?'none':'';
+  if(selectedPatientId!=null){node.replaceChildren();return;}
+  const directory=window.RWPatientDirectory;
+  if(!directory){
+    node.textContent='Não foi possível abrir o diretório. Atualize a página.';
+    return;
+  }
+  const query=document.getElementById('busca-paciente')?.value||'';
+  const includeArchived=!!document.getElementById('pac-mostrar-arquivados')?.checked;
+  const data=directory.compute(pacientes,{query,includeArchived,page:_rwPatientDirectoryPage,clinicId:clinicaId});
+  directory.render(node,{
+    data,state:_rwPatientDirectoryScope===clinicaId?_rwPatientDirectoryStatus:'loading',
+    isFiltered:!!query.trim(),includeArchived,
+    onOpen:id=>abrirPacienteDetalhe(id),
+    onSearch:()=>document.getElementById('busca-paciente')?.focus(),
+    onCreate:()=>{const f=document.getElementById('form-paciente');if(f?.style.display==='none')togglePatientForm();document.getElementById('pt-nome')?.focus();},
+    onPage:page=>{_rwPatientDirectoryPage=page;renderPatients();}
+  });
 }
-
 
 function abrirPacienteDetalhe(id){
   selectedPatientId = id;
@@ -2269,6 +2242,8 @@ function voltarListaPacientes(){
   if(busca){ busca.value=''; busca.style.display=''; }
   const dropdown = document.getElementById('pac-dropdown');
   if(dropdown) dropdown.style.display='none';
+  _rwPatientDirectoryPage=1;
+  renderPatients();
 }
 
 function selectPatient(id){ abrirPacienteDetalhe(id); }
@@ -13913,7 +13888,6 @@ function capRenderTabela(){
 // ══════════════════════════════════════════════════════
 async function renderConfiguracoes(){
   if(!clinicaData) return;
-  rwPushPrepararNoPainel();
   if(!_financeiroCarregado) await loadFinanceiro();
   document.getElementById('cfg-nome-cli').value  = clinicaData.nome_cli  || '';
   document.getElementById('cfg-nome-resp').value = clinicaData.nome_resp || '';
@@ -14645,16 +14619,15 @@ async function _pushSalvarConta(reg,sub,scope,epoch){
 }
 async function _desvincularPushAoSair(){
   _cliStorageRemove('push-on');
-  if(!('serviceWorker' in navigator)) return true;
+  if(!('serviceWorker' in navigator)) return;
   try {
     const reg = await navigator.serviceWorker.getRegistration('/');
     const sub = reg && await reg.pushManager.getSubscription();
-    if(!sub){_pushForgetOwner();return true;}
+    if(!sub){_pushForgetOwner();return;}
     // O endpoint no aparelho deixa de receber mesmo se a rede falhar.
     await Promise.race([_pushApi({action:'remover', endpoint:sub.endpoint}).catch(()=>{}),new Promise(r=>setTimeout(r,2500))]);
     await _pushCancelarInscricao(reg,sub);
-    return true;
-  }catch(e){return false;}
+  }catch(e){}
 }
 function _pushSuportado(){
   return ('Notification' in window) && ('serviceWorker' in navigator) && ('PushManager' in window);
@@ -14670,144 +14643,10 @@ function _pushDiagnostico(){
   if(!('PushManager' in window)) faltando.push('PushManager');
   return faltando;
 }
-function _rwPushIos(){
-  return /iP(hone|ad|od)/.test(navigator.userAgent||'') ||
-    (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
-}
-function _rwPushStandalone(){
-  return navigator.standalone===true || Boolean(window.matchMedia?.('(display-mode: standalone)').matches);
-}
-function _rwPushAtivo(){
-  return _pushSuportado() && Notification.permission==='granted' && _cliStorageGet('push-on')==='1' &&
-    !!_pushScope() && _pushOwner()===_pushScope();
-}
-function _rwPushComPrazo(p,ms=8000){
-  let timer;
-  const limite=new Promise((_,fail)=>{timer=setTimeout(()=>fail(Error('A preparação levou mais tempo que o esperado.')),ms);});
-  return Promise.race([p,limite]).finally(()=>clearTimeout(timer));
-}
-let _rwPushApple=null, _rwPushOcupado=false;
-function _rwPushStatus(texto){
-  const el=document.getElementById('rw-push-status');
-  if(el)el.textContent=texto||'';
-}
-async function rwPushPrepararNoPainel(){
-  if(!_rwPushIos()||!_rwPushStandalone()||!_pushSuportado()||!_pushScope())return false;
-  const scope=_pushScope(),epoch=_pushEpoch;
-  if(_rwPushApple?.scope===scope&&_rwPushApple.epoch===epoch)return _rwPushApple.promise;
-  const state={scope,epoch,promise:null,reg:null,sub:null,key:null};
-  _rwPushApple=state;
-  _rwPushStatus('Preparando notificações deste aparelho…');
-  state.promise=(async()=>{
-    try{
-      const [config,registered]=await _rwPushComPrazo(Promise.all([_pushApi({action:'preparar'}),_registrarServiceWorker()]));
-      if(!registered||!config.ok||String(config.json?.clinicaId)!==String(clinicaId)||
-         !/^[A-Za-z0-9_-]{87}$/.test(config.json?.chavePublica||'')||!_pushStillCurrent(scope,epoch))throw Error('Configuração indisponível.');
-      const reg=await _rwPushComPrazo(navigator.serviceWorker.ready);
-      if(!reg.active||!_pushStillCurrent(scope,epoch))throw Error('App não preparado.');
-      const key=_urlBase64ToUint8Array(config.json.chavePublica);
-      let sub=await reg.pushManager.getSubscription();
-      const dono=_pushOwner(), chaveAnterior=sub?.options?.applicationServerKey;
-      const mudarChave=chaveAnterior&&new Uint8Array(chaveAnterior).some((b,i)=>b!==key[i]);
-      if(sub&&((dono&&dono!==scope)||mudarChave)){
-        await _pushCancelarInscricao(reg,sub);sub=null;
-      }
-      if(!_pushStillCurrent(scope,epoch)||_rwPushApple!==state)throw Error('Sessão alterada.');
-      state.reg=reg;state.sub=sub;state.key=key;
-      atualizarBotaoNotif();
-      _rwPushStatus(_rwPushAtivo()?'Ativado neste aparelho. Use “Enviar notificação de teste” para conferir.':'Pronto. Toque em Ativar para autorizar no iPhone.');
-      return true;
-    }catch(_){
-      if(_rwPushApple===state){
-        _rwPushApple=null;
-        _rwPushStatus('Não consegui preparar agora. Confira a conexão e toque em Ativar novamente.');
-      }
-      return false;
-    }
-  })();
-  return state.promise;
-}
-async function _rwPushAtivarApple(){
-  if(!_rwPushStandalone()){
-    showToast('No iPhone: Compartilhar → Adicionar à Tela de Início. Depois abra pelo ícone do RWDent.','warn');
-    return;
-  }
-  if(!_pushSuportado()){
-    showToast('Notificações precisam de iOS 16.4 ou posterior. Abra o RWDent pelo ícone da Tela de Início.','warn');
-    return;
-  }
-  if(_rwPushOcupado||_rwPushAtivo())return;
-  if(Notification.permission==='denied'){
-    showToast('Notificações bloqueadas. Confira Ajustes → Notificações → RWDent.','warn');
-    return;
-  }
-  const state=_rwPushApple;
-  if(!state?.reg||!_pushStillCurrent(state.scope,state.epoch)){
-    if(await rwPushPrepararNoPainel())showToast('Pronto. Toque mais uma vez em Ativar para permitir o aviso.','warn');
-    return;
-  }
-  _rwPushOcupado=true;
-  try{
-    // A chamada a subscribe ocorre no toque, antes do primeiro await, como
-    // exige o WebKit. Preparação ou recriação nunca simula gesto do usuário.
-    const pedido=state.sub||state.reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:state.key});
-    const sub=await _rwPushComPrazo(Promise.resolve(pedido),15000);
-    if(!_pushStillCurrent(state.scope,state.epoch)||_rwPushApple!==state)throw Error('Sessão alterada.');
-    const r=await _rwPushComPrazo(_pushApi({action:'salvar',subscription:sub.toJSON()}));
-    if(!_pushStillCurrent(state.scope,state.epoch)||_rwPushApple!==state)throw Error('Sessão alterada.');
-    if(!r.ok&&r.json?.code==='PUSH_REATIVAR'){
-      await _pushCancelarInscricao(state.reg,sub);
-      state.sub=null;
-      _rwPushStatus('Inscrição antiga removida. Toque em Ativar novamente.');
-      return;
-    }
-    if(!r.ok||String(r.json?.clinicaId)!==String(clinicaId))throw Error('Registro não confirmado.');
-    state.sub=sub;_pushRememberOwner(state.scope);_cliStorageSet('push-on','1');
-    atualizarBotaoNotif();
-    _rwPushStatus('Ativado neste aparelho. Use “Enviar notificação de teste” para conferir.');
-  }catch(_){
-    if(_rwPushApple===state){state.sub=null;_rwPushApple=null;}
-    _rwPushStatus('A ativação não foi confirmada. Confira a permissão do iPhone e tente novamente.');
-  }finally{_rwPushOcupado=false;}
-}
-async function rwPushTestarAparelho(){
-  if(!_rwPushAtivo()||_rwPushOcupado)return;
-  const scope=_pushScope(),epoch=_pushEpoch;
-  const btn=document.getElementById('rw-push-testar');
-  _rwPushOcupado=true;if(btn)btn.disabled=true;
-  try{
-    const reg=await _rwPushComPrazo(navigator.serviceWorker.getRegistration('/'));
-    const sub=reg&&await reg.pushManager.getSubscription();
-    if(!sub||!_pushStillCurrent(scope,epoch))throw Error('Confira se os lembretes estão ativos neste aparelho.');
-    const r=await _rwPushComPrazo(_pushApi({action:'teste',subscription:sub.toJSON()}));
-    if(!_pushStillCurrent(scope,epoch))return;
-    if(!r.ok||r.json?.aceito!==true)throw Error(r.json?.error||'O envio não foi confirmado.');
-    _rwPushStatus('O serviço aceitou o teste. Confira se o alerta chegou neste aparelho.');
-  }catch(e){if(_pushStillCurrent(scope,epoch))_rwPushStatus(e.message||'O envio não foi confirmado.');}
-  finally{if(btn)btn.disabled=false;_rwPushOcupado=false;}
-}
-async function rwPushDesativarAparelho(){
-  if(_rwPushOcupado)return;
-  const scope=_pushScope();
-  _rwPushOcupado=true;
-  try{
-    _pushEpoch++;
-    _rwPushApple=null;
-    const ok=await _rwPushComPrazo(_desvincularPushAoSair());
-    atualizarBotaoNotif();
-    if(scope===_pushScope())_rwPushStatus(ok?'Lembretes desligados neste aparelho.':'Preferência desligada, mas não consegui confirmar o aparelho. Confira também Ajustes → Notificações.');
-    if(!ok&&scope===_pushScope())await rwPushPrepararNoPainel();
-  }catch(_){if(scope===_pushScope())_rwPushStatus('Não consegui confirmar. Confira também Ajustes → Notificações.');}
-  finally{_rwPushOcupado=false;}
-}
 function atualizarBotaoNotif(){
   const btn = document.getElementById('btn-notif');
   if(btn){
-    const on = _rwPushAtivo();
-    const teste=document.getElementById('rw-push-testar'), desativar=document.getElementById('rw-push-desativar');
-    if(teste)teste.hidden=!on;
-    if(desativar)desativar.hidden=!on;
-    btn.disabled=on;
+    const on = _pushSuportado() && Notification.permission==='granted' && _cliStorageGet('push-on')==='1' && !!_pushScope() && _pushOwner()===_pushScope();
     btn.innerHTML = on
       ? '<i class="ti ti-bell-check"></i> Ativado neste aparelho'
       : '<i class="ti ti-bell-ringing"></i> Ativar';
@@ -14826,7 +14665,6 @@ function atualizarBotaoNotif(){
 // 30 ou 60min) mesmo com o app FECHADO (no iPhone, precisa estar adicionado
 // à Tela de Início — iOS 16.4+).
 async function ativarNotificacoes(){
-  if(_rwPushIos())return _rwPushAtivarApple();
   if(!_pushSuportado()){
     const _iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
     const _standalone = window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
@@ -14851,7 +14689,7 @@ async function ativarNotificacoes(){
     if(perm!=='granted'){ showLoading(false); showToast('Permissão de notificação negada.','warn'); return; }
     const reg = await _registrarServiceWorker();
     if(!reg){ showLoading(false); showToast('Não consegui preparar as notificações neste navegador.','error'); return; }
-    await _rwPushComPrazo(navigator.serviceWorker.ready);
+    await navigator.serviceWorker.ready;
     const sub=await _pushPrepararConta(reg,scope,epoch,true);
     const {ok,json}=await _pushSalvarConta(reg,sub,scope,epoch);
     if(!_pushStillCurrent(scope,epoch))throw Error('Sessão alterada.');
@@ -14881,16 +14719,7 @@ async function _sincronizarPush(){
     if(!reg)return;
     const sub=await _pushPrepararConta(reg,scope,epoch,autorizado);
     if(!autorizado)return;
-    await _rwPushComPrazo(navigator.serviceWorker.ready);
-    if(_rwPushIos()){
-      // Sem gesto no login: só sincroniza uma inscrição existente e válida.
-      if(!sub){_pushForgetOwner();atualizarBotaoNotif();return;}
-      const r=await _rwPushComPrazo(_pushApi({action:'salvar',subscription:sub.toJSON()}));
-      if(!_pushStillCurrent(scope,epoch))return;
-      if(r.ok&&String(r.json?.clinicaId)===String(clinicaId))_pushRememberOwner(scope);
-      else if(r.json?.code==='PUSH_REATIVAR')await _pushCancelarInscricao(reg,sub);
-      atualizarBotaoNotif();return;
-    }
+    await navigator.serviceWorker.ready;
     const result=await _pushSalvarConta(reg,sub,scope,epoch);
     if(!result.ok)console.warn('[push] assinatura não confirmada.');
     if(_pushStillCurrent(scope,epoch))atualizarBotaoNotif();

@@ -1,0 +1,52 @@
+/* Diretório de Pacientes: marfim, grafite e cor de marca do consultório. */
+#tab-pacientes .rw-patient-directory-card{overflow:visible}
+#tab-pacientes .rw-patient-directory-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;margin-top:8px}
+#tab-pacientes .rw-patient-directory-search{position:relative;min-width:0}
+#tab-pacientes .rw-patient-directory-search .ti{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--rw-muted,#62676a);pointer-events:none}
+#tab-pacientes #busca-paciente{width:100%;padding-left:38px;min-height:44px;box-sizing:border-box}
+#tab-pacientes .rw-patient-directory-archive{display:flex;align-items:center;gap:7px;min-height:44px;font-size:12px;color:var(--rw-muted,#52595c);cursor:pointer}
+#tab-pacientes .rw-patient-directory-archive input{accent-color:var(--rose-dark);width:16px;height:16px}
+#tab-pacientes .rw-patient-directory__overview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0}
+#tab-pacientes .rw-patient-directory__stat{padding:13px 16px;background:var(--rw-surface,#faf7f2);border:1px solid var(--rose-light,#e5deda);border-radius:12px;min-width:0}
+#tab-pacientes .rw-patient-directory__stat dt{font-size:12px;color:var(--rw-muted,#52595c);font-weight:650}
+#tab-pacientes .rw-patient-directory__stat dd{font-size:24px;font-weight:750;color:var(--rw-ink,#303438);margin:3px 0 0;font-variant-numeric:tabular-nums}
+#tab-pacientes .rw-patient-directory__shelf{margin:0;min-width:0;border:1px solid var(--rose-light,#e5deda);border-radius:13px;background:var(--rw-paper,#fff)}
+#tab-pacientes .rw-patient-directory__heading{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:13px 16px;border-bottom:1px solid var(--rose-light,#e5deda)}
+#tab-pacientes .rw-patient-directory__heading h3{font-size:14px;margin:0;color:var(--rw-ink,#303438)}
+#tab-pacientes .rw-patient-directory__heading p{font-size:12px;margin:0;color:var(--rw-muted,#52595c)}
+#tab-pacientes .rw-patient-directory__list{list-style:none;margin:0;padding:0}
+#tab-pacientes .rw-patient-directory__list li+li{border-top:1px solid var(--rose-light,#e5deda)}
+#tab-pacientes .rw-patient-directory__row{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:12px;align-items:center;text-align:left;border:0;background:transparent;width:100%;padding:10px 16px;min-height:52px;color:var(--rw-ink,#303438);cursor:pointer}
+#tab-pacientes .rw-patient-directory__row:hover{background:var(--rw-surface,#faf7f2)}
+#tab-pacientes .rw-patient-directory__row:focus-visible{outline:2px solid var(--rose-dark,#4b6557);outline-offset:-3px}
+#tab-pacientes .rw-patient-directory__avatar{display:grid;place-items:center;width:35px;height:35px;border-radius:50%;background:var(--rose-lighter,#f1ede7);color:var(--rose-dark,#63514b);font-weight:750;font-size:12px}
+#tab-pacientes .rw-patient-directory__identity{display:grid;gap:2px;min-width:0}
+#tab-pacientes .rw-patient-directory__identity strong,#tab-pacientes .rw-patient-directory__identity>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tab-pacientes .rw-patient-directory__identity strong{font-size:14px}
+#tab-pacientes .rw-patient-directory__identity>span,#tab-pacientes .rw-patient-directory__arrow{color:var(--rw-muted,#52595c);font-size:12px}
+#tab-pacientes .rw-patient-directory__arrow{font-size:20px;line-height:1}
+#tab-pacientes .rw-patient-directory__flag{border-radius:999px;padding:4px 8px;color:#285741;background:#eaf4ed;font-size:11px;font-weight:700;white-space:nowrap}
+#tab-pacientes .rw-patient-directory__flag--archived{color:#5a524b;background:#f0ece7}
+#tab-pacientes .rw-patient-directory__nav{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:10px 12px;border-top:1px solid var(--rose-light,#e5deda);font-size:12px;color:var(--rw-muted,#52595c)}
+#tab-pacientes .rw-patient-directory__nav button{min-height:42px;font-size:12px}
+#tab-pacientes .rw-patient-directory__nav button:disabled{opacity:.52;cursor:not-allowed}
+#tab-pacientes .rw-patient-directory__state{margin:16px 0 0;text-align:center;padding:25px 10px;border:1px dashed var(--rose-light,#e5deda);border-radius:12px;color:var(--rw-ink,#303438)}
+#tab-pacientes .rw-patient-directory__state p{font-size:13px;color:var(--rw-muted,#52595c);margin:5px 0 0}
+@media(max-width:600px){
+ #tab-pacientes .rw-patient-directory-toolbar{grid-template-columns:1fr;gap:3px}
+ #tab-pacientes .rw-patient-directory__overview{gap:6px;margin:8px 0 12px}
+ #tab-pacientes .rw-patient-directory__stat{padding:8px}
+ #tab-pacientes .rw-patient-directory__stat dd{font-size:19px}
+ #tab-pacientes .rw-patient-directory__stat dt{font-size:10px;line-height:1.2}
+ #tab-pacientes .rw-patient-directory__row{gap:8px;padding:8px 9px;min-height:50px}
+ #tab-pacientes .rw-patient-directory__avatar{width:30px;height:30px}
+ #tab-pacientes .rw-patient-directory__identity strong{font-size:13px}
+ #tab-pacientes .rw-patient-directory__heading{padding:11px 9px}
+ #tab-pacientes .rw-patient-directory__flag{font-size:10px;padding:3px 6px}
+}
+#tab-pacientes .rw-patient-directory__hub{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
+#tab-pacientes .rw-patient-directory__shortcut{display:grid;gap:4px;min-height:76px;padding:13px 15px;text-align:left;background:var(--rw-paper,#fff);color:var(--rw-ink,#303438);border:1px solid var(--rose-light,#e5deda);border-radius:12px;cursor:pointer}
+#tab-pacientes .rw-patient-directory__shortcut:hover{background:var(--rose-lighter,#f1ede7)}
+#tab-pacientes .rw-patient-directory__shortcut strong{font-size:14px}
+#tab-pacientes .rw-patient-directory__shortcut span{font-size:12px;color:var(--rw-muted,#52595c);line-height:1.35}
+@media(max-width:600px){#tab-pacientes .rw-patient-directory__hub{gap:6px}#tab-pacientes .rw-patient-directory__shortcut{padding:10px;min-height:63px}#tab-pacientes .rw-patient-directory__shortcut strong{font-size:12px}#tab-pacientes .rw-patient-directory__shortcut span{font-size:11px}}
